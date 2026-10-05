@@ -3,7 +3,7 @@
 const THREE = require('three');
 
 const {
-    Fn, If, Discard, vec4, float, int, texture, uniform, screenUV, select,
+    Fn, If, Discard, vec3, vec4, float, int, texture, uniform, screenUV, select,
     agxToneMapping, acesFilmicToneMapping,
 } = THREE.TSL;
 
@@ -32,8 +32,10 @@ function quadMaterial(fragment, blending) {
  * @param {Node} rgb
  * @param {Node} mode 0 none, 1 AgX, 2 ACES
  */
-const k3dToneMap = Fn(([rgb, mode]) => {
+const k3dToneMap = Fn(([input, mode]) => {
     const exposure = float(1.0);
+    // used by every branch: built inside the first one otherwise, and the others read zero
+    const rgb = vec3(input).toVar();
 
     return select(mode.equal(int(1)), agxToneMapping(rgb, exposure),
         select(mode.equal(int(2)), acesFilmicToneMapping(rgb, exposure), rgb));
