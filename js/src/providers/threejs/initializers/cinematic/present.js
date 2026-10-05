@@ -10,7 +10,7 @@ const cinematic = require('./index');
 const createOIDN = require('./oidn');
 
 const {
-    Fn, If, Discard, vec4, int, uniform, texture, mix, screenUV, positionView,
+    Fn, If, Discard, vec4, uniform, texture, mix, screenUV, positionView,
 } = THREE.TSL;
 
 function quadMaterial(fragment, blending) {
@@ -218,17 +218,13 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
     ));
     let denoiseMixTarget = null;
 
-    // a layer copied verbatim over what is there; straight colour is weighted by coverage first
-    const rawNodes = { source: texture(placeholder), premultiply: uniform(0, 'int') };
+    // a premultiplied layer copied verbatim over what is there
+    const rawNodes = { source: texture(placeholder) };
     const rawBlitQuad = new THREE.QuadMesh(quadMaterial(Fn(() => {
         const color = rawNodes.source.sample(screenUV).toVar();
 
         If(color.a.equal(0.0), () => {
             Discard();
-        });
-
-        If(rawNodes.premultiply.equal(int(1)), () => {
-            color.assign(vec4(color.rgb.mul(color.a), color.a));
         });
 
         return color;
@@ -732,9 +728,9 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
 
         if (!cinematicVolume.active
             || cinematicVolume.layer.width !== width || cinematicVolume.layer.height !== height) {
-            // upstream writes straight colour with coverage in alpha
+            // the tracer accumulates coverage-weighted colour: premultiplied, coverage in alpha
             toneBlit.source.value = ptTexture;
-            toneBlit.premultiplied.value = 0;
+            toneBlit.premultiplied.value = 1;
 
             self.renderer.setRenderTarget(rt);
             toneBlit.quad.render(self.renderer);
@@ -759,12 +755,10 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
         self.renderer.setClearColor(0, 0);
         self.renderer.clear(true, false, false);
 
-        // the trace is straight colour; the layer comes out of ordinary blending premultiplied
-        rawNodes.premultiply.value = 1;
+        // the trace and the layer (ordinary blending) are both premultiplied
         rawNodes.source.value = ptTexture;
         rawBlitQuad.render(self.renderer);
 
-        rawNodes.premultiply.value = 0;
         rawNodes.source.value = cinematicVolume.layer.texture;
         rawBlitQuad.render(self.renderer);
 

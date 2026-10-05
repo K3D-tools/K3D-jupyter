@@ -213,7 +213,7 @@ module.exports = function createWebGPUBackend(renderer) {
             invalidateCounts();
         },
 
-        // straight colour, coverage in alpha, RGBA32F
+        // coverage-weighted (premultiplied) colour, coverage in alpha, RGBA32F
         targetTexture() {
             return tracer.target;
         },

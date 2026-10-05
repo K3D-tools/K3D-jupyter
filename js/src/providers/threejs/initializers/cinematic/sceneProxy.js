@@ -750,6 +750,12 @@ function normalizeMergeAttributes(node) {
             return;
         }
 
+        // the tracer skips the back faces of a FrontSide mesh: an opaque one wound inward traps every
+        // ray. A blended one keeps its side, which decides how many layers show through
+        if (mesh.material && mesh.material.side === THREE.FrontSide && !mesh.material.transparent) {
+            mesh.material.side = THREE.DoubleSide;
+        }
+
         const source = mesh.geometry;
         const position = source.getAttribute('position');
         const missing = Object.keys(MERGE_ATTRIBUTES)
