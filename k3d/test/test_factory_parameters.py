@@ -104,6 +104,13 @@ class TestPlotFactory(unittest.TestCase):
         self.assertEqual("callback", k3d.plot(mode="callback").mode)
         self.assertEqual("manipulate", k3d.plot(mode="manipulate").mode)
 
+    def test_backend_is_validated(self):
+        self.assertEqual("auto", k3d.plot().backend)
+        self.assertEqual("webgl2", k3d.plot(backend="webgl2").backend)
+
+        with self.assertRaises(Exception):
+            k3d.plot(backend="webgl")
+
     def test_values_arrive(self):
         given = {
             "rendering_steps": 4,

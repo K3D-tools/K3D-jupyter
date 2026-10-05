@@ -9,6 +9,8 @@ const seededRandom = require('./seededRandom');
 
 // how many tracer rounds between two sample-count readbacks
 const COUNT_EVERY = 4;
+// the shim aims every ray through the focal plane: at 0 that is the eye and the rays turn back
+const PINHOLE_FOCUS = 1.0;
 
 module.exports = function createWebGPUBackend(renderer) {
     let tracer = null;
@@ -165,9 +167,12 @@ module.exports = function createWebGPUBackend(renderer) {
                 return null;
             }
 
+            const bokehSize = tracer.camera.bokehSize / 1000.0;
+
             return {
-                bokehSize: tracer.camera.bokehSize / 1000.0,
-                focusDistance: tracer.camera.focusDistance,
+                bokehSize,
+                // a pinhole is applied with PINHOLE_FOCUS, asked for as 0
+                focusDistance: bokehSize > 0.0 ? tracer.camera.focusDistance : 0.0,
                 apertureBlades: tracer.camera.apertureBlades,
             };
         },
@@ -179,7 +184,7 @@ module.exports = function createWebGPUBackend(renderer) {
             }
 
             tracer.camera.bokehSize = size * 1000.0;
-            tracer.camera.focusDistance = distance;
+            tracer.camera.focusDistance = size > 0.0 ? distance : PINHOLE_FOCUS;
             tracer.camera.apertureBlades = blades >= 3 ? blades : 0;
             tracer.updateCamera();
             invalidateCounts();

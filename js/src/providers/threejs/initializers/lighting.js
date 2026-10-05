@@ -198,6 +198,16 @@ module.exports = function installLighting(K3D, self) {
     self.applyRendererMode = function (K3D) {
         // both PBR modes build the environment - cinematic marches volumes with it;
         // only advanced binds it to the raster materials
+        // PMREM needs an initialised backend: a plot born in advanced comes back once the GPU is up
+        if (!self.renderer._initialized) {
+            self.ready.then(() => {
+                self.applyRendererMode(K3D);
+                K3D.render();
+            });
+
+            return;
+        }
+
         if (K3D.parameters.renderer === 'advanced' || K3D.parameters.renderer === 'cinematic') {
             if (environmentSource !== K3D.parameters.environment || self.scene.environment === null) {
                 if (pmrem === null) {
