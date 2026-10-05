@@ -5,6 +5,7 @@ const { mergeGeometries, mergeVertices } = require('three/examples/jsm/utils/Buf
 const streamLine = require('../../helpers/Streamline');
 const Fn = require('../../helpers/Fn');
 const buffer = require('../../../../core/lib/helpers/buffer');
+const { createMediumOwner } = require('./medium');
 const colorMapHelper = require('../../../../core/lib/helpers/colorMap');
 const timeSeries = require('../../../../core/lib/timeSeries');
 
@@ -684,18 +685,6 @@ function buildTextureData(json, sourceMesh) {
     return bakeWorldMatrix(new THREE.Mesh(sourceMesh.geometry, material), sourceMesh);
 }
 
-// The tracer sees a volume as a closed fog box: the BVH only tells a ray where it enters and
-// leaves the medium, the tracer material does the tracking against the 3D texture itself.
-// Density and opacity of the fog material are therefore meaningless here; only its flag is.
-// the flag makes upstream track entering and leaving the medium; the zero makes it an empty
-// passthrough if the K3D medium is ever off while the box is in the BVH. density goes on after
-// construction: FogVolumeMaterial declares it only after MeshStandardMaterial has already
-// warned about an unknown parameter
-function fogBoundary() {
-    // TODO(webgpu C3): the medium integrator claims this box through the tracer's fns hooks
-    return new THREE.MeshStandardMaterial({ transparent: true, opacity: 0 });
-}
-
 function buildVolume(sourceObj) {
     const u = sourceObj.material && sourceObj.material.uniforms;
 
@@ -703,11 +692,8 @@ function buildVolume(sourceObj) {
         return null;
     }
 
-    // the same unit box Volume.js marches, under the same matrix
-    const mesh = bakeWorldMatrix(
-        new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), fogBoundary()),
-        sourceObj,
-    );
+    // the owner of the medium events in the unit box Volume.js marches, under the same matrix
+    const mesh = createMediumOwner(sourceObj.matrixWorld, 0xffffff);
 
     mesh.userData.k3dVolume = {
         texture: u.volumeTexture.value,

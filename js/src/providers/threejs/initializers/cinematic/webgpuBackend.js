@@ -6,6 +6,7 @@ const THREE = require('three');
 const { WebGPUPathTracer } = require('three-gpu-pathtracer/webgpu');
 const { isWebGPU } = require('../../helpers/gpu');
 const seededRandom = require('./seededRandom');
+const createMedium = require('./medium');
 
 // how many tracer rounds between two sample-count readbacks
 const COUNT_EVERY = 4;
@@ -14,6 +15,7 @@ const PINHOLE_FOCUS = 1.0;
 
 module.exports = function createWebGPUBackend(renderer) {
     let tracer = null;
+    let medium = null;
     // bumped by everything that discards the accumulation
     let epoch = 0;
     let counts = { min: 0, max: 0, avg: 0 };
@@ -97,9 +99,9 @@ module.exports = function createWebGPUBackend(renderer) {
             return tracer !== null;
         },
 
-        // the medium integrator is not ported yet: volumes stay on the raster layer
+        // one volume is tracked through, as a medium the hooks of medium.js add to the tracer
         volumeSupported() {
-            return false;
+            return true;
         },
 
         init() {
@@ -110,6 +112,7 @@ module.exports = function createWebGPUBackend(renderer) {
             tracer.fadeDuration = 0;
             tracer.synchronizeRenderSize = false;
             tracer.setRandom(seededRandom.random);
+            medium = createMedium(tracer);
 
             if (typeof window !== 'undefined') {
                 // diagnostic handles for headless probes
@@ -153,7 +156,16 @@ module.exports = function createWebGPUBackend(renderer) {
         },
 
         setScene(scene, camera) {
+            let owner = null;
+
+            scene.traverse((node) => {
+                if (node.userData.k3dMediumOwner) {
+                    owner = node;
+                }
+            });
+
             tracer.setScene(scene, camera);
+            medium.install(owner && owner.userData.k3dVolume, owner);
             invalidateCounts();
         },
 
