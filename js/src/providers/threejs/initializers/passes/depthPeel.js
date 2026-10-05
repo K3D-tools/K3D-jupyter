@@ -2,6 +2,7 @@ const THREE = require('three');
 const { toTex } = require('./aoNodes');
 const { k3dToneMap, placeholder } = require('./blit');
 const { createVolumePeelNodes } = require('../../helpers/volumeNodes');
+const { forgetBlendState } = require('../../helpers/gpu');
 
 const {
     Fn, If, Discard, vec2, vec4, int, uniform, texture, mrt, output, mix, max, clamp,
@@ -299,6 +300,7 @@ module.exports = function createDepthPeel(K3D, self, shared) {
             self.renderer.render(scene, camera);
             self.renderer.autoClear = autoClear;
             self.renderer.setMRT(null);
+            forgetBlendState(self.renderer);
         }
 
         function layerDepthTexture(index) {

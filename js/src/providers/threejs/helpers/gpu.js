@@ -70,8 +70,31 @@ function nodeUniforms(values, types = {}) {
     return out;
 }
 
+/**
+ * After an MRT pass on the WebGL2 backend. Its per-draw-buffer blending (blendFuncSeparatei) goes
+ * around WebGLState's cache, so the next draw with the custom blending the cache last saw skips
+ * gl.blendFuncSeparate and blends with whatever the MRT pass left (three r186).
+ */
+function forgetBlendState(renderer) {
+    const { state } = renderer.backend;
+
+    if (isWebGPU(renderer) || !state || !('currentBlendSrc' in state)) {
+        return;
+    }
+
+    state.currentBlending = null;
+    state.currentBlendEquation = null;
+    state.currentBlendEquationAlpha = null;
+    state.currentBlendSrc = null;
+    state.currentBlendDst = null;
+    state.currentBlendSrcAlpha = null;
+    state.currentBlendDstAlpha = null;
+    state.currentPremultipledAlpha = null;
+}
+
 module.exports = {
     isWebGPU,
+    forgetBlendState,
     readTarget,
     setTargetViewport,
     setTargetScissor,
