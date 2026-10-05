@@ -602,6 +602,7 @@ function renderPlot({ model, el }) {
             view.K3DInstance = new K3D(ThreeJsProvider, container, {
                 antialias: model.get('antialias'),
                 logarithmicDepthBuffer: model.get('logarithmic_depth_buffer'),
+                backend: model.get('backend'),
                 lighting: model.get('lighting'),
                 cameraMode: model.get('camera_mode'),
                 viewMode: model.get('mode'),

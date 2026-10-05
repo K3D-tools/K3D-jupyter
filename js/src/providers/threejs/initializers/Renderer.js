@@ -4,6 +4,10 @@ const error = require('../../../core/lib/Error').error;
 const getSSAAChunkedRender = require('../helpers/SSAAChunkedRender');
 const { isWebGPU, setTargetViewport } = require('../helpers/gpu');
 const { createToneBlit, createPresent } = require('./passes/blit');
+const createAO = require('./passes/ao');
+const createDepthPeel = require('./passes/depthPeel');
+const createCinematicPresenter = require('./cinematic/present');
+const { createAODepthMaterial } = require('./passes/ao');
 
 const { uniform } = THREE.TSL;
 
@@ -48,6 +52,12 @@ module.exports = function (K3D) {
     const toneBlit = createToneBlit(toneMappingMode);
     const present = createPresent();
     const backend = chooseBackend(K3D);
+    // the advanced renderer's ambient occlusion
+    const ao = createAO(K3D, self);
+
+    K3D.createAODepthMaterial = createAODepthMaterial;
+
+    const depthPeel = createDepthPeel(K3D, self, { toneMappingMode, aoState: ao.state });
 
     self.renderer = new THREE.WebGPURenderer({
         canvas,
@@ -204,6 +214,9 @@ module.exports = function (K3D) {
             self.renderer.clear();
             self.renderer.render(scene, camera);
 
+            // AO on the linear image, before the curve
+            ao.applyOverlay(camera, rt, toneTarget);
+
             toneBlit.source.value = toneTarget.texture;
             toneBlit.premultiplied.value = 1;
 
@@ -215,13 +228,33 @@ module.exports = function (K3D) {
 
         self.renderer.setRenderTarget(destination);
         self.renderer.render(scene, camera);
+
+        // grid and axes go through directRender too - only the main scene gets AO
+        if (scene === self.scene) {
+            ao.applyOverlay(camera, rt, destination);
+        }
     }
 
     self.directRender = directRender;
+    self.frameTarget = () => frameTarget;
 
-    let warnedPipeline = false;
+    // everything cinematic past the choice of mode: presentation, compose, OIDN, screenshots
+    const cinematicPresenter = createCinematicPresenter(K3D, self, {
+        toneBlit,
+        directRender,
+        ensureFrameTarget,
+        frameViewport,
+        presentFrame,
+    });
 
     function render() {
+        if (K3D.parameters.renderer === 'cinematic') {
+            return cinematicPresenter.render();
+        }
+
+        // leaving cinematic: an in-flight accumulation would paint over the raster frames
+        cinematicPresenter.leave();
+
         if (cameras.length === 0) {
             for (let i = 0; i < 3; i++) {
                 cameras.push(self.camera.clone());
@@ -232,11 +265,6 @@ module.exports = function (K3D) {
             if (K3D.disabling) {
                 resolve(null);
                 return;
-            }
-
-            if ((K3D.parameters.depthPeels > 0 || K3D.parameters.renderer !== 'simple') && !warnedPipeline) {
-                warnedPipeline = true;
-                console.warn('K3D: depth peeling, AO and cinematic are not ported to WebGPU yet');
             }
 
             self.renderer.getSize(cssSize);
@@ -259,7 +287,9 @@ module.exports = function (K3D) {
 
             K3D.dispatch(K3D.events.BEFORE_RENDER);
 
-            const currentRenderMethod = directRender;
+            ao.compute(size.x, size.y);
+
+            const currentRenderMethod = K3D.parameters.depthPeels > 0 ? depthPeel.render : directRender;
 
             let p = Promise.resolve();
             const originalControlsEnabledState = self.controls.enabled;
@@ -391,8 +421,37 @@ module.exports = function (K3D) {
         return self.ready.then(render);
     }
 
+    // in cinematic the unforced render requests of one tick collapse into a single
+    // accumulation; headless drops them entirely - there every frame is forced
+    let coalescedRender = null;
+
     this.render = function (force) {
         K3D.labels = [];
+
+        if (K3D.parameters.renderer === 'cinematic' && !force) {
+            if (headless) {
+                return Promise.resolve(null);
+            }
+
+            // abort now, not when the coalesced render starts: the accumulation is superseded
+            cinematicPresenter.abort();
+
+            if (coalescedRender === null) {
+                coalescedRender = new Promise((resolve) => {
+                    setTimeout(() => {
+                        coalescedRender = null;
+                        Promise.resolve(self.render(true)).then(resolve);
+                    }, 0);
+                });
+            }
+
+            return coalescedRender;
+        }
+
+        // a forced render queues behind an accumulation whose result is already obsolete
+        if (force && K3D.parameters.renderer === 'cinematic') {
+            cinematicPresenter.abort();
+        }
 
         // an unforced request arriving while a render is in flight is dropped - the caller gets
         // the frame already on its way. A forced one queues behind it instead, never in parallel.
@@ -427,7 +486,7 @@ module.exports = function (K3D) {
         const chunkHeights = [];
         const chunkCount = Math.max(Math.min(128, K3D.parameters.renderingSteps), 1);
         const aaLevel = Math.max(Math.min(5, K3D.parameters.antialias), 0);
-        const currentRenderMethod = directRender;
+        const currentRenderMethod = K3D.parameters.depthPeels > 0 ? depthPeel.render : directRender;
 
         const s = height / chunkCount;
 
@@ -491,6 +550,8 @@ module.exports = function (K3D) {
             ).then((grid) => {
                 applyClippingPlanes();
 
+                ao.compute(width, height);
+
                 return getSSAAChunkedRender(
                     self.renderer,
                     self.scene,
@@ -511,7 +572,9 @@ module.exports = function (K3D) {
     }
 
     this.renderOffScreen = function (width, height) {
-        return self.ready.then(() => renderOffScreen(width, height));
+        return self.ready.then(() => (K3D.parameters.renderer === 'cinematic'
+            ? cinematicPresenter.offScreen(width, height)
+            : renderOffScreen(width, height)));
     };
 
     this.disposeGPU = function () {

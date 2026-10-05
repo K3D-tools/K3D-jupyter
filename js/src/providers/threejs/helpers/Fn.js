@@ -1,6 +1,7 @@
 const THREE = require('three');
 const { createCanvasGradient } = require('../../../core/lib/helpers/colorMap');
 const Float16Array = require('../../../core/lib/helpers/float16Array');
+const { filterableScalarData } = require('./nodes');
 
 function scaleToColorRange(value, low, high) {
     const range = high - low;
@@ -370,18 +371,20 @@ module.exports = {
      */
     volumeTexture(data, shape, interpolation) {
         const channels = module.exports.volumeChannels(shape);
-        let payload = data;
+        // WebGPU filters no integer format: Int16/Int32 arrive as float32, values unchanged
+        let payload = filterableScalarData(data);
 
         if (channels === 3) {
             const voxels = shape[0] * shape[1] * shape[2];
-            const opaque = (data instanceof Uint8Array) ? 255 : 1.0;
+            const source = payload;
+            const opaque = (source instanceof Uint8Array) ? 255 : 1.0;
 
-            payload = new data.constructor(voxels * 4);
+            payload = new source.constructor(voxels * 4);
 
             for (let i = 0, o = 0, s = 0; i < voxels; i++) {
-                payload[o++] = data[s++];
-                payload[o++] = data[s++];
-                payload[o++] = data[s++];
+                payload[o++] = source[s++];
+                payload[o++] = source[s++];
+                payload[o++] = source[s++];
                 payload[o++] = opaque;
             }
         }

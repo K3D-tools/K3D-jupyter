@@ -2,7 +2,6 @@
 // the path tracer. K3DObjects is the source of truth and is never modified.
 const THREE = require('three');
 const { mergeGeometries, mergeVertices } = require('three/examples/jsm/utils/BufferGeometryUtils');
-const { FogVolumeMaterial } = require('three-gpu-pathtracer');
 const streamLine = require('../../helpers/Streamline');
 const Fn = require('../../helpers/Fn');
 const buffer = require('../../../../core/lib/helpers/buffer');
@@ -166,6 +165,33 @@ function bakeInjectedColorMap(geometry, json) {
     return baked;
 }
 
+// every buffer shared but the index, which the BVH build sorts, and without a bounds tree
+function tracerOwnGeometry(source) {
+    const geometry = new THREE.BufferGeometry();
+
+    if (source.index) {
+        geometry.setIndex(new THREE.BufferAttribute(source.index.array.slice(), 1));
+    }
+
+    Object.keys(source.attributes).forEach((name) => {
+        geometry.setAttribute(name, source.attributes[name]);
+    });
+    source.groups.forEach((group) => {
+        geometry.addGroup(group.start, group.count, group.materialIndex);
+    });
+    geometry.setDrawRange(source.drawRange.start, source.drawRange.count);
+
+    if (source.boundingBox) {
+        geometry.boundingBox = source.boundingBox.clone();
+    }
+
+    if (source.boundingSphere) {
+        geometry.boundingSphere = source.boundingSphere.clone();
+    }
+
+    return geometry;
+}
+
 function buildPassthrough(sourceObj, json) {
     const group = new THREE.Group();
 
@@ -186,6 +212,10 @@ function buildPassthrough(sourceObj, json) {
             geometry = bakeInjectedColorMap(geometry, json);
             material.vertexColors = true;
         }
+
+        // the tracer builds its BVH in place (it reorders the index) and adds normals and
+        // tangents: the raster object's geometry, and the picking BVH on it, must not see that
+        geometry = tracerOwnGeometry(geometry);
 
         const clone = new THREE.Mesh(geometry, material);
 
@@ -662,11 +692,8 @@ function buildTextureData(json, sourceMesh) {
 // construction: FogVolumeMaterial declares it only after MeshStandardMaterial has already
 // warned about an unknown parameter
 function fogBoundary() {
-    const material = new FogVolumeMaterial();
-
-    material.density = 0;
-
-    return material;
+    // TODO(webgpu C3): the medium integrator claims this box through the tracer's fns hooks
+    return new THREE.MeshStandardMaterial({ transparent: true, opacity: 0 });
 }
 
 function buildVolume(sourceObj) {
@@ -926,8 +953,8 @@ module.exports = function createSceneProxy(K3D) {
 
                     // the medium does not read the mask, so a masked volume keeps the
                     // raster path rather than being traced as if it had none
-                    if (sourceObj.material && sourceObj.material.defines
-                        && sourceObj.material.defines.USE_MASK === 1) {
+                    if (sourceObj.material && sourceObj.material.uniforms
+                        && sourceObj.material.uniforms.mask && sourceObj.material.uniforms.mask.value) {
                         console.warn('K3D.cinematic: the path tracer does not apply volume masks - '
                             + `volume ${id} stays on the raster layer`);
 
@@ -937,8 +964,7 @@ module.exports = function createSceneProxy(K3D) {
                     // the medium takes its density from the red channel and its colour from a
                     // transfer function, so an RGB volume would be traced as a fog shaped by
                     // red and tinted by a ramp that carries no colour at all
-                    if (sourceObj.material && sourceObj.material.defines
-                        && sourceObj.material.defines.USE_RGB_VOLUME === 1) {
+                    if (sourceObj.material && sourceObj.material.userData.k3dRgbVolume) {
                         console.warn('K3D.cinematic: the path tracer has no medium for colour per '
                             + `voxel - volume ${id} stays on the raster layer`);
 

@@ -1,0 +1,310 @@
+// The path tracer on WebGPU (three-gpu-pathtracer 0.0.26, wavefront). The boundary is the one the
+// WebGL backend had: a Scene of Mesh(Standard|Physical)Material and a camera in, sample counts out.
+// A sample is no longer one call: one renderSample() is one bounce for frameBudget path slots,
+// maxSamples stops every pixel at the budget, and the counts are read back asynchronously.
+const THREE = require('three');
+const { WebGPUPathTracer } = require('three-gpu-pathtracer/webgpu');
+const { isWebGPU } = require('../../helpers/gpu');
+const seededRandom = require('./seededRandom');
+
+// how many tracer rounds between two sample-count readbacks
+const COUNT_EVERY = 4;
+
+module.exports = function createWebGPUBackend(renderer) {
+    let tracer = null;
+    // bumped by everything that discards the accumulation
+    let epoch = 0;
+    let counts = { min: 0, max: 0, avg: 0 };
+    let countsEpoch = -1;
+    let measuring = null;
+    let rounds = 0;
+    // no path has finished since the last reset: the kernels may still be compiling
+    let warming = true;
+    let fixedSize = null;
+    // renderSample() blits to whatever target is bound; K3D composes from tracer.target itself
+    const sink = new THREE.RenderTarget(1, 1);
+
+    function invalidateCounts() {
+        epoch += 1;
+        counts = { min: 0, max: 0, avg: 0 };
+        rounds = 0;
+        warming = true;
+    }
+
+    function measure() {
+        if (measuring !== null) {
+            return;
+        }
+
+        const at = epoch;
+
+        measuring = tracer.getSampleCountsAsync().then((measured) => {
+            measuring = null;
+
+            // a reset since then made the numbers someone else's
+            if (at !== epoch) {
+                return;
+            }
+
+            counts = measured;
+            countsEpoch = at;
+
+            if (measured.max > 0) {
+                warming = false;
+            }
+        }, () => {
+            measuring = null;
+        });
+    }
+
+    function syncSize() {
+        const size = new THREE.Vector2();
+
+        if (fixedSize !== null) {
+            tracer.setSize(fixedSize.width, fixedSize.height);
+
+            return;
+        }
+
+        renderer.getDrawingBufferSize(size);
+        tracer.setSize(Math.max(1, size.x), Math.max(1, size.y));
+    }
+
+    return {
+        isSupported() {
+            return this.unsupportedReason() === null;
+        },
+
+        // null when the tracer can run, else the reason - cinematic never silently rasterises
+        unsupportedReason() {
+            if (!renderer._initialized) {
+                return null;
+            }
+
+            if (!isWebGPU(renderer)) {
+                return 'the path tracer needs WebGPU, and this browser runs the WebGL2 backend';
+            }
+
+            return null;
+        },
+
+        isReady() {
+            return tracer !== null;
+        },
+
+        // the medium integrator is not ported yet: volumes stay on the raster layer
+        volumeSupported() {
+            return false;
+        },
+
+        init() {
+            tracer = new WebGPUPathTracer(renderer);
+            tracer.dynamicLowRes = false;
+            tracer.minSamples = 0;
+            tracer.renderDelay = 0;
+            tracer.fadeDuration = 0;
+            tracer.synchronizeRenderSize = false;
+            tracer.setRandom(seededRandom.random);
+
+            if (typeof window !== 'undefined') {
+                // diagnostic handle for headless probes
+                window.__k3dTracer = tracer;
+            }
+        },
+
+        setBounces(bounces) {
+            tracer.maxBounces = bounces;
+            invalidateCounts();
+        },
+
+        setGlossyFilter(factor) {
+            tracer.filterGlossyFactor = factor;
+            invalidateCounts();
+        },
+
+        // null: fresh noise on every accumulation. An integer: the blue-noise offsets drawn from
+        // it and the sequence restarted on every reset, so N samples are a pure function of the scene
+        setSeed(seed) {
+            const pinned = seed !== null && seed !== undefined;
+
+            tracer.stableNoise = pinned;
+            seededRandom.setSeed(pinned ? seed : null);
+            tracer.reset();
+            invalidateCounts();
+        },
+
+        // tiles were the WebGL tracer's way of bounding one call; frameBudget bounds it here
+        setTiles() {
+            return 1;
+        },
+
+        setBlendEveryTile() {},
+
+        tileCount() {
+            return 1;
+        },
+
+        setScene(scene, camera) {
+            tracer.setScene(scene, camera);
+            invalidateCounts();
+        },
+
+        // geometry BVHs are built synchronously by the tracer; the caller builds on the main thread
+        setSceneAsync() {
+            return Promise.resolve(false);
+        },
+
+        depthOfField() {
+            if (!tracer || !tracer.camera) {
+                return null;
+            }
+
+            return {
+                bokehSize: tracer.camera.bokehSize / 1000.0,
+                focusDistance: tracer.camera.focusDistance,
+                apertureBlades: tracer.camera.apertureBlades,
+            };
+        },
+
+        // the lens lives on the camera (a PhysicalCamera); the shim reads it into the ray
+        setDepthOfField(size, distance, blades) {
+            if (!tracer || !tracer.camera) {
+                return false;
+            }
+
+            tracer.camera.bokehSize = size * 1000.0;
+            tracer.camera.focusDistance = distance;
+            tracer.camera.apertureBlades = blades >= 3 ? blades : 0;
+            tracer.updateCamera();
+            invalidateCounts();
+
+            return true;
+        },
+
+        updateCamera() {
+            tracer.updateCamera();
+            invalidateCounts();
+        },
+
+        updateEnvironment() {
+            tracer.updateEnvironment();
+            invalidateCounts();
+        },
+
+        setFixedSize(width, height) {
+            fixedSize = { width, height };
+            tracer.setSize(width, height);
+            invalidateCounts();
+        },
+
+        releaseFixedSize() {
+            fixedSize = null;
+            invalidateCounts();
+        },
+
+        // straight colour, coverage in alpha, RGBA32F
+        targetTexture() {
+            return tracer.target;
+        },
+
+        targetRenderTarget() {
+            if (!tracer) {
+                return null;
+            }
+
+            const texture = tracer.target;
+
+            return { texture, width: texture.width, height: texture.height };
+        },
+
+        // equal keys, equal image: epoch moves with every change of what is accumulated
+        accumulationKey() {
+            return `${epoch}:${countsEpoch === epoch ? counts.min : 0}`;
+        },
+
+        sampleCount() {
+            return countsEpoch === epoch ? counts.min : 0;
+        },
+
+        // what a sample loop should show: whole samples every pixel has reached
+        averageSampleCount() {
+            return countsEpoch === epoch ? counts.avg : 0;
+        },
+
+        updateMaterials() {
+            tracer.updateMaterials();
+            invalidateCounts();
+        },
+
+        // no finished path since the reset: the first rounds compile the kernels
+        isCompiling() {
+            return Boolean(tracer) && warming;
+        },
+
+        setBudget(samples) {
+            tracer.maxSamples = samples;
+        },
+
+        renderSample() {
+            syncSize();
+
+            const previous = renderer.getRenderTarget();
+
+            renderer.setRenderTarget(sink);
+            tracer.renderSample();
+            renderer.setRenderTarget(previous);
+
+            rounds += 1;
+
+            if (rounds % COUNT_EVERY === 0) {
+                measure();
+            }
+
+            return { samples: countsEpoch === epoch ? counts.min : 0 };
+        },
+
+        // resolves with the counts of the accumulation as it stands, measured after the work queued
+        measureAsync() {
+            const at = epoch;
+
+            return tracer.getSampleCountsAsync().then((measured) => {
+                if (at === epoch) {
+                    counts = measured;
+                    countsEpoch = at;
+
+                    if (measured.max > 0) {
+                        warming = false;
+                    }
+                }
+
+                return measured;
+            });
+        },
+
+        reset() {
+            tracer.reset();
+            invalidateCounts();
+        },
+
+        setVariance() {},
+
+        varianceHalves() {
+            return null;
+        },
+
+        releaseBVHWorker() {},
+
+        dispose() {
+            if (tracer) {
+                if (typeof window !== 'undefined' && window.__k3dTracer === tracer) {
+                    delete window.__k3dTracer;
+                }
+
+                tracer.dispose();
+                tracer = null;
+            }
+
+            sink.dispose();
+        },
+    };
+};

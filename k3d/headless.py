@@ -544,6 +544,17 @@ class k3d_remote:
             "? K3DInstance.glInfo : null;"
         )
 
+    def get_gpu_info(self):
+        """The backend ('webgpu' or 'webgl2'), the adapter and its limits, or None before the GPU is up.
+
+        WebGPU falls back to the WebGL2 backend of the same renderer without failing, so a run
+        that expected WebGPU checks gpuInfo['backend'] rather than trusting the browser flags.
+        """
+        return self.browser.execute_script(
+            "return typeof K3DInstance !== 'undefined' && K3DInstance "
+            "? (K3DInstance.gpuInfo || null) : null;"
+        )
+
     def get_browser_screenshot(self):
         return self.browser.get_screenshot_as_png()
 

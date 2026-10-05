@@ -7,6 +7,13 @@ const { volumeTexture } = require('../helpers/Fn');
 const { areAllChangesResolve } = require('../helpers/Fn');
 const { commonUpdate } = require('../helpers/Fn');
 const { ensure256size } = require('../helpers/Fn');
+const { depthFromViewZ, windowDepth, filterableScalarData } = require('../helpers/nodes');
+const {
+    emptyShadow, createClipPlanes, createVolumeUniforms, uniformsContract, createVolumeMarch,
+    createLightMapMaterial, marchMaterial, aoShellFragment,
+} = require('../helpers/volumeNodes');
+
+const { TSL } = THREE;
 
 /**
  * Loader strategy to handle Volume object
@@ -30,13 +37,12 @@ module.exports = {
         config.shadow_res = closestPowOfTwo(config.shadow_res || 128);
 
         const randomMul = typeof (window.randomMul) !== 'undefined' ? window.randomMul : 255.0;
-        const gl = K3D.getWorld().renderer.getContext();
         const geometry = new THREE.BoxGeometry(1, 1, 1);
         const modelMatrix = new THREE.Matrix4();
         const translation = new THREE.Vector3();
         const rotation = new THREE.Quaternion();
         const scale = new THREE.Vector3();
-        const maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+        const maxTextureSize = (K3D.gpuInfo && K3D.gpuInfo.maxTextureSize) || 8192;
         let lightMapSize = config.shadow_res;
         const colorMap = (config.color_map && config.color_map.data) || null;
         let opacityFunction = (config.opacity_function && config.opacity_function.data) || null;
@@ -61,7 +67,7 @@ module.exports = {
         const lightMapRenderTargetSize = closestPowOfTwo(Math.sqrt(lightMapSize * lightMapSize * lightMapSize));
 
         if (lightMapRenderTargetSize > maxTextureSize) {
-            throw new Error(`To big light map size. gl.MAX_TEXTURE_SIZE=${maxTextureSize}`);
+            throw new Error(`To big light map size. maxTextureDimension2D=${maxTextureSize}`);
         }
 
         if (opacityFunction === null || opacityFunction.length === 0) {
@@ -105,7 +111,7 @@ module.exports = {
         colormap.needsUpdate = true;
 
         if (config.shadow !== 'off') {
-            textureRTT = new THREE.WebGLRenderTarget(lightMapRenderTargetSize, lightMapRenderTargetSize, {
+            textureRTT = new THREE.RenderTarget(lightMapRenderTargetSize, lightMapRenderTargetSize, {
                 minFilter: THREE.LinearFilter,
                 magFilter: THREE.LinearFilter,
                 format: THREE.RedFormat,
@@ -136,119 +142,82 @@ module.exports = {
             maskEnabled = true;
         }
 
-        const uniforms = {
-            maskOpacities: { value: ensure256size(config.mask_opacities.data) },
-            lightMapSize: { value: new THREE.Vector3(lightMapSize, lightMapSize, lightMapSize) },
-            volumeMapSize: {
-                value: new THREE.Vector3(
-                    config.volume.shape[2],
-                    config.volume.shape[1],
-                    config.volume.shape[0],
-                ),
-            },
-            lightMapRenderTargetSize: { value: new THREE.Vector2(lightMapRenderTargetSize, lightMapRenderTargetSize) },
-            low: { value: colorRange[0] },
-            high: { value: colorRange[1] },
-            samples: { value: samples },
-            alpha_coef: { value: config.alpha_coef },
-            gradient_step: { value: config.gradient_step },
-            roughness: { value: typeof (config.roughness) !== 'undefined' ? config.roughness : 0.25 },
-            metalness: { value: typeof (config.metalness) !== 'undefined' ? config.metalness : 0.0 },
+        const u = createVolumeUniforms({
+            translation,
+            rotation,
+            scale,
+            low: colorRange[0],
+            high: colorRange[1],
+            samples,
+            gradientStep: config.gradient_step,
+            alphaCoef: config.alpha_coef,
+            roughness: typeof (config.roughness) !== 'undefined' ? config.roughness : 0.25,
+            metalness: typeof (config.metalness) !== 'undefined' ? config.metalness : 0.0,
             // the march has no use for it; the cinematic tracer reads it off this material
-            light_scale: { value: typeof (config.light_scale) !== 'undefined' ? config.light_scale : 1.0 },
-            translation: { value: translation },
-            rotation: { value: rotation },
-            shadowTexture: { type: 't', value: (textureRTT ? textureRTT.texture : null) },
-            scale: { value: scale },
-            volumeTexture: { type: 't', value: texture },
-            mask: { type: 't', value: mask },
-            colormap: { type: 't', value: colormap },
-            jitterTexture: { type: 't', value: jitterTexture },
-        };
-
-        const material = new THREE.ShaderMaterial({
-            uniforms: _.merge(
-                uniforms,
-                THREE.UniformsLib.lights,
-            ),
-            defines: {
-                K3D_ENV_LIGHT: (K3D.parameters.renderer === 'simple' ? 0 : 1),
-                USE_SHADOW: (config.shadow !== 'off' ? 1 : 0),
-                USE_MASK: (maskEnabled ? 1 : 0),
-                USE_RGB_VOLUME: (isRgbVolume ? 1 : 0),
-            },
-            vertexShader: require('./shaders/Volume.vertex.glsl'),
-            fragmentShader: require('../helpers/ggxChunk')(require('./shaders/Volume.fragment.glsl')),
-            side: THREE.BackSide,
-            depthTest: false,
-            depthWrite: false,
-            lights: true,
-            clipping: true,
-            transparent: true,
+            lightScale: typeof (config.light_scale) !== 'undefined' ? config.light_scale : 1.0,
+            volumeTexture: texture,
+            colormap,
+            jitterTexture,
+            mask,
+            maskOpacities: ensure256size(config.mask_opacities.data),
         });
 
-        material.uniforms.k3dEnvSH = K3D.getWorld().k3dEnvSH;
-        material.uniforms.k3dEnvRotation = K3D.getWorld().k3dEnvRotation;
-        material.uniforms.k3dEnvLightDir = K3D.getWorld().k3dEnvLightDir;
-        material.uniforms.k3dEnvLightColor = K3D.getWorld().k3dEnvLightColor;
+        u.lightMapSize = TSL.uniform(new THREE.Vector3(lightMapSize, lightMapSize, lightMapSize));
+        u.lightMapRenderTargetSize = TSL.uniform(new THREE.Vector2(lightMapRenderTargetSize, lightMapRenderTargetSize));
+        u.volumeMapSize = TSL.uniform(new THREE.Vector3(
+            config.volume.shape[2],
+            config.volume.shape[1],
+            config.volume.shape[0],
+        ));
+        u.shadowTexture = TSL.texture(textureRTT ? textureRTT.texture : emptyShadow);
 
-        Object.assign(material.uniforms, K3D.getWorld().k3dVolumePeel);
+        const opts = { rgb: isRgbVolume, mask: maskEnabled, shadow: config.shadow !== 'off' };
 
         geometry.computeBoundingSphere();
         geometry.computeBoundingBox();
 
-        const object = new THREE.Mesh(geometry, material);
+        const object = new THREE.Mesh(geometry);
+        const clip = createClipPlanes(K3D, object);
+        const color = createVolumeMarch(K3D, u, clip, opts);
+        const material = marchMaterial(color.march(), false);
+
+        material.uniforms = uniformsContract(u, {
+            shadowTexture: u.shadowTexture,
+            lightMapSize: u.lightMapSize,
+            volumeMapSize: u.volumeMapSize,
+        });
+        object.material = material;
+        // the cinematic proxy has no medium for colour per voxel
+        material.userData.k3dRgbVolume = isRgbVolume;
+
         // the peel loop renders volumes as ray segments between layer depths (#277)
         object.userData.k3dVolumeSegments = true;
         object.applyMatrix4(modelMatrix);
         object.updateMatrixWorld();
 
         // the volume's occluder shell for the AO prepass: the same march, exiting with
-        // the depth of the point where accumulated opacity crosses one half. Uniforms
-        // shared by reference. MIP has no meaningful shell and stays out of AO.
+        // the depth of the point where accumulated opacity crosses one half
+        const shell = createVolumeMarch(K3D, u, clip, { ...opts, aoPass: true });
+
         object.userData.k3dVolumeShell = true;
-        object.userData.k3dAODepthMaterial = new THREE.ShaderMaterial({
-            uniforms: material.uniforms,
-            defines: { K3D_AO_DEPTH_PASS: 1, ...material.defines },
-            vertexShader: require('./shaders/Volume.vertex.glsl'),
-            fragmentShader: require('../helpers/ggxChunk')(require('./shaders/Volume.fragment.glsl')),
-            side: THREE.BackSide,
-            depthTest: true,
-            depthWrite: true,
-            lights: true,
-            clipping: true,
-            extensions: {
-                fragDepth: true,
-            },
-        });
+        object.userData.k3dAODepthMaterial = marchMaterial(
+            aoShellFragment(shell.march, shell.outDepth, depthFromViewZ, windowDepth),
+            true,
+        );
 
         /*
             Light Map support
          */
         if (config.shadow !== 'off') {
+            const lightMap = createLightMapMaterial(u, clip, opts);
+
             sceneRTT = new THREE.Scene();
             quadRTT = new THREE.Mesh(
                 new THREE.PlaneGeometry(lightMapRenderTargetSize, lightMapRenderTargetSize),
-                new THREE.ShaderMaterial({
-                    uniforms: _.merge(
-                        uniforms,
-                        THREE.UniformsLib.lights,
-                        {
-                            lightDirection: { type: 'v3', value: new THREE.Vector3() },
-                        },
-                    ),
-                    defines: {
-                        USE_MAP: 1,
-                        USE_MASK: (maskEnabled ? 1 : 0),
-                        USE_RGB_VOLUME: (isRgbVolume ? 1 : 0),
-                    },
-                    vertexShader: require('./shaders/Volume.lightmap.vertex.glsl'),
-                    fragmentShader: require('./shaders/Volume.lightmap.fragment.glsl'),
-                    clipping: true,
-                    depthWrite: false,
-                    depthTest: false,
-                }),
+                lightMap.material,
             );
+            quadRTT.material.uniforms = { volumeTexture: u.volume, colormap: u.colormap };
+            quadRTT.frustumCulled = false;
 
             // for clipping planes
             quadRTT.applyMatrix4(modelMatrix);
@@ -267,33 +236,32 @@ module.exports = {
             sceneRTT.add(quadRTT);
 
             object.refreshLightMap = function (direction) {
-                if (textureRTT) {
-                    const { renderer } = K3D.getWorld();
-                    const cameraPosition = new THREE.Vector3();
-
-                    if (direction) {
-                        quadRTT.material.uniforms.lightDirection.value.fromArray(direction).normalize();
-                    } else {
-                        K3D.getWorld().camera.getWorldPosition(cameraPosition);
-                        quadRTT.material.uniforms.lightDirection.value.copy(
-                            translation.clone().sub(cameraPosition).normalize(),
-                        );
-                    }
-
-                    K3D.getWorld().camera.updateMatrixWorld();
-
-                    quadRTT.material.uniformsNeedUpdate = true;
-
-                    renderer.clippingPlanes = [];
-                    K3D.parameters.clippingPlanes.forEach((plane) => {
-                        renderer.clippingPlanes.push(new THREE.Plane(new THREE.Vector3().fromArray(plane), plane[3]));
-                    });
-
-                    renderer.setRenderTarget(textureRTT);
-                    renderer.clear(true, true, true);
-                    renderer.render(sceneRTT, cameraRTT);
-                    renderer.setRenderTarget(null);
+                if (!textureRTT) {
+                    return;
                 }
+
+                const { renderer } = K3D.getWorld();
+                const cameraPosition = new THREE.Vector3();
+
+                if (direction) {
+                    lightMap.lightDirection.value.fromArray(direction).normalize();
+                } else {
+                    K3D.getWorld().camera.getWorldPosition(cameraPosition);
+                    lightMap.lightDirection.value.copy(
+                        translation.clone().sub(cameraPosition).normalize(),
+                    );
+                }
+
+                K3D.getWorld().camera.updateMatrixWorld();
+                clip.refresh(object);
+
+                const previousTarget = renderer.getRenderTarget();
+
+                renderer.setRenderTarget(textureRTT);
+                renderer.setClearColor(0, 0);
+                renderer.clear(true, true, true);
+                renderer.render(sceneRTT, cameraRTT);
+                renderer.setRenderTarget(previousTarget);
             };
 
             if (config.shadow === 'dynamic') {
@@ -320,19 +288,14 @@ module.exports = {
             }
 
             object.quadRTT = quadRTT;
-            object.refreshLightMap();
+            // the GPU may still be starting
+            K3D.getWorld().ready.then(() => object.refreshLightMap());
         }
 
         object.onRemove = function () {
-            if (quadRTT) {
-                quadRTT.material.uniforms.volumeTexture.value.dispose();
-                quadRTT.material.uniforms.volumeTexture.value = undefined;
-            }
-
             if (object.material.uniforms.volumeTexture.value) {
                 object.material.uniforms.volumeTexture.value.dispose();
             }
-            object.material.uniforms.volumeTexture.value = undefined;
 
             if (object.material.uniforms.mask && object.material.uniforms.mask.value) {
                 object.material.uniforms.mask.value.dispose();
@@ -340,7 +303,6 @@ module.exports = {
             }
 
             object.material.uniforms.colormap.value.dispose();
-            object.material.uniforms.colormap.value = undefined;
             jitterTexture.dispose();
             jitterTexture = undefined;
 
@@ -388,12 +350,13 @@ module.exports = {
         }
 
         if (typeof (changes.volume) !== 'undefined' && !changes.volume.timeSeries) {
-            if (obj.material.uniforms.volumeTexture.value.image.data.constructor === changes.volume.data.constructor
+            if (obj.material.uniforms.volumeTexture.value.image.data.constructor
+                    === filterableScalarData(changes.volume.data).constructor
                 && obj.material.uniforms.volumeTexture.value.image.data.length === changes.volume.data.length
                 && obj.material.uniforms.volumeTexture.value.image.width === changes.volume.shape[2]
                 && obj.material.uniforms.volumeTexture.value.image.height === changes.volume.shape[1]
                 && obj.material.uniforms.volumeTexture.value.image.depth === changes.volume.shape[0]) {
-                obj.material.uniforms.volumeTexture.value.image.data = changes.volume.data;
+                obj.material.uniforms.volumeTexture.value.image.data = filterableScalarData(changes.volume.data);
                 obj.material.uniforms.volumeTexture.value.needsUpdate = true;
 
                 resolvedChanges.volume = null;
@@ -419,7 +382,6 @@ module.exports = {
             // the shader has USE_MASK at all, and without it the object has to be rebuilt
             if (obj.material.uniforms.mask.value !== null) {
                 obj.material.uniforms.maskOpacities.value = ensure256size(changes.mask_opacities.data);
-                obj.material.uniforms.maskOpacities.value.needsUpdate = true;
 
                 resolvedChanges.mask_opacities = null;
             }
@@ -437,10 +399,7 @@ module.exports = {
             obj.material.uniforms.colormap.value.image = canvas;
             obj.material.uniforms.colormap.value.needsUpdate = true;
 
-            if (obj.quadRTT) {
-                obj.quadRTT.material.uniforms.colormap.value.image = canvas;
-                obj.quadRTT.material.uniforms.colormap.value.needsUpdate = true;
-            }
+            // the light map samples the same colormap node
 
             resolvedChanges.color_map = null;
             resolvedChanges.opacity_function = null;

@@ -53,7 +53,7 @@ function getVoxelChunkObject(K3D, config, voxelSize, chunkStructure) {
         material.transparent = config.opacity !== 1.0;
     } else {
         material.blending = THREE.NoBlending;
-        material.onBeforeCompile = K3D.colorOnBeforeCompile;
+        K3D.peelMaterial(material);
         material.userData.k3dPeelDepthOut = true;
     }
 

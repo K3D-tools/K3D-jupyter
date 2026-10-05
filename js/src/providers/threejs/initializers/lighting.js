@@ -1,5 +1,6 @@
 const THREE = require('three');
 const environmentHelper = require('../helpers/environment');
+const { createLightNodes } = require('../helpers/lightingNodes');
 
 /**
  * Lighting of the three renderer modes: the simple renderer's light kit, and for advanced and
@@ -69,7 +70,22 @@ module.exports = function installLighting(K3D, self) {
 
     self.scene.add(ambientLight);
 
+    // the same lights as uniforms, for the materials that light themselves
+    self.k3dLightNodes = createLightNodes(self);
+
+    function refreshLightNodes() {
+        self.k3dLightNodes.refresh(
+            [ambientLight],
+            [self.keyLight, self.headLight, self.fillLight, self.backLight],
+        );
+    }
+
     self.recalculateLights = function (value) {
+        recalculateLights(value);
+        refreshLightNodes();
+    };
+
+    function recalculateLights(value) {
         if (K3D.parameters.renderer === 'advanced' || K3D.parameters.renderer === 'cinematic') {
             // The environment is the only light: the maps are normalised to the mean
             // delivery of the whole simple rig, so switching modes changes the light
@@ -158,7 +174,7 @@ module.exports = function installLighting(K3D, self) {
         self.headLight.visible = value > 0.0;
         self.fillLight.visible = value > 0.0;
         self.backLight.visible = value > 0.0;
-    };
+    }
 
     let pmrem = null;
     let environmentSource = null;
@@ -200,9 +216,12 @@ module.exports = function installLighting(K3D, self) {
             }
 
             const rotation = environmentRotation(K3D);
+            // WebGLRenderer negated the angles before building the matrix and WebGPURenderer
+            // does not: negated here, the environment lands where it always has
+            const raster = new THREE.Euler(-rotation.x, -rotation.y, -rotation.z, rotation.order);
 
-            self.scene.environmentRotation.copy(rotation);
-            self.scene.backgroundRotation.copy(rotation);
+            self.scene.environmentRotation.copy(raster);
+            self.scene.backgroundRotation.copy(raster);
             self.scene.background = null;
         } else {
             self.scene.environment = null;

@@ -7,7 +7,6 @@ THREE.ColorManagement.enabled = false;
 const threeMeshBVH = require('three-mesh-bvh');
 
 require('./helpers/THREE.STLLoader')(THREE);
-require('./helpers/THREE.CopyShader')(THREE);
 require('./helpers/THREE.TrackballControls')(THREE);
 require('./helpers/THREE.SliceControls')(THREE);
 require('./helpers/THREE.VolumeSidesControls')(THREE);

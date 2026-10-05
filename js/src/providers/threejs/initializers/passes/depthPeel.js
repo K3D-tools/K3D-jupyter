@@ -1,204 +1,212 @@
 const THREE = require('three');
+const { toTex } = require('./aoNodes');
+const { k3dToneMap, placeholder } = require('./blit');
+const { createVolumePeelNodes } = require('../../helpers/volumeNodes');
 
-function depthOnBeforeCompile(globalPeelUniforms, shader) {
-    if (typeof (shader.defines) === 'undefined') {
-        shader.defines = {};
-    }
+const {
+    Fn, If, Discard, vec2, vec4, int, uniform, texture, mrt, output, mix, max, clamp,
+    screenUV, viewportUV, positionView, cameraNear, cameraFar, viewZToPerspectiveDepth,
+} = THREE.TSL;
 
-    if (typeof (shader.defines.PROVIDED_FRAG_COORD_Z) === 'undefined') {
-        shader.defines.PROVIDED_FRAG_COORD_Z = 0;
-    }
+const farTexture = new THREE.DataTexture(new Float32Array([1, 1, 1, 1]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
 
-    shader.uniforms.uScreenSize = globalPeelUniforms.uScreenSize;
-    shader.uniforms.uPrevDepthTexture = globalPeelUniforms.uPrevDepthTexture;
-    shader.uniforms.uLayer = globalPeelUniforms.uLayer;
-    shader.uniforms.uDepthOffset = globalPeelUniforms.uDepthOffset;
+farTexture.needsUpdate = true;
 
-    // Raw depth into a float target: RGBA8 packing quantised at the order of uDepthOffset,
-    // turning the classification of close fragments into per-pixel noise. gl_FragCoord.z, not
-    // the material's fragCoordZ - the reconstruction disagrees with the colour pass by an ulp.
-    shader.fragmentShader = shader.fragmentShader.replace(
-        'gl_FragColor = packDepthToRGBA( fragCoordZ );',
-        'gl_FragColor = vec4( gl_FragCoord.z, 0.0, 0.0, 1.0 );',
+/**
+ * The nodes every peeled material shares: the layer, the previous layer's depth and the mask that
+ * discards what is not strictly behind it. Depth is window depth, as WebGL's gl_FragCoord.z was.
+ */
+function createPeelNodes() {
+    const layer = uniform(0, 'int');
+    const prevDepth = texture(farTexture);
+    // bridges the ulp disagreement between the depth written and the depth tested
+    const depthOffset = uniform(0.0000001);
+    const fragmentDepth = viewZToPerspectiveDepth(positionView.z, cameraNear, cameraFar);
+
+    // a material that computes its own depth (impostors) builds the mask from that
+    const maskFor = (depth) => layer.equal(int(0)).or(
+        prevDepth.sample(screenUV).r.add(depthOffset).sub(depth).lessThan(0.0),
     );
 
-    shader.fragmentShader = require('../shaders/depthShader.fragment.header.glsl') + shader.fragmentShader;
-    shader.fragmentShader = shader.fragmentShader.replace(
-        /}(?![\s\S]*})/gm,
-        require('../shaders/depthShader.fragment.tail.glsl'),
-    );
-}
-
-function colorOnBeforeCompile(globalPeelUniforms, shader) {
-    if (shader.fragmentShader.indexOf('#include <packing>') === -1) {
-        shader.fragmentShader = shader.fragmentShader.replace(
-            '#include <common>',
-            '#include <common>\n#include <packing>',
-        );
-    }
-    shader.fragmentShader = shader.fragmentShader.replace('#include <packing>', '');
-    shader.fragmentShader = `${'#include <packing>\n'
-    + 'uniform sampler2D uPrevColorTexture;\n'}${
-        shader.fragmentShader}`;
-
-    if (typeof (shader.defines) === 'undefined') {
-        shader.defines = {};
-    }
-
-    // own depth into attachment 1 - what lets a layer cost one pass instead of two
-    shader.defines.K3D_PEEL_DEPTH_OUT = 1;
-
-    depthOnBeforeCompile(globalPeelUniforms, shader);
+    return {
+        layer,
+        prevDepth,
+        depthOffset,
+        fragmentDepth,
+        maskFor,
+        mask: maskFor(fragmentDepth),
+        depthOutputFor: (depth) => vec4(depth, 0.0, 0.0, 1.0),
+    };
 }
 
 /**
  * Depth peeling: the scene in layers front to back, composited into one accumulator, with volumes
- * marched in the segments between the layers (#277). Orthogonal to the renderer mode.
+ * marched in the segments between the layers (#277). Orthogonal to the renderer mode. Every layer
+ * is one MRT pass: attachment 0 the layer colour, attachment 1 its depth (peelDepth).
  * @param {Object} K3D current K3D instance
  * @param {Object} self the world the Renderer initializer runs on
  * @param {Object} shared resources of the raster pipeline; aoState() is null without AO
  */
 module.exports = function createDepthPeel(K3D, self, shared) {
-    const {
-        gl,
-        globalPeelUniforms,
-        toneMappingMode,
-        planeGeometry,
-        depthMaterial,
-        peelDummyNear,
-        peelDummyFar,
-        aoState,
-    } = shared;
+    const { toneMappingMode, aoState } = shared;
+    const peel = createPeelNodes();
     const targets = [];
     const mrtTargets = [];
-    // An empty layer makes every deeper one empty too, so the loop can stop there. Occlusion
-    // queries answer a frame late: the last two layers are probed and the budget shrinks only
-    // while both come back empty, which keeps one known-empty layer as headroom. budget < 0 is
-    // "not measured"; renders into a target ignore it and peel the full count.
-    const peelProbe = {
-        budget: -1, peels: -1, pending: null, free: [],
-    };
-    const compositeScene = new THREE.Scene();
-    const compositeMaterial = new THREE.ShaderMaterial({
-        uniforms: {
-            uTextureA: { value: null },
-            uTextureB: { value: null },
-            uBlit: { value: 0 },
-            uToneMapping: toneMappingMode,
-            toneMappingExposure: { value: 1.0 },
-            tAO: { value: null },
-            tAOVol: { value: null },
-            tAODepth: { value: null },
-            uAoScale: { value: new THREE.Vector2(1, 1) },
-            uAoBias: { value: new THREE.Vector2(0, 0) },
-            uAoEnabled: { value: 0 },
-        },
-        vertexShader: require('../shaders/composite.vertex.glsl'),
-        fragmentShader: require('../shaders/composite.fragment.glsl'),
-        transparent: true,
-        depthTest: false,
-        depthWrite: false,
-        blending: THREE.CustomBlending,
-        blendEquation: THREE.AddEquation,
-        blendDst: THREE.OneFactor,
-        blendDstAlpha: null,
-        blendSrc: THREE.OneMinusDstAlphaFactor,
-        blendSrcAlpha: null,
+    const layerMRT = mrt({
+        output,
+        peelDepth: peel.depthOutputFor(peel.fragmentDepth),
     });
-    const compositePlane = new THREE.Mesh(planeGeometry, compositeMaterial);
 
-    compositePlane.frustumCulled = false;
-    compositeScene.add(compositePlane);
+    // empty layer, far plane
+    layerMRT.setClearColor('output', 0x000000, 0);
+    layerMRT.setClearColor('peelDepth', 0xff0000, 1);
 
-    // [0], [1] - layer depth flip/flop (raw z in .r); [2] - accumulator; [3] - layer colour.
+    self.k3dPeel = peel;
+    // the segment bounds every volume marches between, shared with the cinematic volume layer
+    self.k3dVolumePeel = createVolumePeelNodes();
+
+    // a material taking part in the peel; impostors pass the depth they compute themselves
+    K3D.peelMaterial = function (material, depth) {
+        const mask = depth ? peel.maskFor(depth) : peel.mask;
+
+        // a material may discard on its own (the slice outline), the peel only adds to that
+        material.maskNode = material.maskNode ? material.maskNode.and(mask) : mask;
+
+        if (depth) {
+            material.mrtNode = mrt({ peelDepth: peel.depthOutputFor(depth) });
+        }
+
+        // a layer lands on an empty target and is composited premultiplied: blending would
+        // multiply its colour by alpha twice
+        material.blending = THREE.NoBlending;
+        material.userData.k3dPeelDepthOut = true;
+    };
+
+    // --- composition ---
+    const u = {
+        source: texture(placeholder),
+        tAO: texture(placeholder),
+        tAOVol: texture(placeholder),
+        tAODepth: texture(placeholder),
+        aoScale: uniform(new THREE.Vector2(1, 1)),
+        aoBias: uniform(new THREE.Vector2(0, 0)),
+        aoEnabled: uniform(0, 'int'),
+        mode: uniform(1, 'int'),
+    };
+
+    const compositeNode = Fn(() => {
+        const src = u.source.sample(viewportUV).toVar();
+        const result = vec4(src).toVar();
+        // vUv as the GLSL had it: viewport-relative, bottom-up
+        const aoUv = toTex(u.aoBias.add(vec2(viewportUV.x, viewportUV.y.oneMinus()).mul(u.aoScale))).toVar();
+
+        If(u.mode.equal(int(0)), () => {
+            // the accumulator is premultiplied - the curve expects straight colour
+            If(toneMappingMode.notEqual(int(0)).and(result.a.greaterThan(0.0)), () => {
+                result.assign(vec4(k3dToneMap(result.rgb.div(result.a), toneMappingMode).mul(result.a), result.a));
+            });
+        }).ElseIf(u.mode.equal(int(2)), () => {
+            // volume segments arrive premultiplied by the ray march; self-occlusion of the
+            // medium, floored - deep AO of a corrugated isosurface would drop to black noise
+            If(u.aoEnabled.equal(int(1)), () => {
+                result.assign(vec4(result.rgb.mul(max(u.tAOVol.sample(aoUv).r, 0.4)), result.a));
+            });
+        }).Else(() => {
+            result.assign(vec4(result.rgb.mul(result.a), result.a));
+
+            If(u.aoEnabled.equal(int(1)), () => {
+                // geometry layers take the mesh-and-shell AO, glowing surfaces only in part
+                const ao = u.tAO.sample(aoUv).r.toVar();
+                const glow = u.tAODepth.sample(aoUv).g;
+
+                If(glow.greaterThan(2.5), () => {
+                    ao.assign(mix(ao, 1.0, clamp(glow.sub(3.0), 0.0, 1.0)));
+                });
+
+                result.assign(vec4(result.rgb.mul(ao), result.a));
+            });
+        });
+
+        If(result.a.equal(0.0), () => {
+            Discard();
+        });
+
+        return result;
+    })();
+
+    function compositeMaterial(blendSrc, blendDst) {
+        const material = new THREE.NodeMaterial();
+
+        material.fragmentNode = compositeNode;
+        material.transparent = true;
+        material.depthTest = false;
+        material.depthWrite = false;
+        material.premultipliedAlpha = false;
+        material.blending = THREE.CustomBlending;
+        material.blendEquation = THREE.AddEquation;
+        material.blendEquationAlpha = THREE.AddEquation;
+        material.blendSrc = blendSrc;
+        material.blendDst = blendDst;
+        material.blendSrcAlpha = blendSrc;
+        material.blendDstAlpha = blendDst;
+
+        return material;
+    }
+
+    // layers go under what is accumulated; the finished accumulator goes over the destination
+    const underQuad = new THREE.QuadMesh(compositeMaterial(THREE.OneMinusDstAlphaFactor, THREE.OneFactor));
+    const overQuad = new THREE.QuadMesh(compositeMaterial(THREE.OneFactor, THREE.OneMinusSrcAlphaFactor));
+
+    // [0], [1] - unused slots kept for the segment bounds; [2] - accumulator; [3] - segment colour.
     // Half-float accumulation rounds to 8 bits once, at the final blit.
     function ensureTargets(rawWidth, rawHeight) {
         const width = Math.max(1, Math.round(rawWidth));
         const height = Math.max(1, Math.round(rawHeight));
 
         if (targets.length > 0
-            && targets[0].width === width
-            && targets[0].height === height) {
+            && targets[2].width === width
+            && targets[2].height === height) {
             return;
         }
 
-        globalPeelUniforms.uScreenSize.value.set(1 / width, 1 / height);
-
         while (targets.length) {
-            targets.pop().dispose();
+            const t = targets.pop();
+
+            if (t) {
+                t.dispose();
+            }
         }
 
-        for (let i = 0; i < 2; i++) {
-            targets.push(
-                new THREE.WebGLRenderTarget(
-                    width,
-                    height,
-                    {
-                        minFilter: THREE.NearestFilter,
-                        magFilter: THREE.NearestFilter,
-                        format: THREE.RedFormat,
-                        type: THREE.FloatType,
-                    },
-                ),
-            );
-        }
+        targets.push(null, null);
 
-        targets.push(
-            new THREE.WebGLRenderTarget(
-                width,
-                height,
-                {
-                    minFilter: THREE.NearestFilter,
-                    magFilter: THREE.NearestFilter,
-                    type: THREE.HalfFloatType,
-                    depthBuffer: false,
-                },
-            ),
-        );
+        targets.push(new THREE.RenderTarget(width, height, {
+            minFilter: THREE.NearestFilter,
+            magFilter: THREE.NearestFilter,
+            type: THREE.HalfFloatType,
+            depthBuffer: false,
+        }));
 
-        targets.push(
-            new THREE.WebGLRenderTarget(
-                width,
-                height,
-                {
-                    minFilter: THREE.NearestFilter,
-                    magFilter: THREE.NearestFilter,
-                    type: THREE.HalfFloatType,
-                },
-            ),
-        );
+        targets.push(new THREE.RenderTarget(width, height, {
+            minFilter: THREE.NearestFilter,
+            magFilter: THREE.NearestFilter,
+            type: THREE.HalfFloatType,
+        }));
 
         while (mrtTargets.length) {
             mrtTargets.pop().dispose();
         }
 
-        peelProbe.budget = -1;
-
-        if (peelProbe.pending !== null) {
-            peelProbe.pending.queries.forEach((q) => peelProbe.free.push(q));
-            peelProbe.pending = null;
-        }
-    }
-
-    // single-pass flip/flop: attachment 0 layer colour, attachment 1 the depth the next peel
-    // tests against. Allocated on first use.
-    function ensureMrtTargets() {
-        if (mrtTargets.length > 0) {
-            return;
-        }
-
+        // flip/flop: attachment 0 layer colour, attachment 1 the depth the next peel tests against
         for (let i = 0; i < 2; i++) {
-            const target = new THREE.WebGLRenderTarget(
-                targets[0].width,
-                targets[0].height,
-                {
-                    count: 2,
-                    minFilter: THREE.NearestFilter,
-                    magFilter: THREE.NearestFilter,
-                    type: THREE.HalfFloatType,
-                },
-            );
+            const target = new THREE.RenderTarget(width, height, {
+                count: 2,
+                minFilter: THREE.NearestFilter,
+                magFilter: THREE.NearestFilter,
+                type: THREE.HalfFloatType,
+            });
 
+            target.textures[0].name = 'output';
+            target.textures[1].name = 'peelDepth';
             target.textures[1].format = THREE.RedFormat;
             target.textures[1].type = THREE.FloatType;
 
@@ -206,81 +214,20 @@ module.exports = function createDepthPeel(K3D, self, shared) {
         }
     }
 
-    // An unpatched material blends (WebGL2 shares blend state across attachments) and never
-    // writes attachment 1, so one of them puts the whole frame back on two passes. Volumes are
-    // exempt - they are hidden for the geometry passes.
-    function scenePeelsWithMrt() {
-        let supported = true;
-
-        K3D.getWorld().K3DObjects.traverse((obj) => {
-            if (!supported || !obj.visible || !obj.material || obj.userData.k3dVolumeSegments) {
-                return;
-            }
-
-            if (Array.isArray(obj.material) || obj.material.userData.k3dPeelDepthOut !== true) {
-                supported = false;
-            }
-        });
-
-        return supported;
-    }
-
-    function readPeelProbe() {
-        const pending = peelProbe.pending;
-
-        if (pending === null) {
-            return;
-        }
-
-        if (!pending.queries.every((q) => gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE))) {
-            return;
-        }
-
-        const drawn = pending.queries.map((q) => gl.getQueryParameter(q, gl.QUERY_RESULT) > 0);
-
-        peelProbe.pending = null;
-        pending.queries.forEach((q) => peelProbe.free.push(q));
-
-        if (pending.peels !== K3D.parameters.depthPeels) {
-            return;
-        }
-
-        if (drawn[drawn.length - 1]) {
-            peelProbe.budget = Math.min(pending.peels, pending.layers + 1);
-        } else if (drawn.length > 1 && !drawn[0]) {
-            peelProbe.budget = Math.max(0, pending.layers - 1);
-        } else {
-            peelProbe.budget = pending.layers;
-        }
-    }
-
-    // The peeling itself happens in depthShader.fragment.tail: each pass discards fragments
-    // not strictly deeper than the previous layer.
     const peelViewport = new THREE.Vector4();
-    const peelCanvasSize = new THREE.Vector2();
-    const mrtClearColor = [0, 0, 0, 0];
-    const mrtClearDepth = [1, 0, 0, 1];
 
     function depthPeelRender(scene, camera, rt) {
-        let fullFrame = false;
+        const destination = rt || self.frameTarget();
 
-        if (typeof (rt) === 'undefined') {
-            rt = null;
+        if (typeof (rt) === 'undefined' || rt === null) {
+            rt = undefined;
             // peels cover exactly the region the composite lands in; with renderingSteps > 1 that
             // is one strip, and a full-frame target would hold it stretched and get point-sampled
-            self.renderer.getViewport(peelViewport);
+            peelViewport.copy(destination.viewport);
             ensureTargets(peelViewport.z, peelViewport.w);
-
-            self.renderer.getSize(peelCanvasSize);
-
-            fullFrame = peelViewport.x === 0 && peelViewport.y === 0
-                && peelViewport.z === peelCanvasSize.x
-                && peelViewport.w === peelCanvasSize.y;
         } else {
             ensureTargets(rt.width, rt.height);
         }
-
-        readPeelProbe();
 
         // restore exactly what was hidden - a filter-based restore would resurrect
         // objects the user hid while their opacity was 0
@@ -293,121 +240,64 @@ module.exports = function createDepthPeel(K3D, self, shared) {
             }
         });
 
-        globalPeelUniforms.uLayer.value = 0;
-        globalPeelUniforms.uPrevDepthTexture.value = null;
+        peel.layer.value = 0;
+        peel.prevDepth.value = farTexture;
 
         // AO multiplies each layer and segment during composition, not the final
         // blit - the finished image mixes volume light with the geometry behind it
         const ao = aoState();
 
-        compositeMaterial.uniforms.uAoEnabled.value = ao !== null ? 1 : 0;
+        u.aoEnabled.value = ao !== null ? 1 : 0;
 
         if (ao !== null) {
-            compositeMaterial.uniforms.tAO.value = ao.texture;
-            compositeMaterial.uniforms.tAOVol.value = ao.volTexture;
-            compositeMaterial.uniforms.tAODepth.value = ao.depthTexture;
+            u.tAO.value = ao.texture;
+            u.tAOVol.value = ao.volTexture;
+            u.tAODepth.value = ao.depthTexture;
 
             if (camera.view && camera.view.enabled) {
                 // strip target: vUv covers camera.view rows of the full-frame AO buffer
                 const v = camera.view;
 
-                compositeMaterial.uniforms.uAoScale.value.set(v.width / v.fullWidth, v.height / v.fullHeight);
-                compositeMaterial.uniforms.uAoBias.value.set(
+                u.aoScale.value.set(v.width / v.fullWidth, v.height / v.fullHeight);
+                u.aoBias.value.set(
                     v.offsetX / v.fullWidth,
                     (v.fullHeight - v.offsetY - v.height) / v.fullHeight,
                 );
             } else {
-                compositeMaterial.uniforms.uAoScale.value.set(1, 1);
-                compositeMaterial.uniforms.uAoBias.value.set(0, 0);
+                u.aoScale.value.set(1, 1);
+                u.aoBias.value.set(0, 0);
             }
         }
 
-        compositeMaterial.uniforms.uBlit.value = 1;
-        compositeMaterial.blendSrc = THREE.OneMinusDstAlphaFactor;
-        compositeMaterial.blendDst = THREE.OneFactor;
+        const accumulator = targets[2];
+        const { autoClear } = self.renderer;
 
-        gl.colorMask(true, true, true, true);
-        gl.depthMask(true);
-
-        // accumulator
-        self.renderer.setRenderTarget(targets[2]);
+        self.renderer.setRenderTarget(accumulator);
         self.renderer.setClearColor(0, 0);
         self.renderer.clear();
 
-        const peels = K3D.parameters.depthPeels;
+        const layers = K3D.parameters.depthPeels;
 
-        // the budget converges for one peel count, and the probe only walks it by one layer per
-        // frame: kept across a change, raising depth_peels takes a dozen frames to take effect
-        if (peelProbe.peels !== peels) {
-            peelProbe.peels = peels;
-            peelProbe.budget = -1;
-        }
+        function renderLayer(index) {
+            const target = mrtTargets[index % 2];
 
-        // the budget needs the whole frame in one call: a screenshot has to be exact, and a strip
-        // or a volumeSides quadrant would impose its own depth complexity on the rest of the frame
-        const layers = (fullFrame && peelProbe.budget >= 0)
-            ? Math.min(peels, peelProbe.budget)
-            : peels;
-        const probing = fullFrame && peelProbe.pending === null;
-        const probeQueries = [];
-        const useMrt = scenePeelsWithMrt();
-
-        if (useMrt) {
-            ensureMrtTargets();
-        }
-
-        function renderSceneProbed(index) {
-            const probed = probing && index >= layers - 1;
-            let query = null;
-
-            if (probed) {
-                query = peelProbe.free.pop() || gl.createQuery();
-                gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, query);
-            }
-
-            self.renderer.render(scene, camera);
-
-            if (probed) {
-                gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE);
-                probeQueries.push(query);
-            }
-        }
-
-        function renderLayerColor(index) {
-            self.renderer.setRenderTarget(targets[3]);
-            self.renderer.setClearColor(0, 0);
-            self.renderer.clear(true, true, false);
-            renderSceneProbed(index);
-        }
-
-        function renderLayerDepth(target) {
             self.renderer.setRenderTarget(target);
-            self.renderer.setClearColor(0xffffff, 1);
-            self.renderer.clear(true, true, false);
-
-            scene.overrideMaterial = depthMaterial;
+            self.renderer.setMRT(layerMRT);
+            self.renderer.autoClear = true;
             self.renderer.render(scene, camera);
-            scene.overrideMaterial = null;
-        }
-
-        // colour and depth in one pass; the attachments need different clear values (empty
-        // layer, far plane), which a single clear colour cannot express
-        function renderLayerMrt(index) {
-            self.renderer.setRenderTarget(mrtTargets[index % 2]);
-            gl.clearBufferfv(gl.COLOR, 0, mrtClearColor);
-            gl.clearBufferfv(gl.COLOR, 1, mrtClearDepth);
-            self.renderer.clear(false, true, false);
-            renderSceneProbed(index);
+            self.renderer.autoClear = autoClear;
+            self.renderer.setMRT(null);
         }
 
         function layerDepthTexture(index) {
-            return useMrt ? mrtTargets[index % 2].textures[1] : targets[index % 2].texture;
+            return mrtTargets[index % 2].textures[1];
         }
 
-        function compositeTexture(texture) {
-            compositeMaterial.uniforms.uTextureA.value = texture;
-            self.renderer.setRenderTarget(targets[2]);
-            self.renderer.render(compositeScene, camera);
+        function compositeTexture(source, mode) {
+            u.source.value = source;
+            u.mode.value = mode;
+            self.renderer.setRenderTarget(accumulator);
+            underQuad.render(self.renderer);
         }
 
         // volumes leave the geometry passes: their box neither peels nor occludes,
@@ -421,20 +311,19 @@ module.exports = function createDepthPeel(K3D, self, shared) {
             }
         });
 
-        function renderVolumeSegments(nearTexture, farTexture) {
-            if (volumeObjects.length === 0) {
+        function renderVolumeSegments(nearTexture, farDepthTexture) {
+            if (volumeObjects.length === 0 || !self.k3dVolumePeel) {
                 return;
             }
 
-            const u = self.k3dVolumePeel;
+            const volumePeel = self.k3dVolumePeel;
             const shown = [];
 
-            u.uPeelSegment.value = 1;
-            u.uPeelNearTexture.value = nearTexture;
-            u.uPeelFarTexture.value = farTexture;
-            u.uPeelSize.value.set(1.0 / targets[0].width, 1.0 / targets[0].height);
-            u.uPeelInvProjection.value.copy(camera.projectionMatrixInverse);
-            u.uPeelInvView.value.copy(camera.matrixWorld);
+            volumePeel.segment.value = 1;
+            volumePeel.nearTexture.value = nearTexture;
+            volumePeel.farTexture.value = farDepthTexture;
+            volumePeel.invProjection.value.copy(camera.projectionMatrixInverse);
+            volumePeel.invView.value.copy(camera.matrixWorld);
 
             // leaves only - hiding the K3DObjects group itself would hide the volumes too
             K3D.getWorld().K3DObjects.traverse((obj) => {
@@ -460,76 +349,40 @@ module.exports = function createDepthPeel(K3D, self, shared) {
             });
 
             // the march output is already premultiplied - composite it as-is
-            compositeMaterial.uniforms.uBlit.value = 2;
-            compositeTexture(targets[3].texture);
-            compositeMaterial.uniforms.uBlit.value = 1;
+            compositeTexture(targets[3].texture, 2);
 
-            u.uPeelSegment.value = 0;
-        }
-
-        function renderLayer(index) {
-            if (useMrt) {
-                renderLayerMrt(index);
-
-                return;
-            }
-
-            // only the volume segments read the deepest layer's depth
-            if (index === layers && volumeObjects.length === 0) {
-                return;
-            }
-
-            renderLayerDepth(targets[index % 2]);
-        }
-
-        function finishLayer(index) {
-            if (!useMrt) {
-                renderLayerColor(index);
-            }
-
-            compositeTexture(useMrt ? mrtTargets[index % 2].textures[0] : targets[3].texture);
+            volumePeel.segment.value = 0;
         }
 
         camera.updateMatrixWorld();
 
-        // layer 0: uLayer == 0, so the tail discards nothing
+        // layer 0: the mask discards nothing
         renderLayer(0);
-        renderVolumeSegments(peelDummyNear, layerDepthTexture(0));
-        finishLayer(0);
+        renderVolumeSegments(null, layerDepthTexture(0));
+        compositeTexture(mrtTargets[0].textures[0], 1);
 
         for (let i = 0; i < layers; i++) {
-            globalPeelUniforms.uPrevDepthTexture.value = layerDepthTexture(i);
-            globalPeelUniforms.uLayer.value = i + 1;
+            peel.prevDepth.value = layerDepthTexture(i);
+            peel.layer.value = i + 1;
 
             renderLayer(i + 1);
             renderVolumeSegments(layerDepthTexture(i), layerDepthTexture(i + 1));
-            finishLayer(i + 1);
+            compositeTexture(mrtTargets[(i + 1) % 2].textures[0], 1);
         }
 
-        globalPeelUniforms.uLayer.value = 0;
-        renderVolumeSegments(layerDepthTexture(layers), peelDummyFar);
+        peel.layer.value = 0;
+        peel.prevDepth.value = farTexture;
+        renderVolumeSegments(layerDepthTexture(layers), null);
 
         volumeObjects.forEach((obj) => {
             obj.visible = true;
         });
 
-        if (probeQueries.length > 0) {
-            peelProbe.pending = { queries: probeQueries, layers, peels };
-        }
-
         // final blit of the accumulator
-        globalPeelUniforms.uLayer.value = 0;
-
-        self.renderer.setRenderTarget(rt);
-
-        compositeMaterial.uniforms.uBlit.value = 0;
-        compositeMaterial.blendSrc = THREE.OneFactor;
-        compositeMaterial.blendDst = THREE.OneMinusSrcAlphaFactor;
-        compositeMaterial.blendSrcAlpha = null;
-        compositeMaterial.blendDstAlpha = null;
-        compositeMaterial.uniforms.uTextureA.value = targets[2].texture;
-
-        self.renderer.render(compositeScene, camera);
+        self.renderer.setRenderTarget(destination);
+        u.source.value = accumulator.texture;
+        u.mode.value = 0;
+        overQuad.render(self.renderer);
 
         opacityHidden.forEach((obj) => {
             obj.visible = true;
@@ -538,8 +391,8 @@ module.exports = function createDepthPeel(K3D, self, shared) {
 
     return {
         render: depthPeelRender,
+        nodes: peel,
     };
 };
 
-module.exports.depthOnBeforeCompile = depthOnBeforeCompile;
-module.exports.colorOnBeforeCompile = colorOnBeforeCompile;
+module.exports.createPeelNodes = createPeelNodes;

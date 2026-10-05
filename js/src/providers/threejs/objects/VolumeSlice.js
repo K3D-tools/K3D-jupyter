@@ -2,11 +2,13 @@ const THREE = require('three');
 const interactionsVolumeSlice = require('../interactions/VolumeSlice');
 const interactionsHelper = require('../helpers/Interactions');
 const colorMapHelper = require('../../../core/lib/helpers/colorMap');
-const _ = require('../../../lodash');
 const volumeChannels = require('../helpers/Fn').volumeChannels;
 const buildVolumeTexture = require('../helpers/Fn').volumeTexture;
 const areAllChangesResolve = require('../helpers/Fn').areAllChangesResolve;
 const commonUpdate = require('../helpers/Fn').commonUpdate;
+const { scaleToRange, uniform } = require('../helpers/nodes');
+
+const { TSL } = THREE;
 
 const normals = [
     1.0, 0.0, 0.0,
@@ -74,26 +76,131 @@ function getPositions(slice, shape) {
     return ret;
 }
 
-function addTextureToUniforms(uniforms, config) {
-    const d = config.volume.reduce((ret, volume, id) => {
-        const texture = buildVolumeTexture(volume.data, volume.shape, config.interpolation > 0);
+// a 3D texture node must always hold a texture; an absent mask is this one
+const emptyMask = new THREE.Data3DTexture(new Uint8Array(1), 1, 1, 1);
 
-        // an RGB slice has no range to window, and an undefined uniform reaches the shader
-        // as NaN rather than as "unused"
-        ret.low.push(typeof (config.color_range[id * 2]) === 'number' ? config.color_range[id * 2] : 0.0);
-        ret.high.push(typeof (config.color_range[id * 2 + 1]) === 'number' ? config.color_range[id * 2 + 1] : 1.0);
-        ret.volumeTexture.push(texture);
-        ret.volumeSize.push(new THREE.Vector3(volume.shape[2], volume.shape[1], volume.shape[0]));
+emptyMask.format = THREE.RedFormat;
+emptyMask.needsUpdate = true;
 
-        return ret;
-    }, {
-        low: [], high: [], volumeTexture: [], volumeSize: [],
+const emptyStrip = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+
+emptyStrip.needsUpdate = true;
+
+// a uniform whose value is a texture and may be replaced or cleared: the node keeps a placeholder
+function textureUniform(node, placeholder) {
+    return {
+        get value() {
+            return node.value === placeholder ? null : node.value;
+        },
+        set value(v) {
+            node.value = v || placeholder;
+        },
+    };
+}
+
+/**
+ * Up to two scalar volumes through a 1D or 2D colormap, or one RGB volume, with label masks.
+ */
+function createSliceMaterial(config, opts) {
+    const d = { low: [], high: [], volumeTexture: [], volumeSize: [] };
+
+    config.volume.forEach((volume, id) => {
+        d.volumeTexture.push(buildVolumeTexture(volume.data, volume.shape, config.interpolation > 0));
+        // an RGB slice has no range to window
+        d.low.push(typeof (config.color_range[id * 2]) === 'number' ? config.color_range[id * 2] : 0.0);
+        d.high.push(typeof (config.color_range[id * 2 + 1]) === 'number' ? config.color_range[id * 2 + 1] : 1.0);
+        d.volumeSize.push(new THREE.Vector3(volume.shape[2], volume.shape[1], volume.shape[0]));
     });
 
-    uniforms.low = { value: d.low };
-    uniforms.high = { value: d.high };
-    uniforms.volumeTexture = { type: 'tv', value: d.volumeTexture };
-    uniforms.volumeSize = { value: d.volumeSize };
+    const lowNode = TSL.uniformArray(d.low, 'float');
+    const highNode = TSL.uniformArray(d.high, 'float');
+    const opacity = uniform(config.opacity);
+    const maskOpacity = uniform(config.mask_opacity);
+    const activeMasksCount = uniform(opts.activeMasksCount, 'int');
+    const colormapNode = TSL.texture(opts.colormap);
+    const maskNode = TSL.texture3D(opts.mask && opts.mask.isTexture ? opts.mask : emptyMask);
+    const maskColorsNode = TSL.texture(opts.maskColors && opts.maskColors.isTexture ? opts.maskColors : emptyStrip);
+    const activeMasksNode = TSL.texture(opts.activeMasks && opts.activeMasks.isTexture ? opts.activeMasks : emptyStrip);
+    // getPositions already puts the plane at the centre of the voxel
+    const coord = TSL.positionGeometry.add(0.5);
+    const cubic = config.interpolation === 2;
+
+    const sampleVolume = (i) => {
+        const node = TSL.texture3D(d.volumeTexture[i]);
+
+        if (!cubic) {
+            return node.sample(coord);
+        }
+
+        const R = TSL.vec3(d.volumeSize[i].x, d.volumeSize[i].y, d.volumeSize[i].z);
+        const U = coord.mul(R).add(0.5);
+        const F = TSL.fract(U);
+        const smooth = TSL.floor(U).add(F.mul(F).mul(TSL.float(3.0).sub(F.mul(2.0))));
+
+        return node.sample(smooth.sub(0.5).div(R));
+    };
+
+    const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
+
+    material.colorNode = TSL.Fn(() => {
+        const texelColor = TSL.vec4(0.0).toVar();
+
+        if (opts.isRgbVolume) {
+            // the colour is the measurement; a slice is opaque and its alpha is the object's opacity
+            texelColor.assign(TSL.vec4(sampleVolume(0).rgb, 1.0));
+        } else {
+            const cm = [TSL.float(0.5), TSL.float(0.5)];
+
+            d.volumeTexture.slice(0, 2).forEach((texture, i) => {
+                const scaled = scaleToRange(sampleVolume(i).x, lowNode.element(i), highNode.element(i));
+
+                cm[i] = TSL.max(TSL.min(scaled, 0.99), 0.01);
+            });
+
+            texelColor.assign(colormapNode.sample(TSL.vec2(cm[0], cm[1])));
+        }
+
+        TSL.If(activeMasksCount.greaterThan(0), () => {
+            const maskValue = maskNode.sample(coord).r.mul(255.0).toVar();
+
+            TSL.Loop({
+                start: 0, end: activeMasksCount, type: 'int', condition: '<',
+            }, ({ i }) => {
+                const active = TSL.int(activeMasksNode.sample(TSL.vec2(TSL.float(i).div(255.0), 0.5)).b.mul(255.0));
+
+                TSL.If(active.equal(TSL.int(maskValue)), () => {
+                    const maskColor = maskColorsNode.sample(TSL.vec2(maskValue.div(255.0), 0.5)).rgb;
+
+                    texelColor.assign(TSL.vec4(
+                        TSL.mix(texelColor.rgb, texelColor.rgb.mul(maskColor), maskOpacity),
+                        texelColor.a,
+                    ));
+                    TSL.Break();
+                });
+            });
+        });
+
+        return texelColor;
+    })();
+    material.opacityNode = opacity;
+    material.userData.k3dCustomShader = true;
+
+    // the contract update(), the picking and onRemove() read
+    material.uniforms = {
+        opacity,
+        maskOpacity,
+        activeMasksCount,
+        low: { value: d.low },
+        high: { value: d.high },
+        volumeTexture: { value: d.volumeTexture },
+        volumeSize: { value: d.volumeSize },
+        colormap: colormapNode,
+        mask: textureUniform(maskNode, emptyMask),
+        maskColors: textureUniform(maskColorsNode, emptyStrip),
+        activeMasks: textureUniform(activeMasksNode, emptyStrip),
+    };
+
+    return material;
 }
 
 /**
@@ -186,39 +293,16 @@ module.exports = {
             activeMasksCount = config.active_masks.data.length;
         }
 
-        const uniforms = {
-            opacity: { value: config.opacity },
-            mask: { type: 't', value: mask },
-            maskColors: { type: 't', value: maskColors },
-            maskOpacity: { value: config.mask_opacity },
-            activeMasksCount: { value: activeMasksCount },
-            activeMasks: { type: 't', value: activeMasks },
-            colormap: { type: 't', value: colormap },
-        };
-
-        addTextureToUniforms(uniforms, config);
-
-        const material = new THREE.ShaderMaterial({
-            uniforms: _.merge(
-                uniforms,
-                THREE.UniformsLib.lights,
-            ),
-            defines: {
-                CUBIC: config.interpolation === 2 ? 1 : 0,
-                USE_RGB_VOLUME: (isRgbVolume ? 1 : 0),
-            },
-            side: THREE.DoubleSide,
-            vertexShader: require('./shaders/VolumeSlice.vertex.glsl'),
-            fragmentShader: require('./shaders/VolumeSlice.fragment.glsl'),
-            depthWrite: (config.opacity === 1.0 && opacityFunction === null),
-            transparent: (config.opacity !== 1.0 || opacityFunction !== null),
-            lights: false,
-            clipping: true,
-            onBeforeCompile(shader) {
-                shader.fragmentShader = shader.fragmentShader.replace(/TEXTURE_COUNT/g, config.volume.length);
-                shader.vertexShader = shader.vertexShader.replace(/TEXTURE_COUNT/g, config.volume.length);
-            },
+        const material = createSliceMaterial(config, {
+            colormap, mask, maskColors, activeMasks, activeMasksCount, isRgbVolume,
         });
+
+        material.depthWrite = (config.opacity === 1.0 && opacityFunction === null);
+        material.transparent = (config.opacity !== 1.0 || opacityFunction !== null);
+
+        if (K3D.parameters.depthPeels !== 0) {
+            K3D.peelMaterial(material);
+        }
 
         if (config.flat_shading === false) {
             geometry.computeVertexNormals();

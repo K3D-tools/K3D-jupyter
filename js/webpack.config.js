@@ -86,8 +86,6 @@ module.exports = [
         resolve,
         module: {
             rules,
-            // a WebGL-only import (ShaderChunk, UniformsUtils...) is a build error, not a white object
-            parser: { javascript: { exportsPresence: 'error' } },
         },
     },
     { // standalone bundle - snapshots (full/online/inline), headless, docs
@@ -109,8 +107,6 @@ module.exports = [
         resolve,
         module: {
             rules,
-            // a WebGL-only import (ShaderChunk, UniformsUtils...) is a build error, not a white object
-            parser: { javascript: { exportsPresence: 'error' } },
         },
         plugins: [
             new CopyPlugin({

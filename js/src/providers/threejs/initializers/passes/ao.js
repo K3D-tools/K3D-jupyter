@@ -1,10 +1,13 @@
 const THREE = require('three');
-const { GTAOShader, generateMagicSquareNoise } = require('three/examples/jsm/shaders/GTAOShader.js');
-const {
-    PoissonDenoiseShader, generatePdSamplePointInitializer,
-} = require('three/examples/jsm/shaders/PoissonDenoiseShader.js');
+const { generateMagicSquareNoise } = require('three/examples/jsm/shaders/GTAOShader.js');
 const cameraModes = require('../../../../core/lib/cameraMode').cameraModes;
-const { depthOnBeforeCompile } = require('./depthPeel');
+const {
+    aoDepthOutput, createGTAOMaterial, createPoissonDenoiseMaterial, createOverlayMaterial,
+} = require('./aoNodes');
+
+const {
+    float, max, clamp, uniform, texture, uv,
+} = THREE.TSL;
 
 // The upstream denoiser noise (GTAOPass._generateNoise) comes from Math.random and would
 // break bit-identical screenshots - a seeded PRNG (mulberry32) replaces it.
@@ -19,24 +22,34 @@ function generateDeterministicNoise(size) {
         data[i] = ((t ^ (t >>> 14)) >>> 0) % 256;
     }
 
-    const texture = new THREE.DataTexture(data, size, size);
+    const texture2d = new THREE.DataTexture(data, size, size);
 
-    texture.wrapS = THREE.RepeatWrapping;
-    texture.wrapT = THREE.RepeatWrapping;
-    texture.needsUpdate = true;
+    texture2d.wrapS = THREE.RepeatWrapping;
+    texture2d.wrapT = THREE.RepeatWrapping;
+    texture2d.needsUpdate = true;
 
-    return texture;
+    return texture2d;
+}
+
+// the AO prepass override: depth in .r, no marker
+function createPrepassMaterial(wireframe) {
+    const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, wireframe });
+
+    material.outputNode = aoDepthOutput();
+    // depth targets carry no alpha for a blend to read
+    material.blending = THREE.NoBlending;
+
+    return material;
 }
 
 /**
  * AO prepass depth of a cut-out or glowing mesh; a glow writes 3 + glow to .g, which the
  * overlay spares from darkening. Null when the shared override material will do.
- * @param {Object} globalPeelUniforms
  * @param {THREE.Material} material the mesh's colour material, maps already assigned
  * @param {Object} config the mesh's json
- * @return {THREE.MeshDepthMaterial|null}
+ * @return {THREE.NodeMaterial|null}
  */
-function createAODepthMaterial(globalPeelUniforms, material, config) {
+function createAODepthMaterial(material, config) {
     const mode = config.alpha_mode || 'opaque';
     const cut = mode !== 'opaque' && Boolean(material.map);
     const emissive = material.emissive
@@ -47,10 +60,7 @@ function createAODepthMaterial(globalPeelUniforms, material, config) {
         return null;
     }
 
-    const depth = new THREE.MeshDepthMaterial({
-        side: THREE.DoubleSide,
-        depthPacking: THREE.RGBADepthPacking,
-    });
+    const depth = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
 
     if (cut) {
         depth.map = material.map;
@@ -59,41 +69,30 @@ function createAODepthMaterial(globalPeelUniforms, material, config) {
             ? config.alpha_cutoff : 0.5;
     }
 
-    const glowMap = glow ? material.emissiveMap : null;
+    let marker;
 
-    depth.onBeforeCompile = function (shader) {
-        depthOnBeforeCompile(globalPeelUniforms, shader);
+    if (glow) {
+        let glowColor = uniform(emissive);
 
-        if (!glow) {
-            return;
+        if (material.emissiveMap) {
+            glowColor = glowColor.mul(texture(material.emissiveMap, uv()).rgb);
         }
 
-        shader.uniforms.k3dGlow = { value: emissive };
+        marker = float(3.0).add(clamp(max(glowColor.r, max(glowColor.g, glowColor.b)), 0.0, 1.0));
+    }
 
-        let glowValue = 'k3dGlow';
-
-        if (glowMap) {
-            shader.uniforms.k3dGlowMap = { value: glowMap };
-            shader.vertexShader = `varying vec2 vK3dGlowUv;\n${shader.vertexShader.replace(
-                '#include <begin_vertex>',
-                '#include <begin_vertex>\nvK3dGlowUv = uv;',
-            )}`;
-            shader.fragmentShader = `uniform sampler2D k3dGlowMap;\nvarying vec2 vK3dGlowUv;\n${
-                shader.fragmentShader}`;
-            glowValue = 'k3dGlow * texture2D(k3dGlowMap, vK3dGlowUv).rgb';
-        }
-
-        shader.fragmentShader = `uniform vec3 k3dGlow;\n${shader.fragmentShader.replace(
-            'gl_FragColor = vec4( gl_FragCoord.z, 0.0, 0.0, 1.0 );',
-            `vec3 k3dGlowColor = ${glowValue};\n`
-            + 'gl_FragColor = vec4( gl_FragCoord.z, '
-            + '3.0 + clamp(max(k3dGlowColor.r, max(k3dGlowColor.g, k3dGlowColor.b)), 0.0, 1.0), '
-            + '0.0, 1.0 );',
-        )}`;
-    };
-    depth.customProgramCacheKey = () => `k3dAODepth:${glow ? 1 : 0}:${glowMap ? 1 : 0}`;
+    depth.outputNode = aoDepthOutput(marker);
+    depth.blending = THREE.NoBlending;
+    depth.userData.k3dCustomShader = true;
 
     return depth;
+}
+
+// a material whose geometry the plain override cannot reproduce: K3D's own TSL materials
+// (ray marchers, billboards, ribbons) and anything still on GLSL
+function isCustomShader(material) {
+    return Boolean(material && (material.isShaderMaterial || material.isMeshLineMaterial
+        || (material.userData && material.userData.k3dCustomShader)));
 }
 
 /**
@@ -101,17 +100,11 @@ function createAODepthMaterial(globalPeelUniforms, material, config) {
  * multiplied onto the frame (applyOverlay) or onto each peel layer (state, read by depthPeel.js).
  * @param {Object} K3D current K3D instance
  * @param {Object} self the world the Renderer initializer runs on
- * @param {Object} shared resources of the raster pipeline
  */
-module.exports = function createAO(K3D, self, shared) {
-    const {
-        globalPeelUniforms,
-        depthMaterial,
-        fsCamera,
-        planeGeometry,
-    } = shared;
+module.exports = function createAO(K3D, self) {
+    const depthMaterial = createPrepassMaterial(false);
     // AO prepass variant for wireframes: the wires occlude, the gaps between them do not
-    const depthMaterialWireframe = new THREE.MeshDepthMaterial();
+    const depthMaterialWireframe = createPrepassMaterial(true);
 
     // --- GTAO (advanced renderer only) ---
     // Full-frame AO computed once per frame/screenshot from a depth prepass (normals are
@@ -121,77 +114,13 @@ module.exports = function createAO(K3D, self, shared) {
     const aoTargets = { depth: null, raw: null, denoised: null };
     let aoTexture = null;
     let aoVolTexture = null;
-    const aoSize = new THREE.Vector2(1, 1);
 
-    const gtaoMaterial = new THREE.ShaderMaterial({
-        defines: { ...GTAOShader.defines, NORMAL_VECTOR_TYPE: 0 },
-        uniforms: THREE.UniformsUtils.clone(GTAOShader.uniforms),
-        vertexShader: GTAOShader.vertexShader,
-        fragmentShader: GTAOShader.fragmentShader,
-        depthTest: false,
-        depthWrite: false,
-    });
-
-    gtaoMaterial.uniforms.tNoise.value = generateMagicSquareNoise();
-
-    const pdMaterial = new THREE.ShaderMaterial({
-        defines: {
-            ...PoissonDenoiseShader.defines,
-            NORMAL_VECTOR_TYPE: 0,
-            // generated explicitly: the upstream constructor bakes SAMPLE_VECTORS with
-            // exponent 1 and skips regeneration when the field already equals the wish
-            SAMPLE_VECTORS: generatePdSamplePointInitializer(16, 2, 2),
-        },
-        uniforms: THREE.UniformsUtils.clone(PoissonDenoiseShader.uniforms),
-        vertexShader: PoissonDenoiseShader.vertexShader,
-        fragmentShader: PoissonDenoiseShader.fragmentShader,
-        depthTest: false,
-        depthWrite: false,
-    });
-
-    pdMaterial.uniforms.tNoise.value = generateDeterministicNoise(64);
-    pdMaterial.uniforms.lumaPhi.value = 10.0;
-    pdMaterial.uniforms.normalPhi.value = 3.0;
-    pdMaterial.uniforms.radius.value = 8.0;
-
-    const aoOverlayMaterial = new THREE.ShaderMaterial({
-        uniforms: {
-            tAO: { value: null },
-            tAOVol: { value: null },
-            tDepth: { value: null },
-            uUvScale: { value: new THREE.Vector2(1, 1) },
-            uUvBias: { value: new THREE.Vector2(0, 0) },
-        },
-        vertexShader: require('../shaders/composite.vertex.glsl'),
-        fragmentShader: require('../shaders/aoOverlay.fragment.glsl'),
-        transparent: true,
-        depthTest: false,
-        depthWrite: false,
-        blending: THREE.CustomBlending,
-        blendEquation: THREE.AddEquation,
-        blendSrc: THREE.ZeroFactor,
-        blendDst: THREE.SrcColorFactor,
-        blendSrcAlpha: THREE.ZeroFactor,
-        blendDstAlpha: THREE.OneFactor,
-    });
-
-    const gtaoScene = new THREE.Scene();
-    const pdScene = new THREE.Scene();
-    const aoOverlayScene = new THREE.Scene();
-
-    [[gtaoScene, gtaoMaterial], [pdScene, pdMaterial], [aoOverlayScene, aoOverlayMaterial]]
-        .forEach(([scene, material]) => {
-            const plane = new THREE.Mesh(planeGeometry, material);
-
-            plane.frustumCulled = false;
-            scene.add(plane);
-        });
-
-    depthMaterialWireframe.side = THREE.DoubleSide;
-    depthMaterialWireframe.depthPacking = THREE.RGBADepthPacking;
-    depthMaterialWireframe.wireframe = true;
-    depthMaterialWireframe.onBeforeCompile = depthOnBeforeCompile.bind(null, globalPeelUniforms);
-    depthMaterialWireframe.needsUpdate = true;
+    const gtao = createGTAOMaterial(generateMagicSquareNoise());
+    const pd = createPoissonDenoiseMaterial(generateDeterministicNoise(64));
+    const overlay = createOverlayMaterial();
+    const gtaoQuad = new THREE.QuadMesh(gtao.material);
+    const pdQuad = new THREE.QuadMesh(pd.material);
+    const overlayQuad = new THREE.QuadMesh(overlay.material);
 
     function ensureAoTargets(width, height) {
         if (aoTargets.depth !== null
@@ -206,21 +135,20 @@ module.exports = function createAO(K3D, self, shared) {
             }
         });
 
-        // g carries the volumetric-shell marker (2.0); mesh RGBADepthPacking spills
-        // fractional junk < 1.0 there, so the overlay tests g > 1.5
-        aoTargets.depth = new THREE.WebGLRenderTarget(width, height, {
+        // g carries the volumetric-shell marker (2.0) and the glow (3 + glow)
+        aoTargets.depth = new THREE.RenderTarget(width, height, {
             minFilter: THREE.NearestFilter,
             magFilter: THREE.NearestFilter,
             format: THREE.RGFormat,
             type: THREE.FloatType,
         });
-        aoTargets.raw = new THREE.WebGLRenderTarget(width, height, {
+        aoTargets.raw = new THREE.RenderTarget(width, height, {
             minFilter: THREE.NearestFilter,
             magFilter: THREE.NearestFilter,
             type: THREE.HalfFloatType,
             depthBuffer: false,
         });
-        aoTargets.denoised = new THREE.WebGLRenderTarget(width, height, {
+        aoTargets.denoised = new THREE.RenderTarget(width, height, {
             minFilter: THREE.LinearFilter,
             magFilter: THREE.LinearFilter,
             type: THREE.HalfFloatType,
@@ -228,18 +156,52 @@ module.exports = function createAO(K3D, self, shared) {
         });
         // occluder-class separation: volume-shell pixels take AO computed from the
         // shells alone, so meshes do not cast onto the whole ray integral
-        aoTargets.depthVol = new THREE.WebGLRenderTarget(width, height, {
+        aoTargets.depthVol = new THREE.RenderTarget(width, height, {
             minFilter: THREE.NearestFilter,
             magFilter: THREE.NearestFilter,
-            format: THREE.RedFormat,
+            format: THREE.RGFormat,
             type: THREE.FloatType,
         });
-        aoTargets.denoisedVol = new THREE.WebGLRenderTarget(width, height, {
+        aoTargets.denoisedVol = new THREE.RenderTarget(width, height, {
             minFilter: THREE.LinearFilter,
             magFilter: THREE.LinearFilter,
             type: THREE.HalfFloatType,
             depthBuffer: false,
         });
+    }
+
+    function clearTo(target, depth) {
+        self.renderer.setRenderTarget(target);
+        self.renderer.setClearColor(0xffffff, 1);
+        self.renderer.clear(true, depth, false);
+    }
+
+    function runGTAO(depthTexture, width, height, diagonal, output) {
+        const u = gtao.uniforms;
+
+        u.tDepth.value = depthTexture;
+        u.resolution.value.set(width, height);
+        u.cameraProjectionMatrix.value.copy(self.camera.projectionMatrix);
+        u.cameraProjectionMatrixInverse.value.copy(self.camera.projectionMatrixInverse);
+        // view-space units follow the data: aoRadius is a fraction of the scene
+        // diagonal, aoStrength the shadow-deepening exponent (plot traits).
+        // thickness stays coupled at 2x radius - undercutting the radius makes the
+        // horizon test drop samples, which silently disables occlusion in wide cavities
+        u.radius.value = K3D.parameters.aoRadius * diagonal;
+        u.thickness.value = 2.0 * K3D.parameters.aoRadius * diagonal;
+        u.scale.value = K3D.parameters.aoStrength;
+
+        clearTo(aoTargets.raw, false);
+        gtaoQuad.render(self.renderer);
+
+        pd.uniforms.tDiffuse.value = aoTargets.raw.texture;
+        pd.uniforms.tDepth.value = depthTexture;
+        pd.uniforms.resolution.value.set(width, height);
+        pd.uniforms.cameraProjectionMatrixInverse.value.copy(self.camera.projectionMatrixInverse);
+        pd.uniforms.depthPhi.value = 0.02 * diagonal;
+
+        clearTo(output, false);
+        pdQuad.render(self.renderer);
     }
 
     // Full-frame AO for the current camera. Must run before any chunked/strip rendering:
@@ -252,9 +214,7 @@ module.exports = function createAO(K3D, self, shared) {
             return;
         }
 
-        // GTAO applies pow(ao, aoStrength), so at 0 the buffer is 1 everywhere and the overlay
-        // multiplies the frame by itself. The whole chain - a scene depth pass, two fullscreen
-        // passes and the overlay - was running to produce that.
+        // GTAO applies pow(ao, aoStrength), so at 0 the buffer is 1 everywhere
         if (K3D.parameters.aoStrength === 0) {
             return;
         }
@@ -284,7 +244,7 @@ module.exports = function createAO(K3D, self, shared) {
                 return;
             }
             // a mesh's own depth material does not lift it over the opacity rule below; glass occludes nothing
-            if (obj.isMesh && obj.material && !obj.material.isShaderMaterial
+            if (obj.isMesh && obj.material && !isCustomShader(obj.material)
                 && ((obj.userData.k3dAODepthMaterial && obj.material.opacity < 0.5)
                     || obj.material.transmission > 0)) {
                 obj.visible = false;
@@ -298,13 +258,13 @@ module.exports = function createAO(K3D, self, shared) {
             }
             // the override material honours neither `wireframe` nor opacity: wireframes get a
             // second pass that keeps the flag, transparent surfaces are dropped
-            if (obj.material && obj.material.wireframe && !obj.material.isShaderMaterial) {
+            if (obj.material && obj.material.wireframe && !isCustomShader(obj.material)) {
                 obj.visible = false;
                 wireframes.push(obj);
                 return;
             }
             if (obj.isPoints || obj.isLine || obj.isSprite
-                || (obj.material && (obj.material.isShaderMaterial
+                || (obj.material && (isCustomShader(obj.material)
                     // opacity >= 0.5 still reads as solid, so it keeps occluding
                     || obj.material.opacity < 0.5))) {
                 obj.visible = false;
@@ -317,9 +277,7 @@ module.exports = function createAO(K3D, self, shared) {
             }
         });
 
-        // Nothing left that can cast occlusion: the depth prepass would leave the target at its
-        // clear value, GTAO and the denoiser would discard every pixel, and the overlay would
-        // multiply the frame by 1. A scatter-only or line-only plot paid for all of it.
+        // Nothing left that can cast occlusion: the whole chain would multiply the frame by 1
         if (occluders.length === 0 && impostors.length === 0 && wireframes.length === 0) {
             hidden.forEach((obj) => {
                 obj.visible = true;
@@ -328,12 +286,9 @@ module.exports = function createAO(K3D, self, shared) {
             return;
         }
 
-        globalPeelUniforms.uLayer.value = 0;
-
         self.camera.updateMatrixWorld();
-        self.renderer.setRenderTarget(aoTargets.depth);
-        self.renderer.setClearColor(0xffffff, 1);
-        self.renderer.clear(true, true, false);
+        aoTargets.depth.viewport.set(0, 0, width, height);
+        clearTo(aoTargets.depth, true);
         self.scene.overrideMaterial = depthMaterial;
         self.renderer.render(self.scene, self.camera);
         self.scene.overrideMaterial = null;
@@ -396,37 +351,7 @@ module.exports = function createAO(K3D, self, shared) {
             obj.visible = true;
         });
 
-        const u = gtaoMaterial.uniforms;
-
-        u.tDepth.value = aoTargets.depth.texture;
-        u.resolution.value.set(width, height);
-        u.cameraNear.value = self.camera.near;
-        u.cameraFar.value = self.camera.far;
-        u.cameraProjectionMatrix.value.copy(self.camera.projectionMatrix);
-        u.cameraProjectionMatrixInverse.value.copy(self.camera.projectionMatrixInverse);
-        // view-space units follow the data: aoRadius is a fraction of the scene
-        // diagonal, aoStrength the shadow-deepening exponent (plot traits).
-        // thickness stays coupled at 2x radius - undercutting the radius makes the
-        // horizon test drop samples, which silently disables occlusion in wide cavities
-        u.radius.value = K3D.parameters.aoRadius * diagonal;
-        u.thickness.value = 2.0 * K3D.parameters.aoRadius * diagonal;
-        u.scale.value = K3D.parameters.aoStrength;
-
-        self.renderer.setRenderTarget(aoTargets.raw);
-        self.renderer.setClearColor(0xffffff, 1);
-        self.renderer.clear(true, false, false);
-        self.renderer.render(gtaoScene, fsCamera);
-
-        pdMaterial.uniforms.tDiffuse.value = aoTargets.raw.texture;
-        pdMaterial.uniforms.tDepth.value = aoTargets.depth.texture;
-        pdMaterial.uniforms.resolution.value.set(width, height);
-        pdMaterial.uniforms.cameraProjectionMatrixInverse.value.copy(self.camera.projectionMatrixInverse);
-        pdMaterial.uniforms.depthPhi.value = 0.02 * diagonal;
-
-        self.renderer.setRenderTarget(aoTargets.denoised);
-        self.renderer.setClearColor(0xffffff, 1);
-        self.renderer.clear(true, false, false);
-        self.renderer.render(pdScene, fsCamera);
+        runGTAO(aoTargets.depth.texture, width, height, diagonal, aoTargets.denoised);
 
         aoTexture = aoTargets.denoised.texture;
         aoVolTexture = aoTexture;
@@ -448,9 +373,7 @@ module.exports = function createAO(K3D, self, shared) {
                 obj.material = obj.userData.k3dAODepthMaterial;
             });
 
-            self.renderer.setRenderTarget(aoTargets.depthVol);
-            self.renderer.setClearColor(0xffffff, 1);
-            self.renderer.clear(true, true, false);
+            clearTo(aoTargets.depthVol, true);
             self.renderer.render(self.scene, self.camera);
 
             volumeShells.forEach((obj) => {
@@ -461,26 +384,12 @@ module.exports = function createAO(K3D, self, shared) {
                 obj.visible = true;
             });
 
-            u.tDepth.value = aoTargets.depthVol.texture;
-
-            self.renderer.setRenderTarget(aoTargets.raw);
-            self.renderer.setClearColor(0xffffff, 1);
-            self.renderer.clear(true, false, false);
-            self.renderer.render(gtaoScene, fsCamera);
-
-            pdMaterial.uniforms.tDiffuse.value = aoTargets.raw.texture;
-            pdMaterial.uniforms.tDepth.value = aoTargets.depthVol.texture;
-
-            self.renderer.setRenderTarget(aoTargets.denoisedVol);
-            self.renderer.setClearColor(0xffffff, 1);
-            self.renderer.clear(true, false, false);
-            self.renderer.render(pdScene, fsCamera);
+            runGTAO(aoTargets.depthVol.texture, width, height, diagonal, aoTargets.denoisedVol);
 
             aoVolTexture = aoTargets.denoisedVol.texture;
         }
 
         self.renderer.setRenderTarget(null);
-        aoSize.set(width, height);
     }
 
     // the AO buffers the peel composition multiplies each layer by, or null without AO
@@ -493,22 +402,24 @@ module.exports = function createAO(K3D, self, shared) {
     }
 
     // Multiplies the AO buffer onto whatever the main scene was just rendered into.
-    function applyAOOverlay(camera, rt) {
+    // rt is the explicit target (screenshots); undefined is the frame target, which is
+    // global and counted in drawing-buffer pixels like the canvas it replaces
+    function applyAOOverlay(camera, rt, destination) {
         // only the advanced renderer computes this buffer; cinematic rasterises its preview
         // through the same path and would otherwise keep multiplying the last advanced frame in
         if (aoTexture === null || K3D.parameters.renderer !== 'advanced') {
             return;
         }
 
-        const scale = aoOverlayMaterial.uniforms.uUvScale.value;
-        const bias = aoOverlayMaterial.uniforms.uUvBias.value;
+        const scale = overlay.uniforms.uvScale.value;
+        const bias = overlay.uniforms.uvBias.value;
 
-        aoOverlayMaterial.uniforms.tAO.value = aoTexture;
-        aoOverlayMaterial.uniforms.tAOVol.value = aoVolTexture;
-        aoOverlayMaterial.uniforms.tDepth.value = aoTargets.depth.texture;
+        overlay.uniforms.tAO.value = aoTexture;
+        overlay.uniforms.tAOVol.value = aoVolTexture;
+        overlay.uniforms.tDepth.value = aoTargets.depth.texture;
 
         if (rt && camera.view && camera.view.enabled) {
-            // strip target: gl_FragCoord is target-local, the frustum covers
+            // strip target: the fragment coordinate is target-local, the frustum covers
             // camera.view rows of the full frame (stretched over the whole target)
             const v = camera.view;
 
@@ -517,20 +428,12 @@ module.exports = function createAO(K3D, self, shared) {
                 v.height / (rt.height * v.fullHeight),
             );
             bias.set(v.offsetX / v.fullWidth, (v.fullHeight - v.offsetY - v.height) / v.fullHeight);
-        } else if (rt) {
-            scale.set(1 / rt.width, 1 / rt.height);
-            bias.set(0, 0);
         } else {
-            // canvas: gl_FragCoord is global and counted in drawing-buffer pixels, which is not
-            // getSize() once setPixelRatio is anything but 1 - minimum_fps moves it every frame
-            const buffer = new THREE.Vector2();
-
-            self.renderer.getDrawingBufferSize(buffer);
-            scale.set(1 / buffer.x, 1 / buffer.y);
+            scale.set(1 / destination.width, 1 / destination.height);
             bias.set(0, 0);
         }
 
-        self.renderer.render(aoOverlayScene, fsCamera);
+        overlayQuad.render(self.renderer);
     }
 
     return {
@@ -541,3 +444,4 @@ module.exports = function createAO(K3D, self, shared) {
 };
 
 module.exports.createAODepthMaterial = createAODepthMaterial;
+module.exports.isCustomShader = isCustomShader;

@@ -1,7 +1,7 @@
 // Cinematic mode orchestration: a proxy scene of plain meshes, the environment as the
 // sole light, an interruptible accumulation loop.
 const THREE = require('three');
-const createWebGLBackend = require('./webglBackend');
+const createWebGPUBackend = require('./webgpuBackend');
 const createSceneProxy = require('./sceneProxy');
 const { getEnvironmentTexture } = require('../../helpers/environment');
 
@@ -37,7 +37,7 @@ function resolveFocusDistance(K3D) {
 }
 
 module.exports = function cinematic(K3D, renderer, hooks) {
-    const backend = createWebGLBackend(renderer);
+    const backend = createWebGPUBackend(renderer);
     const proxy = createSceneProxy(K3D);
     const presentFrame = (hooks && hooks.presentFrame) || null;
     const prepareOverlay = (hooks && hooks.prepareOverlay) || null;
@@ -408,6 +408,9 @@ module.exports = function cinematic(K3D, renderer, hooks) {
             holdSamples();
         }
 
+        // every pixel stops at the budget, so the image does not depend on the schedule
+        backend.setBudget(K3D.parameters.cinematicSamples);
+
         const key = currentEnvKey();
 
         // A build in flight makes the tracer unusable for everyone, not just the caller that
@@ -577,9 +580,9 @@ module.exports = function cinematic(K3D, renderer, hooks) {
 
         // an intermediate blend exists only to be looked at
         backend.setBlendEveryTile(present);
-        const warmup = needsWarmup
-            ? renderUntil(1, gen, 0, false, interruptible)
-            : Promise.resolve({ samples: 0 });
+        backend.setBudget(count);
+        // the WebGPU sequence restarts on reset, and nothing is rebuilt by the first sample
+        const warmup = Promise.resolve({ samples: 0 });
 
         // rewind to the canonical RNG state before every accumulation
         return warmup.then((first) => {
@@ -769,9 +772,8 @@ module.exports = function cinematic(K3D, renderer, hooks) {
                     }
 
                     if (needsWarmup) {
-                        // rewind after the sample texture rebuild, so an interactive frame
-                        // converges to the same image a screenshot does
-                        backend.renderSample();
+                        // rewind to the canonical sequence, so an interactive frame converges
+                        // to the same image a screenshot does
                         backend.reset();
                         needsWarmup = false;
                     }

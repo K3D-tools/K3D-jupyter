@@ -46,6 +46,12 @@ const forbidden = [
     [/from 'three-gpu-pathtracer'|require\('three-gpu-pathtracer'\)/, 'WebGL tracer root'],
 ];
 
+// the closed list of backend-dependent code (plan P3): bootstrap and limits read the WebGL2
+// fallback's context directly
+const ALLOWED = {
+    'src/providers/threejs/initializers/Renderer.js': ['raw gl.*'],
+};
+
 const problems = [];
 
 function walk(dir) {
@@ -68,7 +74,7 @@ function walk(dir) {
             return;
         }
 
-        const lines = fs.readFileSync(p, 'utf8').split('\n');
+        const lines = fs.readFileSync(p, 'utf8').split(/\r?\n/);
 
         lines.forEach((line, i) => {
             // require paths (THREE.MeshLine.js) and jsdoc types are not namespace lookups
@@ -80,8 +86,11 @@ function walk(dir) {
                 }
             }
 
+            // a comment naming the old API is history, not a use of it
+            const live = code.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '');
+
             forbidden.forEach(([re, label]) => {
-                if (re.test(line)) {
+                if (re.test(live) && !(ALLOWED[rel] || []).includes(label)) {
                     problems.push(`${rel}:${i + 1}: ${label}`);
                 }
             });
