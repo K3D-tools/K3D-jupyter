@@ -30,10 +30,10 @@ function sliceFunction(source, signature) {
     return source.slice(start, i + 1);
 }
 
-const chunk = ['float D_GGX(', 'float V_GGX_SmithCorrelated(', 'vec3 BRDF_GGX(']
-    .map((signature) => sliceFunction(THREE.ShaderChunk.lights_physical_pars_fragment, signature))
-    .join('\n');
-
 module.exports = function injectGGX(fragmentShader) {
+    const chunk = ['float D_GGX(', 'float V_GGX_SmithCorrelated(', 'vec3 BRDF_GGX(']
+        .map((signature) => sliceFunction(THREE.ShaderChunk.lights_physical_pars_fragment, signature))
+        .join('\n');
+
     return fragmentShader.replace('// K3D_GGX_CHUNK', chunk);
 };

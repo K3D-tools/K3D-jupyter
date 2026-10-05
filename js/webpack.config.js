@@ -22,6 +22,11 @@ const rules = [
         type: 'asset/source',
     },
     {
+        // three-mesh-bvh/src/webgpu re-exports one name from two star exports, an ESM error
+        test: /node_modules[\\/]three-mesh-bvh[\\/]/,
+        type: 'javascript/auto',
+    },
+    {
         test: /\.css$/,
         use: [
             'style-loader',
@@ -47,7 +52,10 @@ const resolve = {
         // three-mesh-bvh behind it. Two class hierarchies means every instanceof between the
         // raster path and the cinematic one is a coin toss, and users get a console warning
         // about it. Same reason as lil-gui above: name the build, end the ambiguity.
-        three$: path.resolve(__dirname, 'node_modules/three/build/three.module.js'),
+        // WebGPURenderer and TSL; its WebGL2 backend is the fallback, there is no WebGLRenderer
+        three$: path.resolve(__dirname, 'node_modules/three/build/three.webgpu.js'),
+        'three/webgpu$': path.resolve(__dirname, 'node_modules/three/build/three.webgpu.js'),
+        'three/tsl$': path.resolve(__dirname, 'node_modules/three/build/three.tsl.js'),
         'three-mesh-bvh$': path.resolve(__dirname, 'node_modules/three-mesh-bvh/src/index.js'),
     },
 };
@@ -78,6 +86,8 @@ module.exports = [
         resolve,
         module: {
             rules,
+            // a WebGL-only import (ShaderChunk, UniformsUtils...) is a build error, not a white object
+            parser: { javascript: { exportsPresence: 'error' } },
         },
     },
     { // standalone bundle - snapshots (full/online/inline), headless, docs
@@ -99,6 +109,8 @@ module.exports = [
         resolve,
         module: {
             rules,
+            // a WebGL-only import (ShaderChunk, UniformsUtils...) is a build error, not a white object
+            parser: { javascript: { exportsPresence: 'error' } },
         },
         plugins: [
             new CopyPlugin({

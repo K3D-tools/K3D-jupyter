@@ -77,7 +77,8 @@
     "screenfull": "^6.0.2",
     "stats.js": "^0.17.0",
     "three": "^0.186.1",
-    "three-gpu-pathtracer": "0.0.24",
-    "three-mesh-bvh": "^0.9.14"
+    "three-gpu-pathtracer": "0.0.26",
+    "three-mesh-bvh": "^0.9.14",
+    "xatlas-web": "^0.1.0"
   }
 }
