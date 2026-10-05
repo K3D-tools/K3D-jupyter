@@ -7,7 +7,9 @@ const Fn = require('../helpers/Fn');
 const {
     scaleToRange, colormapAt, depthFromViewZ, windowDepth, uniform,
 } = require('../helpers/nodes');
-const { brdfLambert, brdfGGX, shIrradianceAt } = require('../helpers/lightingNodes');
+const {
+    brdfLambert, brdfGGX, shIrradianceAt, MAX_DIR_LIGHTS,
+} = require('../helpers/lightingNodes');
 
 const { TSL } = THREE;
 const { commonUpdate } = Fn;
@@ -138,7 +140,8 @@ function litSphere(K3D, imp, roughness, metalness) {
         const worldNormal = TSL.normalize(TSL.transpose(TSL.mat3(TSL.cameraViewMatrix)).mul(normal));
         const color = imp.vColor;
         const diffuseColor = color.rgb.mul(TSL.float(1.0).sub(metalness)).toVar();
-        const rough = TSL.max(roughness, 0.0525);
+        // a var: an expression shared by branches is built inside the first one only
+        const rough = TSL.max(roughness, 0.0525).toVar();
         const specularColor = TSL.mix(TSL.vec3(0.04), color.rgb, metalness).toVar();
         const irradiance = lights.ambient.add(
             shIrradianceAt(lights.envRotation.mul(worldNormal), lights.envSH).mul(lights.envSurfaceBoost),
@@ -157,14 +160,15 @@ function litSphere(K3D, imp, roughness, metalness) {
             specular.addAssign(lightIrradiance.mul(brdfGGX(lightDir, viewDir, normal, specularColor, 1.0, rough)));
         });
 
-        TSL.Loop({
-            start: 1, end: lights.dirCount, type: 'int', condition: '<',
-        }, ({ i }) => {
-            const lightDir = lights.dirDirections.element(i);
-            const lightIrradiance = lights.dirColors.element(i).mul(TSL.clamp(TSL.dot(lightDir, normal), 0.0, 1.0));
+        // unrolled: statements after a TSL Loop with a uniform bound were lost from the shader
+        for (let i = 1; i < MAX_DIR_LIGHTS; i++) {
+            TSL.If(lights.dirCount.greaterThan(i), () => {
+                const lightDir = lights.dirDirections.element(i);
+                const lightIrradiance = lights.dirColors.element(i).mul(TSL.clamp(TSL.dot(lightDir, normal), 0.0, 1.0));
 
-            diffuse.addAssign(lightIrradiance.mul(lambert));
-        });
+                diffuse.addAssign(lightIrradiance.mul(lambert));
+            });
+        }
 
         // advanced: the dominant directional light distilled from the environment's L1 band;
         // zero in simple, where the GLSL compiled it out

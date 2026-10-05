@@ -240,6 +240,18 @@ module.exports = function createDepthPeel(K3D, self, shared) {
             }
         });
 
+        // anything built without the mask (outlines, helpers of an object) would be drawn whole
+        // into every layer
+        K3D.getWorld().K3DObjects.traverse((obj) => {
+            const { material } = obj;
+
+            if (obj.visible && material && !Array.isArray(material) && !obj.userData.k3dVolumeSegments
+                && !(material.userData && material.userData.k3dPeelDepthOut)) {
+                K3D.peelMaterial(material);
+                material.needsUpdate = true;
+            }
+        });
+
         peel.layer.value = 0;
         peel.prevDepth.value = farTexture;
 

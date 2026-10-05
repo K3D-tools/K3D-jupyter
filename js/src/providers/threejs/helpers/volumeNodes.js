@@ -1,7 +1,7 @@
 // The ray marchers of Volume and MIP in TSL: the GLSL they replace ported 1:1, with the parts both
 // shaders had copied (box, rotation, peel segments, clipping, gradient, light) written once.
 const THREE = require('three');
-const { brdfGGX, shIrradianceAt } = require('./lightingNodes');
+const { brdfGGX, shIrradianceAt, MAX_DIR_LIGHTS } = require('./lightingNodes');
 const { scaleToRange } = require('./nodes');
 
 const { TSL } = THREE;
@@ -252,7 +252,8 @@ function sampleScalar(u, pos, rgb) {
 }
 
 function maskOpacityAt(u, pos) {
-    return u.maskOpacities.element(int(u.mask.sample(pos).level(0).r.mul(255.0)));
+    // rounded: a unorm k/255 times 255 can land a hair under k and truncate to the next label
+    return u.maskOpacities.element(int(u.mask.sample(pos).level(0).r.mul(255.0).add(0.5)));
 }
 
 function maskedScalar(u, pos, opts) {
@@ -321,12 +322,13 @@ function fragCoordGL() {
 }
 
 // the kit's directional lights (view space) and the environment's, as both marchers sum them
+// unrolled: statements after a TSL Loop with a uniform bound were lost from the shader
 function sumLights(lights, normal, eachDir, envLight) {
-    Loop({
-        start: 0, end: lights.dirCount, type: 'int', condition: '<',
-    }, ({ i }) => {
-        eachDir(lights.dirDirections.element(i), lights.dirColors.element(i).mul(RECIPROCAL_PI));
-    });
+    for (let i = 0; i < MAX_DIR_LIGHTS; i++) {
+        If(lights.dirCount.greaterThan(i), () => {
+            eachDir(lights.dirDirections.element(i), lights.dirColors.element(i).mul(RECIPROCAL_PI));
+        });
+    }
 
     envLight(lights.envLightDir, lights.envLightColor.mul(RECIPROCAL_PI));
 }
@@ -437,11 +439,13 @@ function createVolumeMarch(K3D, u, clip, opts) {
                             const irradiance = lights.ambient.add(shIrradianceAt(lights.envRotation.mul(normal), lights.envSH));
                             const added = irradiance.mul(RECIPROCAL_PI).toVar();
                             const specular = vec3(0.0).toVar();
+                            // vars, not expressions: TSL builds a shared expression once, inside
+                            // the first branch that uses it, and the other branches read it unset
                             const f0 = mix(vec3(0.04), baseColor, u.metalness).toVar();
-                            const rough = max(u.roughness, 0.0525);
-                            const lit = float(1.0).sub(shadow);
-                            const specularWeight = scaledPx.mul(0.01).div(step).mul(pxColor.a).mul(lit);
-                            const viewDir = ray.direction.negate();
+                            const rough = max(u.roughness, 0.0525).toVar();
+                            const lit = float(1.0).sub(shadow).toVar();
+                            const specularWeight = scaledPx.mul(0.01).div(step).mul(pxColor.a).mul(lit).toVar();
+                            const viewDir = ray.direction.negate().toVar();
 
                             const addLight = (dir, color) => {
                                 const intensity = clamp(dot(dir, normal), 0.0, 1.0).toVar();
@@ -607,8 +611,8 @@ function createMIPMarch(K3D, u, clip, opts) {
         const added = irradiance.mul(RECIPROCAL_PI).toVar();
         const specular = vec3(0.0).toVar();
         const f0 = mix(vec3(0.04), pxColor.rgb, u.metalness).toVar();
-        const rough = max(u.roughness, 0.0525);
-        const viewDir = ray.direction.negate();
+        const rough = max(u.roughness, 0.0525).toVar();
+        const viewDir = ray.direction.negate().toVar();
 
         const addLight = (dir, color) => {
             const intensity = clamp(dot(dir, normal), 0.0, 1.0).toVar();

@@ -4,7 +4,6 @@ const THREE = require('three');
 
 const {
     Fn, float, int, uniform, uniformArray, sqrt, max, exp2, normalize, dot, clamp,
-    renderGroup,
 } = THREE.TSL;
 
 const RECIPROCAL_PI = 0.3183098861837907;
@@ -21,17 +20,17 @@ function createLightNodes(world) {
     }
 
     const nodes = {
-        ambient: uniform(new THREE.Vector3(0, 0, 0)).setGroup(renderGroup),
-        dirCount: uniform(0, 'int').setGroup(renderGroup),
+        ambient: uniform(new THREE.Vector3(0, 0, 0)),
+        dirCount: uniform(0, 'int'),
         // view space: the kit rides on the camera, so a light's direction is its own position
-        dirDirections: uniformArray(directions, 'vec3').setGroup(renderGroup),
-        dirColors: uniformArray(colors, 'vec3').setGroup(renderGroup),
+        dirDirections: uniformArray(directions, 'vec3'),
+        dirColors: uniformArray(colors, 'vec3'),
         // shared by reference with the world's environment uniforms
-        envSH: uniformArray(world.k3dEnvSH.value, 'vec3').setGroup(renderGroup),
-        envRotation: uniform(world.k3dEnvRotation.value).setGroup(renderGroup),
-        envLightDir: uniform(world.k3dEnvLightDir.value).setGroup(renderGroup),
-        envLightColor: uniform(world.k3dEnvLightColor.value).setGroup(renderGroup),
-        envSurfaceBoost: uniform(world.k3dEnvSurfaceBoost.value).setGroup(renderGroup),
+        envSH: uniformArray(world.k3dEnvSH.value, 'vec3'),
+        envRotation: uniform(world.k3dEnvRotation.value),
+        envLightDir: uniform(world.k3dEnvLightDir.value),
+        envLightColor: uniform(world.k3dEnvLightColor.value),
+        envSurfaceBoost: uniform(world.k3dEnvSurfaceBoost.value),
     };
 
     // what three's WebGL light uniforms held: visible directional lights in scene order

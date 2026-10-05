@@ -161,12 +161,12 @@ function createSliceMaterial(config, opts) {
         }
 
         TSL.If(activeMasksCount.greaterThan(0), () => {
-            const maskValue = maskNode.sample(coord).r.mul(255.0).toVar();
+            const maskValue = TSL.floor(maskNode.sample(coord).r.mul(255.0).add(0.5)).toVar();
 
             TSL.Loop({
                 start: 0, end: activeMasksCount, type: 'int', condition: '<',
             }, ({ i }) => {
-                const active = TSL.int(activeMasksNode.sample(TSL.vec2(TSL.float(i).div(255.0), 0.5)).b.mul(255.0));
+                const active = TSL.int(activeMasksNode.sample(TSL.vec2(TSL.float(i).div(255.0), 0.5)).b.mul(255.0).add(0.5));
 
                 TSL.If(active.equal(TSL.int(maskValue)), () => {
                     const maskColor = maskColorsNode.sample(TSL.vec2(maskValue.div(255.0), 0.5)).rgb;

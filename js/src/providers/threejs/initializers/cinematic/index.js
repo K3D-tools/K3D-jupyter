@@ -471,7 +471,8 @@ module.exports = function cinematic(K3D, renderer, hooks) {
     }
 
     // wall clock, not a turn count: the yield below is not throttled, so turns say nothing
-    const STALL_MS = 20000;
+    // a software adapter takes long over one sample of a large frame
+    const STALL_MS = 120000;
 
     // Headless yields through the task queue: rAF is throttled on a hidden page and would
     // stall the suite. The interactive path drives itself off rAF instead (see wake()).
@@ -566,7 +567,13 @@ module.exports = function cinematic(K3D, renderer, hooks) {
                     lastSamples = samples;
                 }
 
-                yieldToBrowser(step);
+                const gpu = backend.idle();
+
+                if (gpu !== null) {
+                    gpu.then(() => yieldToBrowser(step));
+                } else {
+                    yieldToBrowser(step);
+                }
             }
 
             step();

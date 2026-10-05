@@ -21,6 +21,9 @@ module.exports = function createWebGPUBackend(renderer) {
     // no path has finished since the last reset: the kernels may still be compiling
     let warming = true;
     let fixedSize = null;
+    // a round is on the GPU and has not finished; idle settles when it does
+    let inFlight = false;
+    let idle = null;
     // renderSample() blits to whatever target is bound; K3D composes from tracer.target itself
     const sink = new THREE.RenderTarget(1, 1);
 
@@ -107,8 +110,11 @@ module.exports = function createWebGPUBackend(renderer) {
             tracer.setRandom(seededRandom.random);
 
             if (typeof window !== 'undefined') {
-                // diagnostic handle for headless probes
+                // diagnostic handles for headless probes
                 window.__k3dTracer = tracer;
+                window.__k3dBackendState = () => ({
+                    rounds, epoch, countsEpoch, counts, measuring: measuring !== null, warming,
+                });
             }
         },
 
@@ -246,6 +252,12 @@ module.exports = function createWebGPUBackend(renderer) {
         },
 
         renderSample() {
+            // back-pressure: a round submitted faster than the GPU drains the queue only grows
+            // it, and every readback then waits behind all of it
+            if (inFlight) {
+                return { samples: countsEpoch === epoch ? counts.min : 0 };
+            }
+
             syncSize();
 
             const previous = renderer.getRenderTarget();
@@ -253,6 +265,15 @@ module.exports = function createWebGPUBackend(renderer) {
             renderer.setRenderTarget(sink);
             tracer.renderSample();
             renderer.setRenderTarget(previous);
+
+            if (renderer.backend.device) {
+                inFlight = true;
+                idle = renderer.backend.device.queue.onSubmittedWorkDone().then(() => {
+                    inFlight = false;
+                }, () => {
+                    inFlight = false;
+                });
+            }
 
             rounds += 1;
 
@@ -279,6 +300,12 @@ module.exports = function createWebGPUBackend(renderer) {
 
                 return measured;
             });
+        },
+
+        // settles when the last round has run: a loop waits on it instead of spinning, which
+        // would starve the very callbacks that report the GPU done
+        idle() {
+            return inFlight ? idle : null;
         },
 
         reset() {
