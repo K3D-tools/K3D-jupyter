@@ -261,14 +261,9 @@ module.exports = function cinematic(K3D, renderer, hooks) {
         return hud;
     }
 
-    // The counter says how much has been spent; this says whether it was enough. Silent
-    // until the variance buffer is on and its first readback has landed, so a plot nobody
-    // asked to measure reads exactly as it did before.
+    // whole samples every pixel has, or the compile that holds the counter at zero
     function sampleHud(samples, budget) {
-        // A fresh program costs about fifteen seconds on a volume scene, and the sample counter
-        // cannot move until it links - so without this the renderer looks stopped at zero for as
-        // long as the driver takes. Ask the tracer rather than latching a flag, because every new
-        // variant compiles again: opening the aperture is a different program from closing it.
+        // the counter cannot move until the kernels compile: say so rather than look stopped
         if (backend.isReady() && backend.isCompiling()) {
             return 'cinematic: compiling shader…';
         }
@@ -855,13 +850,6 @@ module.exports = function cinematic(K3D, renderer, hooks) {
             return lastBuild;
         },
 
-        // How far from converged the accumulation is, as a relative RMS error of the
-        // mean. Off by default and reached only from here: it costs three float
-        // targets and nothing consumes the number yet, so it is not a plot parameter.
-        setVariance(enabled, required) {
-            backend.setVariance(enabled, required);
-        },
-
         // Re-compose what is already accumulated, without tracing another sample. A finished
         // render presents nothing more on its own, so anything that changes how the accumulation
         // is turned into pixels - the denoiser above all - would otherwise not show until the
@@ -874,10 +862,6 @@ module.exports = function cinematic(K3D, renderer, hooks) {
             presentFrame(backend.targetTexture());
 
             return true;
-        },
-
-        varianceHalves() {
-            return backend.varianceHalves();
         },
 
         hideHud() {

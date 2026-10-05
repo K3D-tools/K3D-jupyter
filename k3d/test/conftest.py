@@ -83,7 +83,9 @@ def _build_harness():
 
     plot = k3d.plot(
         screenshot_scale=1.0, antialias=2, camera_auto_fit=False, colorbar_object_id=0,
-        cinematic_seed=1
+        cinematic_seed=1,
+        # K3D_BACKEND=webgl2 runs the suite on the WebGL2 backend of the same renderer
+        backend=os.environ.get("K3D_BACKEND", "auto"),
     )
     print(plot.get_static_path())
 

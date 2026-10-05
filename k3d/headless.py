@@ -420,6 +420,9 @@ class k3d_remote:
                 logger.error(f"Error in generate route: {e}")
                 raise
 
+        # the renderer is built before the first sync, so the backend travels in the page URL
+        backend = getattr(k3d_plot, "backend", "auto")
+        query = "" if backend == "auto" else "?backend=" + backend
         deadline = time.monotonic() + startup_timeout
         while not self.browser.execute_script(
                 "return typeof(window.headlessK3D) !== 'undefined'"
@@ -431,7 +434,7 @@ class k3d_remote:
                     % (startup_timeout, _browser_errors(self.browser))
                 )
             time.sleep(1)
-            self.browser.get(url="http://localhost:" + str(self.port) + "/headless.html")
+            self.browser.get(url="http://localhost:" + str(self.port) + "/headless.html" + query)
 
         self.browser.execute_script(f"window.init({width}, {height});")
 

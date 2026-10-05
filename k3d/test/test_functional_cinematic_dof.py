@@ -1,14 +1,15 @@
 """Depth of field must cost nothing until it is asked for.
 
 The cinematic renderer's camera is a PhysicalCamera so that the path tracer will read a lens off
-it - its uniform copies nothing from a camera that is not an instance of that class. But that
-class defaults to f/1.4, which is an aperture of a dozen scene units or more, so the whole of the
-visual reference suite rests on one thing: FEATURE_DOF stays 0 while cinematic_bokeh_size is 0,
-and the shader compiles without the aperture code at all.
+it: the tracer's camera shim builds every ray through the camera's focal plane and offsets its
+origin by a sample of the aperture. That class defaults to f/1.4, an aperture of a dozen scene
+units or more, so the visual reference suite rests on the aperture staying shut (bokeh 0) while
+cinematic_bokeh_size is 0 - and on the focal plane staying in front of the lens even then: at a
+focus distance of 0 the plane is the eye and every ray turns back.
 
-Read from the material rather than from pixels: the define is the invariant, and a pixel
-comparison would only say that two images look the same at whatever sample count the test can
-afford.
+Read from the camera the shim reads rather than from pixels: those values are the invariant, and
+a pixel comparison would only say that two images look the same at whatever sample count the
+test can afford.
 """
 import numpy as np
 import pytest
@@ -18,15 +19,16 @@ import k3d
 from .plot_compare import prepare
 
 STATE = """
-var m = window.__k3dTracer._pathTracer.material;
+var t = window.__k3dTracer;
 var c = window.K3DInstance.getWorld().camera;
 
 return {
-    dof: m.defines.FEATURE_DOF,
-    uniformBokeh: m.physicalCamera.bokehSize,
-    uniformFocus: m.physicalCamera.focusDistance,
-    uniformBlades: m.physicalCamera.apertureBlades,
-    cameraIsPhysical: typeof c.fStop !== 'undefined'
+    dof: t.camera.bokehSize > 0 ? 1 : 0,
+    uniformBokeh: t.camera.bokehSize,
+    uniformFocus: t.camera.focusDistance,
+    uniformBlades: t.camera.apertureBlades,
+    cameraIsPhysical: typeof c.fStop !== 'undefined',
+    tracerReadsWorldCamera: t.camera === c
 };
 """
 
@@ -52,17 +54,20 @@ def test_depth_of_field_is_off_until_the_aperture_opens():
     assert closed["cameraIsPhysical"], (
         "the world camera is not a PhysicalCamera, so the tracer cannot read a lens off it at all")
     assert closed["dof"] == 0, (
-        "FEATURE_DOF is %s with the aperture closed: the depth of field code is compiled into "
-        "every cinematic render, and every reference image in the suite is at its mercy"
-        % closed["dof"])
+        "the aperture is open (bokeh %s) with cinematic_bokeh_size 0, and every reference "
+        "image in the suite is at its mercy" % closed["uniformBokeh"])
     assert closed["uniformBokeh"] == 0
+    assert closed["tracerReadsWorldCamera"]
+    assert closed["uniformFocus"] > 0.0, (
+        "the focal plane of a pinhole is at %s: the shim aims every ray through it, so at 0 "
+        "they all turn back and the image is the background alone" % closed["uniformFocus"])
 
     # the camera's own target, which is what a focus distance of 0 means
     plot.cinematic_bokeh_size = 0.5
     plot.cinematic_aperture_blades = 6
     opened = _render_and_read()
 
-    assert opened["dof"] == 1, "the aperture opened and the shader did not follow"
+    assert opened["dof"] == 1, "the aperture opened and the tracer's camera did not follow"
     # the parameter is a diameter in scene units; the shader wants millimetres against metres
     assert opened["uniformBokeh"] == pytest.approx(500.0)
     assert opened["uniformBlades"] == 6
@@ -76,7 +81,7 @@ def test_depth_of_field_is_off_until_the_aperture_opens():
 
     plot.cinematic_bokeh_size = 0.0
     back = _render_and_read()
-    assert back["dof"] == 0, "closing the aperture did not put the shader back"
+    assert back["dof"] == 0, "closing the aperture did not reach the tracer's camera"
     assert back["uniformBokeh"] == 0
 
 

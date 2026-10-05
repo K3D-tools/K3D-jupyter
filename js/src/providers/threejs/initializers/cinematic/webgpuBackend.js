@@ -318,12 +318,6 @@ module.exports = function createWebGPUBackend(renderer) {
             invalidateCounts();
         },
 
-        setVariance() {},
-
-        varianceHalves() {
-            return null;
-        },
-
         releaseBVHWorker() {},
 
         dispose() {
