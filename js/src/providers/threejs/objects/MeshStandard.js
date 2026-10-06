@@ -10,6 +10,7 @@ const { scaleToColorRange } = require('../helpers/Fn');
 const { baseColor } = require('../helpers/Fn');
 const buffer = require('../../../core/lib/helpers/buffer');
 const { colormapAt, uniform } = require('../helpers/nodes');
+const { GlassMaterial } = require('../helpers/glass');
 
 const { TSL } = THREE;
 
@@ -302,7 +303,7 @@ function create(config, K3D) {
     const modelMatrix = new THREE.Matrix4();
     const transmissive = (config.transmission || 0) > 0;
     // transmission, ior and volume exist on the physical material only
-    let MaterialConstructor = transmissive ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
+    let MaterialConstructor = transmissive ? GlassMaterial.bind(null, K3D) : THREE.MeshStandardMaterial;
 
     if (config.wireframe) {
         MaterialConstructor = THREE.MeshBasicMaterial;
