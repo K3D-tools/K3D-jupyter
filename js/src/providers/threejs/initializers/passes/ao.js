@@ -113,11 +113,6 @@ module.exports = function createAO(K3D, self) {
     // so the grid and the backdrop stay untouched.
     const aoTargets = { depth: null, raw: null, denoised: null };
     let aoTexture = null;
-
-    if (typeof window !== 'undefined') {
-        // diagnostic handle for headless probes: the stages of the AO pass
-        window.__k3dAO = aoTargets;
-    }
     let aoVolTexture = null;
 
     const gtao = createGTAOMaterial(generateMagicSquareNoise());
@@ -126,6 +121,12 @@ module.exports = function createAO(K3D, self) {
     const gtaoQuad = new THREE.QuadMesh(gtao.material);
     const pdQuad = new THREE.QuadMesh(pd.material);
     const overlayQuad = new THREE.QuadMesh(overlay.material);
+
+    if (typeof window !== 'undefined') {
+        // diagnostic handles for headless probes: the stages of the AO pass and its knobs
+        window.__k3dAO = aoTargets;
+        window.__k3dAOUniforms = gtao.uniforms;
+    }
 
     function ensureAoTargets(width, height) {
         if (aoTargets.depth !== null
@@ -188,6 +189,7 @@ module.exports = function createAO(K3D, self) {
         u.resolution.value.set(width, height);
         u.cameraProjectionMatrix.value.copy(self.camera.projectionMatrix);
         u.cameraProjectionMatrixInverse.value.copy(self.camera.projectionMatrixInverse);
+        u.cameraFar.value = self.camera.far;
         // view-space units follow the data: aoRadius is a fraction of the scene
         // diagonal, aoStrength the shadow-deepening exponent (plot traits).
         // thickness stays coupled at 2x radius - undercutting the radius makes the
@@ -203,6 +205,7 @@ module.exports = function createAO(K3D, self) {
         pd.uniforms.tDepth.value = depthTexture;
         pd.uniforms.resolution.value.set(width, height);
         pd.uniforms.cameraProjectionMatrixInverse.value.copy(self.camera.projectionMatrixInverse);
+        pd.uniforms.cameraFar.value = self.camera.far;
         pd.uniforms.depthPhi.value = 0.02 * diagonal;
 
         clearTo(output, false);

@@ -27,14 +27,18 @@ function aoDepthOutput(marker) {
     return vec4(prepassDepth(), marker === undefined ? float(0.0) : marker, 0.0, 1.0);
 }
 
-function createDepthHelpers(tDepth, resolution, projectionInverse) {
+function createDepthHelpers(tDepth, resolution, projectionInverse, far) {
     // where this pixel's ray reaches the view z: the far point of the ray scaled, which keeps
     // float precision at the surface rather than at the far plane
     const viewPosition = Fn(([uv, viewZ]) => {
-        const far = projectionInverse.mul(vec4(uv.mul(2.0).sub(1.0), 1.0, 1.0));
-        const ray = far.xyz.div(far.w);
+        const farPoint = projectionInverse.mul(vec4(uv.mul(2.0).sub(1.0), 1.0, 1.0));
+        const ray = farPoint.xyz.div(farPoint.w);
+        // the background (the +1 clear) is the far plane, as the window depth 1 used to be;
+        // taken as is it lands behind the camera and occludes everything near it. The far
+        // plane is the scene camera's, a uniform: the quad these passes draw with has its own
+        const z = select(viewZ.lessThan(0.0), viewZ, far.negate());
 
-        return ray.mul(viewZ.div(ray.z));
+        return ray.mul(z.div(ray.z));
     });
 
     const getDepth = (uv) => tDepth.sample(toTex(uv)).level(0).x;
@@ -89,12 +93,13 @@ function createGTAOMaterial(noiseTexture) {
         resolution: uniform(new THREE.Vector2(1, 1)),
         cameraProjectionMatrix: uniform(new THREE.Matrix4()),
         cameraProjectionMatrixInverse: uniform(new THREE.Matrix4()),
+        cameraFar: uniform(1.0),
         radius: uniform(0.25),
         thickness: uniform(1.0),
         scale: uniform(1.0),
     };
     const noiseSize = noiseTexture.image.width;
-    const helpers = createDepthHelpers(u.tDepth, u.resolution, u.cameraProjectionMatrixInverse);
+    const helpers = createDepthHelpers(u.tDepth, u.resolution, u.cameraProjectionMatrixInverse, u.cameraFar);
     const { viewPosition, getDepth, normalFromDepth } = helpers;
     const DIRECTIONS = 3;
     const STEPS = 6;
@@ -186,6 +191,7 @@ function createPoissonDenoiseMaterial(noiseTexture) {
         tNoise: texture(noiseTexture),
         resolution: uniform(new THREE.Vector2(1, 1)),
         cameraProjectionMatrixInverse: uniform(new THREE.Matrix4()),
+        cameraFar: uniform(1.0),
         depthPhi: uniform(5.0),
     };
     const lumaPhi = 10.0;
@@ -200,7 +206,7 @@ function createPoissonDenoiseMaterial(noiseTexture) {
         samples.push([Math.cos(angle), Math.sin(angle), (i / 15) ** 2]);
     }
 
-    const helpers = createDepthHelpers(u.tDepth, u.resolution, u.cameraProjectionMatrixInverse);
+    const helpers = createDepthHelpers(u.tDepth, u.resolution, u.cameraProjectionMatrixInverse, u.cameraFar);
     const { viewPosition, getDepth, normalFromDepth } = helpers;
     const luminance = (c) => dot(vec3(0.2125, 0.7154, 0.0721), c);
 
