@@ -117,6 +117,7 @@ module.exports = function createWebGPUBackend(renderer) {
             if (typeof window !== 'undefined') {
                 // diagnostic handles for headless probes
                 window.__k3dTracer = tracer;
+                window.__k3dMedium = medium.params;
                 window.__k3dBackendState = () => ({
                     rounds, epoch, countsEpoch, counts, measuring: measuring !== null, warming,
                 });
@@ -199,6 +200,7 @@ module.exports = function createWebGPUBackend(renderer) {
             tracer.camera.focusDistance = size > 0.0 ? distance : PINHOLE_FOCUS;
             tracer.camera.apertureBlades = blades >= 3 ? blades : 0;
             tracer.updateCamera();
+            medium.updateCamera(tracer.camera);
             invalidateCounts();
 
             return true;
@@ -206,6 +208,7 @@ module.exports = function createWebGPUBackend(renderer) {
 
         updateCamera() {
             tracer.updateCamera();
+            medium.updateCamera(tracer.camera);
             invalidateCounts();
         },
 
@@ -280,6 +283,8 @@ module.exports = function createWebGPUBackend(renderer) {
             const previous = renderer.getRenderTarget();
 
             renderer.setRenderTarget(sink);
+            // the screenshot path moves the camera without updateCamera: the medium follows it here
+            medium.updateCamera(tracer.camera);
             tracer.renderSample();
             renderer.setRenderTarget(previous);
 

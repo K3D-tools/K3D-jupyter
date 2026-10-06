@@ -30,6 +30,12 @@ const MAX_STEPS = 2048;
 const HEADROOM = 1.0 + 1e-5;
 // Henyey-Greenstein asymmetry of the gas events, as the WebGL integrator had it
 const PHASE_G = 0.85;
+// Kroes' hybrid: a collision on the camera path is shaded as a surface with probability
+// 1 - exp(-SURFACE_K * m), m the intensity change per voxel along the gradient
+const SURFACE_K = 8.0;
+// indices.y of a medium event: shaded as a surface, or scattered as gas
+const SURFACE_EVENT = 1;
+const GAS_EVENT = 0;
 
 // extinction per unit of the box's local frame for a transfer function alpha: Volume.js takes
 // 1 - (1 - a)^(step * alpha_coef) per step
@@ -231,6 +237,14 @@ module.exports = function createMedium(tracer) {
         majorant: uniform(0.0),
         lightScale: uniform(1.0),
         g: uniform(PHASE_G),
+        roughness: uniform(0.25),
+        metalness: uniform(0.0),
+        gradientStep: uniform(new THREE.Vector3(0.005, 0.005, 0.005)),
+        gradientScale: uniform(1.0),
+        surfaceK: uniform(SURFACE_K),
+        // a camera ray starts at the eye, within the aperture: the hook has no bounce index
+        cameraPosition: uniform(new THREE.Vector3()),
+        cameraTolerance: uniform(0.0),
     };
 
     // the medium at a box-local point (+0.5, the raster's texture coordinate): the transfer
@@ -255,6 +269,56 @@ module.exports = function createMedium(tracer) {
             let sigma = - ${params.alphaCoef} * log( 1.0 - min( tf.a, ${ALPHA_MAX} ) );
 
             return vec4f( tf.rgb, sigma );
+
+        }
+    `;
+
+    // the raster's normalised intensity at a texture coordinate, 0 at or below low
+    const scaledAt = wgslTagFn/* wgsl */`
+        fn k3dMediumScaled( uvw: vec3f ) -> f32 {
+
+            let px = textureSampleLevel( ${params.volume}, ${params.volumeSampler}, uvw, 0.0 ).x;
+            let range = ${params.high} - ${params.low};
+            let scaled = select( 0.5, ( px - ${params.low} ) / range, range != 0.0 );
+
+            return select( 0.0, min( scaled, 1.0 ), scaled > 0.0 );
+
+        }
+    `;
+
+    // the surface normal of a collision Kroes' hybrid shades as a surface, or zero for gas: the
+    // gradient points to falling density along the box axes, which in world space are the
+    // normalised columns of the inverse transpose
+    const classify = wgslTagFn/* wgsl */`
+        fn k3dMediumClassify( uvw: vec3f, direction: vec3f, u: f32 ) -> vec3f {
+
+            let h = ${params.gradientStep};
+            let g = vec3f(
+                ${scaledAt}( uvw - vec3f( h.x, 0.0, 0.0 ) ) - ${scaledAt}( uvw + vec3f( h.x, 0.0, 0.0 ) ),
+                ${scaledAt}( uvw - vec3f( 0.0, h.y, 0.0 ) ) - ${scaledAt}( uvw + vec3f( 0.0, h.y, 0.0 ) ),
+                ${scaledAt}( uvw - vec3f( 0.0, 0.0, h.z ) ) - ${scaledAt}( uvw + vec3f( 0.0, 0.0, h.z ) )
+            );
+            let m = length( g ) * ${params.gradientScale};
+
+            if ( ! ( ${params.surfaceK} > 0.0 ) || u >= 1.0 - exp( - ${params.surfaceK} * m ) ) {
+
+                return vec3f( 0.0 );
+
+            }
+
+            let w = ${params.worldToLocal};
+            let axes = transpose( mat3x3f( w[ 0 ].xyz, w[ 1 ].xyz, w[ 2 ].xyz ) );
+            let n = normalize( axes[ 0 ] ) * g.x + normalize( axes[ 1 ] ) * g.y + normalize( axes[ 2 ] ) * g.z;
+
+            if ( ! ( dot( n, n ) > 1e-20 ) ) {
+
+                return vec3f( 0.0 );
+
+            }
+
+            let nn = normalize( n );
+
+            return select( nn, - nn, dot( nn, direction ) > 0.0 );
 
         }
     `;
@@ -319,7 +383,12 @@ module.exports = function createMedium(tracer) {
 
                 // Woodcock tracking at the majorant, with a generator of its own for a loop of any
                 // length; a ray that exhausts the step cap is absorbed where it stands
-                let index = select( ${RNG_INDEX_MEDIUM_DISTANCE}u, ${RNG_INDEX_MEDIUM_SHADOW}u, ray.maxDist > 0.0 );
+                // the line of a camera ray passes through the eye, within the aperture; a camera ray
+                // is bounded too (near to far), so maxDist alone does not tell it from a shadow ray
+                let cameraRay = length( cross( ${params.cameraPosition} - ray.origin, ray.direction ) )
+                    <= ${params.cameraTolerance};
+                let shadowRay = ray.maxDist > 0.0 && ! cameraRay;
+                let index = select( ${RNG_INDEX_MEDIUM_DISTANCE}u, ${RNG_INDEX_MEDIUM_SHADOW}u, shadowRay );
                 var state = bitcast<vec4u>( ${rand4}( index ) );
 
                 for ( var step = 0u; step < ${MAX_STEPS}u; step ++ ) {
@@ -342,12 +411,28 @@ module.exports = function createMedium(tracer) {
 
                 }
 
+                var kind = ${GAS_EVENT}u;
+                var normal = - ray.direction;
+
+                if ( cameraRay ) {
+
+                    let n = ${classify}( o + d * t + vec3f( 0.5 ), ray.direction, ${pcg}( &state ) );
+
+                    if ( dot( n, n ) > 0.0 ) {
+
+                        kind = ${SURFACE_EVENT}u;
+                        normal = n;
+
+                    }
+
+                }
+
                 ( *result ).didHit = true;
                 ( *result ).dist = t;
                 ( *result ).objectIndex = ${params.ownerSlot};
                 ( *result ).barycoord = o + d * t;
-                ( *result ).indices = vec4u( ${MEDIUM_INDEX}u );
-                ( *result ).normal = - ray.direction;
+                ( *result ).indices = vec4u( ${MEDIUM_INDEX}u, kind, ${MEDIUM_INDEX}u, ${MEDIUM_INDEX}u );
+                ( *result ).normal = normal;
                 ( *result ).side = 1.0;
 
                 return true;
@@ -369,6 +454,8 @@ module.exports = function createMedium(tracer) {
                     // light_scale exposes the medium by its albedo: a simplification of the WebGL
                     // integrator, which scaled only the light collected at its events (decision D12)
                     result.color = vec4f( medium.rgb * ${params.lightScale}, 1.0 );
+                    // the kind of event, for getSurfaceRecord: uv is read by no map of the owner
+                    result.uv = vec4f( f32( indices.y ), 0.0, 0.0, 0.0 );
 
                     return result;
 
@@ -389,8 +476,32 @@ module.exports = function createMedium(tracer) {
                 blurRoughness: f32,
             ) -> ${surfaceRecordStruct} {
 
+                if ( material.anisotropyRotation != ${MEDIUM_SENTINEL.toFixed(1)} ) {
+
+                    return ${getSurfaceRecord}( material, vertexData, side, faceNormal, view, blurRoughness );
+
+                }
+
+                // a surface event: a rough dielectric along the density gradient, as the WebGL
+                // integrator shaded it
+                if ( vertexData.uv.x > 0.5 ) {
+
+                    var surfaceMaterial = material;
+                    surfaceMaterial.anisotropyRotation = 0.0;
+                    surfaceMaterial.roughness = ${params.roughness};
+                    surfaceMaterial.metalness = ${params.metalness};
+                    surfaceMaterial.ior = 1.5;
+                    surfaceMaterial.transmission = 0.0;
+
+                    var surfaceData = vertexData;
+                    surfaceData.normal = vec4f( faceNormal, 0.0 );
+
+                    return ${getSurfaceRecord}( surfaceMaterial, surfaceData, 1.0, faceNormal, view, blurRoughness );
+
+                }
+
                 var surf = ${getSurfaceRecord}( material, vertexData, side, faceNormal, view, blurRoughness );
-                surf.volumeParticle = material.anisotropyRotation == ${MEDIUM_SENTINEL.toFixed(1)};
+                surf.volumeParticle = true;
 
                 return surf;
 
@@ -429,7 +540,24 @@ module.exports = function createMedium(tracer) {
                     params.low.value = volume.low;
                     params.high.value = volume.high;
                     params.alphaCoef.value = volume.alphaCoef;
-                    params.lightScale.value = volume.lightScale;
+                    params.lightScale.value = Math.max(volume.lightScale, 0.0);
+                    params.roughness.value = volume.roughness;
+                    params.metalness.value = volume.metalness;
+
+                    // one gradient step is gradient_step of the mean box edge in world units, so the
+                    // differences span the same distance on every axis whatever the voxel shape;
+                    // over 2 steps, scaled to one mean voxel, they become a rate per voxel
+                    const size = new THREE.Vector3().setFromMatrixScale(volume.matrixWorld);
+                    const stepWorld = (volume.gradientStep * (size.x + size.y + size.z)) / 3.0;
+                    const image = volume.texture.image || {};
+                    const voxel = new THREE.Vector3(
+                        size.x / Math.max(image.width || 1, 1),
+                        size.y / Math.max(image.height || 1, 1),
+                        size.z / Math.max(image.depth || 1, 1),
+                    );
+
+                    params.gradientStep.value.set(stepWorld / size.x, stepWorld / size.y, stepWorld / size.z);
+                    params.gradientScale.value = (voxel.x + voxel.y + voxel.z) / (6.0 * stepWorld);
                     params.majorant.value = alphaToSigma(
                         volume.alphaCoef,
                         transferFunctionMaxAlpha(volume.transferFunction),
@@ -438,9 +566,26 @@ module.exports = function createMedium(tracer) {
                 }
             }
 
+            this.updateCamera(tracer.camera);
             wrap(bvhData);
             // the trace kernels are flagged only here; rebuild() recompiles the material kernel alone
             tracer._pathTracer.setBVHData(bvhData);
+        },
+
+        // camera rays are recognised by where they start: the eye, within the aperture
+        updateCamera(camera) {
+            if (!camera) {
+                return;
+            }
+
+            camera.updateMatrixWorld();
+            params.cameraPosition.value.setFromMatrixPosition(camera.matrixWorld);
+
+            const scale = Math.max(params.cameraPosition.value.length(), 1.0);
+            // bokehSize is the aperture diameter in millimetres against metres (PhysicalCamera)
+            const aperture = camera.bokehSize > 0 ? camera.bokehSize * 0.5e-3 : 0.0;
+            // how far a camera ray's line passes from the eye: the aperture, and float rounding
+            params.cameraTolerance.value = aperture * 1.01 + scale * 1e-5;
         },
 
         params,
