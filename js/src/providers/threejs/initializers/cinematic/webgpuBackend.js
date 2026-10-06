@@ -16,6 +16,8 @@ const PINHOLE_FOCUS = 1.0;
 module.exports = function createWebGPUBackend(renderer) {
     let tracer = null;
     let medium = null;
+    // work the scene handover left in flight (the medium's majorant grid), or null
+    let pending = null;
     // bumped by everything that discards the accumulation
     let epoch = 0;
     let counts = { min: 0, max: 0, avg: 0 };
@@ -166,8 +168,14 @@ module.exports = function createWebGPUBackend(renderer) {
             });
 
             tracer.setScene(scene, camera);
-            medium.install(owner && owner.userData.k3dVolume, owner);
+            pending = medium.install(owner && owner.userData.k3dVolume, owner);
             invalidateCounts();
+        },
+
+        // resolves when the scene is traceable as it will be traced: the majorant grid of a
+        // volume arrives from a readback, and the estimator changes with it
+        pending() {
+            return pending;
         },
 
         // geometry BVHs are built synchronously by the tracer; the caller builds on the main thread
@@ -343,6 +351,8 @@ module.exports = function createWebGPUBackend(renderer) {
                     delete window.__k3dTracer;
                 }
 
+                medium.dispose();
+                medium = null;
                 tracer.dispose();
                 tracer = null;
             }

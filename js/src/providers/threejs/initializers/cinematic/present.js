@@ -578,9 +578,12 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
 
         // read now: the next round overwrites the target
         return readTexture(self.renderer, target.texture, width, height).then((color) => (
-            renderAuxBuffers(width, height).then((aux) => engine.denoise(
-                color, aux && aux.albedo, aux && aux.normal, width, height, onProgress,
-            ))
+            renderAuxBuffers(width, height).then((aux) => {
+                const albedo = aux && aux.albedo;
+                const normal = aux && aux.normal;
+
+                return engine.denoise(color, albedo, normal, width, height, onProgress);
+            })
         )).then((pixels) => {
             if (pixels === null) {
                 return null;
@@ -926,4 +929,3 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
         },
     };
 };
-

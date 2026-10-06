@@ -8,8 +8,13 @@
 const THREE = require('three');
 const { wgslTagFn, rayStruct, rayIntersectionResultStruct } = require('three-mesh-bvh/webgpu');
 const { GltfCompliantMaterial } = require('three-gpu-pathtracer/src/webgpu/materials/GltfCompliantMaterial.js');
-const { surfaceRecordStruct, scatterRecordStruct, materialStruct } = require('three-gpu-pathtracer/src/webgpu/nodes/structs.wgsl.js');
+const {
+    surfaceRecordStruct, scatterRecordStruct, materialStruct,
+} = require('three-gpu-pathtracer/src/webgpu/nodes/structs.wgsl.js');
 const { rand2, rand4, RNG_INDEX_SCATTER_DIRECTION } = require('three-gpu-pathtracer/src/webgpu/nodes/random.wgsl.js');
+const {
+    MajorantGrid, alphaToSigma, transferFunctionAlpha, ALPHA_MAX, HEADROOM,
+} = require('./majorantGrid');
 
 const { uniform, texture, texture3D } = THREE.TSL;
 
@@ -20,12 +25,10 @@ const MEDIUM_SENTINEL = -12345.0;
 const RNG_INDEX_MEDIUM_DISTANCE = 40;
 const RNG_INDEX_MEDIUM_SHADOW = 41;
 const MEDIUM_INDEX = 0xFFFFFFFF;
-// alpha 1.0 has infinite extinction; the cap keeps the majorant finite (mean free path 1/500)
-const ALPHA_MAX = 0.998;
 // bounds the tracking loop where the majorant dwarfs the extinction along the ray
 const MAX_STEPS = 2048;
-// covers the float32 logarithm in the shader against the float64 one of the majorant
-const HEADROOM = 1.0 + 1e-5;
+// bounds the walk over the majorant grid; a ray crosses at most nx + ny + nz cells
+const MAX_CELLS = 2048;
 // Henyey-Greenstein asymmetry of the gas events, as the WebGL integrator had it
 const PHASE_G = 0.85;
 // Kroes' hybrid: a collision on the camera path is shaded as a surface with probability
@@ -34,34 +37,6 @@ const SURFACE_K = 8.0;
 // indices.y of a medium event: shaded as a surface, or scattered as gas
 const SURFACE_EVENT = 1;
 const GAS_EVENT = 0;
-
-// extinction per unit of the box's local frame for a transfer function alpha: Volume.js takes
-// 1 - (1 - a)^(step * alpha_coef) per step
-function alphaToSigma(alphaCoef, alpha) {
-    return -alphaCoef * Math.log(1.0 - Math.min(alpha, ALPHA_MAX));
-}
-
-// the largest transfer function alpha: a majorant for the whole box
-function transferFunctionMaxAlpha(tf) {
-    const { image } = tf;
-    let data = image && image.data;
-
-    if (!data && image && typeof image.getContext === 'function') {
-        data = image.getContext('2d').getImageData(0, 0, image.width, image.height).data;
-    }
-
-    if (!data) {
-        return 1.0;
-    }
-
-    let max = 0;
-
-    for (let i = 3; i < data.length; i += 4) {
-        max = Math.max(max, data[i]);
-    }
-
-    return max / 255.0;
-}
 
 const pcg = wgslTagFn/* wgsl */`
     fn k3dMediumPcg( state: ptr<function, vec4u> ) -> f32 {
@@ -183,7 +158,8 @@ class MediumMaterial extends GltfCompliantMaterial {
                 }
             `,
             bsdfEvalPdf: wgslTagFn/* wgsl */`
-                fn k3dBsdfEvalPdf( worldWo: vec3f, worldWi: vec3f, surf: ${surfaceRecordStruct} ) -> ${scatterRecordStruct} {
+                fn k3dBsdfEvalPdf( worldWo: vec3f, worldWi: vec3f, surf: ${surfaceRecordStruct} )
+                    -> ${scatterRecordStruct} {
 
                     if ( surf.volumeParticle ) {
 
@@ -234,7 +210,10 @@ module.exports = function createMedium(tracer) {
         low: uniform(0.0),
         high: uniform(1.0),
         alphaCoef: uniform(1.0),
-        majorant: uniform(0.0),
+        // the local majorant per macrocell, one cell at the global bound until the reduction lands
+        majorantGrid: texture3D(placeholder3D),
+        majorantCells: uniform(new THREE.Vector3(1, 1, 1)),
+        majorantScale: uniform(new THREE.Vector3(1, 1, 1)),
         lightScale: uniform(1.0),
         g: uniform(PHASE_G),
         roughness: uniform(0.25),
@@ -257,7 +236,9 @@ module.exports = function createMedium(tracer) {
 
             if ( ${params.interpolate} == 0u ) {
 
-                return textureLoad( ${params.volume}, clamp( vec3i( floor( uvw * vec3f( size ) ) ), vec3i( 0 ), top ), 0 ).x;
+                let voxel = clamp( vec3i( floor( uvw * vec3f( size ) ) ), vec3i( 0 ), top );
+
+                return textureLoad( ${params.volume}, voxel, 0 ).x;
 
             }
 
@@ -364,6 +345,11 @@ module.exports = function createMedium(tracer) {
 
     tracer.setMaterial(new MediumMaterial(params));
 
+    const grid = new MajorantGrid(tracer._renderer);
+    // the reduction in flight for the current volume, or null
+    let pending = null;
+    let gridGeneration = 0;
+
     // Every setScene builds new BVH data with a new texture-atlas info array, and its uniform is
     // named after the node's id - the one difference between the kernels of two scenes. Named
     // once, the WGSL of a scene is the WGSL of the last, and three and Dawn reuse the compiled
@@ -403,7 +389,6 @@ module.exports = function createMedium(tracer) {
         if (found.size === 1) {
             found.values().next().value.name = 'k3dAtlasInfo';
         }
-
     }
 
     function wrap(bvhData) {
@@ -455,17 +440,13 @@ module.exports = function createMedium(tracer) {
 
                 // extinction and majorant are per local unit; dirLen converts them to per unit of t
                 let dirLen = length( d );
-                let sigmaMax = ${params.majorant} * dirLen;
 
-                // negated so a NaN majorant reads as no medium
-                if ( tEnd <= t || ! ( sigmaMax > 0.0 ) ) {
+                if ( tEnd <= t ) {
 
                     return hit;
 
                 }
 
-                // Woodcock tracking at the majorant, with a generator of its own for a loop of any
-                // length; a ray that exhausts the step cap is absorbed where it stands
                 // the line of a camera ray passes through the eye, within the aperture; a camera ray
                 // is bounded too (near to far), so maxDist alone does not tell it from a shadow ray
                 let cameraRay = length( cross( ${params.cameraPosition} - ray.origin, ray.direction ) )
@@ -474,23 +455,129 @@ module.exports = function createMedium(tracer) {
                 let index = select( ${RNG_INDEX_MEDIUM_DISTANCE}u, ${RNG_INDEX_MEDIUM_SHADOW}u, shadowRay );
                 var state = bitcast<vec4u>( ${rand4}( index ) );
 
-                for ( var step = 0u; step < ${MAX_STEPS}u; step ++ ) {
+                // the ray in cell coordinates: one unit is one macrocell and the grid spans the box
+                let gO = ( o + vec3f( 0.5 ) ) * ${params.majorantScale};
+                let gD = d * ${params.majorantScale};
+                let nCells = vec3i( ${params.majorantCells} );
+                var cell = clamp( vec3i( floor( gO + gD * t ) ), vec3i( 0 ), nCells - vec3i( 1 ) );
+                var stepDir = vec3i( 0 );
+                // per axis: the t of the next cell boundary, and the t it takes to cross one whole cell
+                var tNext = vec3f( 1e30 );
+                var tDelta = vec3f( 1e30 );
 
-                    t -= log( max( ${pcg}( &state ), 1e-8 ) ) / sigmaMax;
+                if ( abs( gD.x ) > 1e-12 ) {
 
-                    if ( t >= tEnd ) {
+                    stepDir.x = select( -1, 1, gD.x > 0.0 );
+                    tDelta.x = abs( 1.0 / gD.x );
+                    tNext.x = max( ( f32( cell.x ) + max( f32( stepDir.x ), 0.0 ) - gO.x ) / gD.x, t );
+
+                }
+
+                if ( abs( gD.y ) > 1e-12 ) {
+
+                    stepDir.y = select( -1, 1, gD.y > 0.0 );
+                    tDelta.y = abs( 1.0 / gD.y );
+                    tNext.y = max( ( f32( cell.y ) + max( f32( stepDir.y ), 0.0 ) - gO.y ) / gD.y, t );
+
+                }
+
+                if ( abs( gD.z ) > 1e-12 ) {
+
+                    stepDir.z = select( -1, 1, gD.z > 0.0 );
+                    tDelta.z = abs( 1.0 / gD.z );
+                    tNext.z = max( ( f32( cell.z ) + max( f32( stepDir.z ), 0.0 ) - gO.z ) / gD.z, t );
+
+                }
+
+                // Woodcock tracking at the majorant of the cell in front of the ray rather than of
+                // the whole box, walking the grid with a 3D-DDA: an empty cell is crossed in one
+                // step, and restarting the exponential at every boundary is exact because it is
+                // memoryless. A ray that exhausts the step cap is scattered where it stands
+                var collided = false;
+                var steps = 0u;
+
+                for ( var c = 0u; c < ${MAX_CELLS}u; c ++ ) {
+
+                    let tCell = min( min( tNext.x, tNext.y ), tNext.z );
+                    let tSeg = min( tCell, tEnd );
+                    // the comparison below is false for NaN, so a NaN majorant reads as no medium
+                    let sigmaMax = textureLoad( ${params.majorantGrid}, cell, 0 ).x * dirLen;
+
+                    if ( sigmaMax > 0.0 ) {
+
+                        loop {
+
+                            if ( steps >= ${MAX_STEPS}u ) {
+
+                                collided = true;
+                                break;
+
+                            }
+
+                            steps ++;
+                            t -= log( max( ${pcg}( &state ), 1e-8 ) ) / sigmaMax;
+
+                            if ( t >= tSeg ) {
+
+                                break;
+
+                            }
+
+                            let sigma = ${sampleMedium}( o + d * t + vec3f( 0.5 ) ).w * dirLen;
+
+                            if ( ${pcg}( &state ) * sigmaMax < sigma ) {
+
+                                collided = true;
+                                break;
+
+                            }
+
+                        }
+
+                        if ( collided ) {
+
+                            break;
+
+                        }
+
+                    }
+
+                    if ( tSeg >= tEnd ) {
 
                         return hit;
 
                     }
 
-                    let sigma = ${sampleMedium}( o + d * t + vec3f( 0.5 ) ).w * dirLen;
+                    t = tCell;
 
-                    if ( ${pcg}( &state ) * sigmaMax < sigma ) {
+                    if ( tCell == tNext.x ) {
 
-                        break;
+                        cell.x += stepDir.x;
+                        tNext.x += tDelta.x;
+
+                    } else if ( tCell == tNext.y ) {
+
+                        cell.y += stepDir.y;
+                        tNext.y += tDelta.y;
+
+                    } else {
+
+                        cell.z += stepDir.z;
+                        tNext.z += tDelta.z;
 
                     }
+
+                    if ( any( cell < vec3i( 0 ) ) || any( cell >= nCells ) ) {
+
+                        return hit;
+
+                    }
+
+                }
+
+                if ( ! collided ) {
+
+                    return hit;
 
                 }
 
@@ -610,6 +697,8 @@ module.exports = function createMedium(tracer) {
             if (volume && owner) {
                 let slot = -1;
 
+                pending = null;
+
                 bvhData._getTransformMap(bvhData.bvh).forEach((info) => {
                     if (info.object === owner) {
                         slot = info.slot;
@@ -643,11 +732,33 @@ module.exports = function createMedium(tracer) {
 
                     params.gradientStep.value.set(stepWorld / size.x, stepWorld / size.y, stepWorld / size.z);
                     params.gradientScale.value = (voxel.x + voxel.y + voxel.z) / (6.0 * stepWorld);
-                    params.majorant.value = alphaToSigma(
-                        volume.alphaCoef,
-                        transferFunctionMaxAlpha(volume.transferFunction),
-                    ) * HEADROOM;
                     params.active.value = 1;
+
+                    const alpha = transferFunctionAlpha(volume.transferFunction);
+                    const alphaMax = alpha.reduce((m, v) => Math.max(m, v), 0);
+                    const sigmaMax = alphaToSigma(volume.alphaCoef, alphaMax) * HEADROOM;
+                    const generation = ++gridGeneration;
+                    const applyGrid = (g) => {
+                        params.majorantGrid.value = g.texture;
+                        params.majorantCells.value.copy(g.cells);
+                        params.majorantScale.value.copy(g.scale);
+                    };
+
+                    // the global bound right away; the reduced grid when its readback lands, unless
+                    // another scene took the tracer meanwhile
+                    pending = grid.build({
+                        source: volume.texture,
+                        transferFunction: volume.transferFunction,
+                        low: volume.low,
+                        high: volume.high,
+                        alphaCoef: volume.alphaCoef,
+                        sigmaMax,
+                    }).then((g) => {
+                        if (g !== null && generation === gridGeneration) {
+                            applyGrid(g);
+                        }
+                    });
+                    applyGrid(grid.current());
                 }
             }
 
@@ -655,6 +766,8 @@ module.exports = function createMedium(tracer) {
             wrap(bvhData);
             // the trace kernels are flagged only here; rebuild() recompiles the material kernel alone
             tracer._pathTracer.setBVHData(bvhData);
+
+            return pending;
         },
 
         // camera rays are recognised by where they start: the eye, within the aperture
@@ -674,9 +787,12 @@ module.exports = function createMedium(tracer) {
         },
 
         params,
+
+        dispose() {
+            grid.dispose();
+        },
     };
 };
 
 module.exports.createMediumOwner = createMediumOwner;
 module.exports.MEDIUM_SENTINEL = MEDIUM_SENTINEL;
-module.exports.alphaToSigma = alphaToSigma;

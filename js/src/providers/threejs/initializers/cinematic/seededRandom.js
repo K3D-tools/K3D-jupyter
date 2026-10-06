@@ -21,7 +21,8 @@ function lcgRandom(seed) {
     };
 }
 
-const noise = new THREE.DataTexture(new Float32Array(BN_SIZE * BN_SIZE), BN_SIZE, BN_SIZE, THREE.RedFormat, THREE.FloatType);
+const noiseData = new Float32Array(BN_SIZE * BN_SIZE);
+const noise = new THREE.DataTexture(noiseData, BN_SIZE, BN_SIZE, THREE.RedFormat, THREE.FloatType);
 
 noise.minFilter = THREE.NearestFilter;
 noise.magFilter = THREE.NearestFilter;

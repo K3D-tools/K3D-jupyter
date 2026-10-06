@@ -343,7 +343,8 @@ module.exports = function cinematic(K3D, renderer, hooks) {
             lastBuild = { triangles, worker: false };
             needsWarmup = true;
 
-            return null;
+            // null when traceable right now; a volume's majorant grid lands a readback later
+            return backend.pending ? backend.pending() : null;
         }
 
         return backend.setSceneAsync(built, camera, (progress) => {

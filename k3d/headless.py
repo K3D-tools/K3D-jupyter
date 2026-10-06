@@ -2,6 +2,7 @@ import atexit
 import copy
 import hashlib
 import logging
+import os
 import threading
 import time
 from base64 import b64decode
@@ -684,9 +685,12 @@ def get_headless_driver(no_headless=False, gpu=False, extra_args=None):
 
         # the renderer is WebGPU, which headless Chrome leaves off
         options.add_argument("--enable-unsafe-webgpu")
-        # Tint's bounds check on every buffer and texture access: a third of the path tracer's
-        # time on SwiftShader, for shaders that are ours
-        options.add_argument("--enable-dawn-features=disable_robustness")
+        # Tint's bounds check on every buffer and texture access costs 13% of the path tracer's
+        # time on SwiftShader, but without it some kernel reads out of bounds at a budget of one
+        # or two samples and takes the GPU process down (reproduced on a bare mesh, with the medium
+        # hooks off; not located yet). K3D_DAWN_ROBUSTNESS=0 drops the check for measurements
+        if os.environ.get("K3D_DAWN_ROBUSTNESS") == "0":
+            options.add_argument("--enable-dawn-features=disable_robustness")
 
     for arg in extra_args or []:
         options.add_argument(arg)
