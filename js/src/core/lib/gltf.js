@@ -24,7 +24,9 @@ function isExportable(node) {
 
     const material = Array.isArray(node.material) ? node.material[0] : node.material;
 
-    if (!material || material.isShaderMaterial) {
+    // K3D's own TSL programs carry the flag the AO pass reads for the same reason
+    if (!material || material.isShaderMaterial || material.isMeshLineMaterial
+        || (material.userData && material.userData.k3dCustomShader)) {
         return false;
     }
 

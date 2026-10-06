@@ -2,6 +2,7 @@
 // framebuffer and fades the glass out where that is empty; K3D's frame is cleared transparent
 // and the background is the page behind it, so glass over nothing vanished. Here the empty
 // part of the backdrop is the background colour and the glass keeps its own opacity.
+/* eslint-disable max-classes-per-file */
 const THREE = require('three');
 
 const { PhysicalLightingModel } = THREE;
@@ -31,7 +32,8 @@ class GlassLightingModel extends PhysicalLightingModel {
         // the frame is premultiplied: the uncovered share of the sample is the background,
         // seen through the glass with its tint and Beer's law over the thickness
         const missing = context.backdrop.a.oneMinus().clamp();
-        const attenuation = attenuationColor.max(1e-4).log().div(attenuationDistance).mul(thickness).exp();
+        const attenuation = attenuationColor.max(1e-4).log().div(attenuationDistance).mul(thickness)
+            .exp();
         const fill = this.background.mul(diffuseContribution.rgb).mul(attenuation).mul(missing);
 
         context.backdrop = vec4(context.backdrop.rgb.add(fill), 1.0);
