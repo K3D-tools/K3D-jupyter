@@ -206,8 +206,8 @@ image is shown as traced, and a moved camera starts both over. On surfaces it is
 albedo and the normals of what the camera sees first, which is how it keeps the edges and the
 textures; inside a volume there is no first surface, and it works from the colour alone.
 
-It needs WebGPU, which current Chrome and Edge have. Where there is none the image is shown
-undenoised and the browser console says why. The network weights, 3.5 MB, ship with K3D and are
+Like the tracer itself it needs WebGPU. Where there is none the image is shown undenoised and
+the browser console says why. The network weights, 3.5 MB, ship with K3D and are
 read the first time a plot asks for them.
 
 **What it does to a volume.** Measured on the CT heart of the gallery, 800 x 800, against the
@@ -440,11 +440,12 @@ have their own page: :ref:`volumes`.
 Requirements and failure
 ------------------------
 
-``cinematic`` needs WebGL2 with renderable float textures. When the browser
-cannot provide them, switching to it **fails loudly**: an error overlay names
-the reason and the ``renderer`` trait reverts to its previous value. There is no
-silent fallback to another renderer - a plot that says ``cinematic`` is always
-path traced.
+``cinematic`` needs WebGPU, which current Chrome and Edge have. In a browser
+without it the rasterisers still draw, through the WebGL2 fallback of the same
+frontend, but switching to ``cinematic`` **fails loudly**: an error overlay
+names the reason and the ``renderer`` trait reverts to its previous value. There
+is no silent fallback to another renderer - a plot that says ``cinematic`` is
+always path traced.
 
 Cost scales with resolution, sample budget and bounce count. On a software
 renderer (CI, remote sessions without a GPU) a converged frame takes seconds to

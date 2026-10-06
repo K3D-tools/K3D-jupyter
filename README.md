@@ -11,7 +11,7 @@
 
 <img src="https://k3d-jupyter.org/_static/logo.png" width="25%" align="right">
 
-K3D lets you create 3D plots backed by WebGL with high-level API (surfaces, isosurfaces, voxels,
+K3D lets you create 3D plots backed by WebGPU (WebGL2 where the browser has no WebGPU) with high-level API (surfaces, isosurfaces, voxels,
 mesh, point clouds, vtk objects, volume renderer, colormaps, etc). The primary aim of K3D-jupyter is
 to be easy to use as a standalone package like matplotlib, but also to allow interoperation with
 existing libraries as VTK. K3D can be run as:
@@ -23,8 +23,8 @@ existing libraries as VTK. K3D can be run as:
 
 Since 3.0.0 a plot also chooses how it is lit, through `plot.renderer`: `simple` (the
 default rasteriser), `advanced` (image-based lighting with ambient occlusion) or `cinematic`
-(progressive path tracing). **`cinematic` is experimental** — it needs WebGL2 with renderable
-float textures, does not cover every object (`volume_slice` is not drawn, `mip` stays
+(progressive path tracing). **`cinematic` is experimental** — it needs WebGPU, does not cover
+every object (`volume_slice` is not drawn, `mip` stays
 outside the light simulation, only the first `volume` is path traced), and its API and
 output may still change; `simple` and `advanced` are the stable choices. See
 [Renderers](https://k3d-jupyter.org/user/renderers.html).

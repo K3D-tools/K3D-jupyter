@@ -10,6 +10,9 @@ const createMedium = require('./medium');
 
 // how many tracer rounds between two sample-count readbacks
 const COUNT_EVERY = 4;
+// rounds queued on the GPU at once: one leaves it idle for the round trip through the JS loop
+// after every round, which on a fast GPU is most of the time; more only lengthens the readback
+const IN_FLIGHT = 3;
 // the shim aims every ray through the focal plane: at 0 that is the eye and the rays turn back
 const PINHOLE_FOCUS = 1.0;
 
@@ -24,12 +27,15 @@ module.exports = function createWebGPUBackend(renderer) {
     let countsEpoch = -1;
     let measuring = null;
     let rounds = 0;
+    // never reset: a probe reads the rate of the loop from it
+    let totalRounds = 0;
     // no path has finished since the last reset: the kernels may still be compiling
     let warming = true;
     let fixedSize = null;
-    // a round is on the GPU and has not finished; idle settles when it does
-    let inFlight = false;
-    let idle = null;
+    // rounds submitted and not yet finished; drained settles when the next one finishes
+    let inFlight = 0;
+    let inFlightLimit = IN_FLIGHT;
+    let drained = null;
     // renderSample() blits to whatever target is bound; K3D composes from tracer.target itself
     const sink = new THREE.RenderTarget(1, 1);
 
@@ -108,6 +114,11 @@ module.exports = function createWebGPUBackend(renderer) {
 
         init() {
             tracer = new WebGPUPathTracer(renderer);
+            // one kernel per sample round rather than the wavefront's logic/material/trace chain:
+            // on an RTX 4070 the wavefront reached 67 spp/s on a mesh and 59 on a CT volume at
+            // 720p, the megakernel 132 and 166, with the same hooks; the WebGL tracer of 3.2.0
+            // did 170 and 95 on the same scenes
+            tracer.useMegakernel(true);
             tracer.dynamicLowRes = false;
             tracer.minSamples = 0;
             tracer.renderDelay = 0;
@@ -121,8 +132,11 @@ module.exports = function createWebGPUBackend(renderer) {
                 window.__k3dTracer = tracer;
                 window.__k3dMedium = medium.params;
                 window.__k3dBackendState = () => ({
-                    rounds, epoch, countsEpoch, counts, measuring: measuring !== null, warming,
+                    rounds, totalRounds, inFlight, epoch, countsEpoch, counts, measuring: measuring !== null, warming,
                 });
+                window.__k3dSetInFlight = (limit) => {
+                    inFlightLimit = limit;
+                };
             }
         },
 
@@ -280,9 +294,9 @@ module.exports = function createWebGPUBackend(renderer) {
         },
 
         renderSample() {
-            // back-pressure: a round submitted faster than the GPU drains the queue only grows
+            // back-pressure: rounds submitted faster than the GPU drains the queue only grow
             // it, and every readback then waits behind all of it
-            if (inFlight) {
+            if (inFlight >= inFlightLimit) {
                 return { samples: countsEpoch === epoch ? counts.min : 0 };
             }
 
@@ -297,15 +311,23 @@ module.exports = function createWebGPUBackend(renderer) {
             renderer.setRenderTarget(previous);
 
             if (renderer.backend.device) {
-                inFlight = true;
-                idle = renderer.backend.device.queue.onSubmittedWorkDone().then(() => {
-                    inFlight = false;
-                }, () => {
-                    inFlight = false;
-                });
+                const done = () => {
+                    inFlight -= 1;
+
+                    if (drained !== null) {
+                        const { resolve } = drained;
+
+                        drained = null;
+                        resolve();
+                    }
+                };
+
+                inFlight += 1;
+                renderer.backend.device.queue.onSubmittedWorkDone().then(done, done);
             }
 
             rounds += 1;
+            totalRounds += 1;
 
             if (rounds % COUNT_EVERY === 0) {
                 measure();
@@ -332,10 +354,23 @@ module.exports = function createWebGPUBackend(renderer) {
             });
         },
 
-        // settles when the last round has run: a loop waits on it instead of spinning, which
-        // would starve the very callbacks that report the GPU done
+        // null while another round may be queued; else settles when one finishes. A loop waits
+        // on it instead of spinning, which would starve the very callbacks that report it
         idle() {
-            return inFlight ? idle : null;
+            if (inFlight < inFlightLimit) {
+                return null;
+            }
+
+            if (drained === null) {
+                let resolve = null;
+                const promise = new Promise((r) => {
+                    resolve = r;
+                });
+
+                drained = { promise, resolve };
+            }
+
+            return drained.promise;
         },
 
         reset() {

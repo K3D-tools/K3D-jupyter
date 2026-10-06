@@ -227,8 +227,10 @@ you can specify several options which control the behavior and appearance of the
 plot, such as:
 
 -  ``height`` - the vertical size of the plot widget
--  ``antialias`` - enables antialiasing in the WebGL renderer, its
-   effect depends on your WebGL implementation and browser settings.
+-  ``antialias`` - enables antialiasing in the rasteriser, its
+   effect depends on your GPU and browser settings.
+-  ``backend`` - ``'auto'`` (WebGPU where the browser has it, else WebGL2),
+   ``'webgpu'`` or ``'webgl2'``; fixed at creation, see :ref:`renderers`.
 -  ``background_color`` - RGB value of the background color packed into a
    single integer.
 

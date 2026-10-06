@@ -31,8 +31,8 @@ Since 3.0.0 every plot carries a ``renderer`` switch:
     Progressive path tracing: light bounces between surfaces, so shadows,
     reflections and colour bleeding come out of the simulation rather than from
     a screen-space approximation. The image refines sample by sample and
-    restarts whenever the camera or the scene changes. Requires WebGL2 with
-    renderable float textures - see :ref:`cinematic` below.
+    restarts whenever the camera or the scene changes. Requires WebGPU - see
+    :ref:`cinematic` below.
 
 The golden rule: **the renderer changes the light, never what you asked to
 draw**. Unlit primitives - ``points`` with ``dot``/``flat`` shaders,
@@ -156,20 +156,30 @@ as above, path traced (the counter in the corner tells you when it has settled):
 .. k3d_plot ::
   :filename: plots/renderers_cinematic_plot.py
 
-It is **experimental**, it needs WebGL2 with renderable float textures, and it
-keeps the shape of everything you asked for without always keeping the
-implementation. A volume is where it differs most from the other two, and that
+It is **experimental**, it needs WebGPU, and it keeps the shape of everything you
+asked for without always keeping the implementation. A volume is where it differs most from the other two, and that
 comparison is on :ref:`volumes`. Its parameters, the environments that light it, and
 the list of what changes object by object live on their own page: :ref:`cinematic`.
 
 What you are rendering on
 -------------------------
 
-All three renderers depend on the GPU the browser actually got, and that is not
-always the one you expect. A container that loses its GPU passthrough does not
-fail: it falls back to a software renderer, every image still comes out correct,
-and only the clock tells you - which is a trap when the thing you are measuring
-is time.
+The frontend draws through WebGPU, and where the browser has none it draws the
+same scene through WebGL2 instead - ``simple`` and ``advanced`` look the same on
+both, ``cinematic`` exists only on WebGPU. The plot's ``backend`` option, fixed at
+creation, is ``'auto'`` by default and takes ``'webgpu'`` or ``'webgl2'`` to insist;
+a browser that cannot provide the one asked for shows an error instead of
+drawing with the other.
+
+.. code-block:: python3
+
+    plot = k3d.plot(backend='webgl2')   # the fallback, on purpose
+
+All three renderers also depend on the GPU the browser actually got, and that is
+not always the one you expect. A container that loses its GPU passthrough does
+not fail: it falls back to a software adapter, every image still comes out
+correct, and only the clock tells you - which is a trap when the thing you are
+measuring is time.
 
 K3D reports it at startup. In a browser the lines land in the console; from a
 headless session they are a dict:
@@ -181,22 +191,26 @@ headless session they are a dict:
     plot = k3d.plot()
     headless = k3d_remote(plot, get_headless_driver())
 
-    headless.get_gl_info()
+    headless.get_gpu_info()
 
 .. code-block:: text
 
-    {'vendor': 'Google Inc. (NVIDIA)',
-     'renderer': 'ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)',
-     'unmaskedVendor': 'Google Inc. (NVIDIA)',
-     'unmaskedRenderer': 'ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Laptop GPU (0x00002860) Direct3D11 vs_5_0 ps_5_0, D3D11)',
-     'version': 'WebGL 2.0 (OpenGL ES 3.0 Chromium)',
-     'depthBits': 24,
-     'stencilBits': 8,
-     'maxTextureSize': 16384,
-     'maxTextureImageUnits': 16}
+    {'backend': 'webgpu',
+     'vendor': 'nvidia',
+     'renderer': 'lovelace',
+     'unmaskedVendor': 'nvidia',
+     'unmaskedRenderer': 'nvidia lovelace',
+     'isFallbackAdapter': False,
+     'maxTextureSize': 8192,
+     'maxTexture3DSize': 2048,
+     'features': ['float32-filterable', 'timestamp-query', 'shader-f16', ...]}
 
-The tell is the renderer string: software rendering names itself there, usually
-``SwiftShader``. The limits are not a tell, and reading them that way misleads -
+The first tell is ``backend``: a browser without WebGPU lands on ``'webgl2'``
+without a word. The second is the adapter: WebGPU names only the vendor and the
+architecture, and a software adapter says ``swiftshader`` there and sets
+``isFallbackAdapter``; on WebGL2 the renderer string is the full ANGLE line,
+with ``SwiftShader`` in it when it is software. ``get_gl_info()`` is the same
+dict under its old name. The limits are not a tell, and reading them that way misleads -
 the software renderer advertises 32 fragment texture units where the ANGLE/D3D11
 path above offers 16, so a scene that fits in the container can still run out of
 units on the real card. ``cinematic`` is the renderer that notices, since it
