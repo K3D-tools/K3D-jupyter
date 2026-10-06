@@ -73,10 +73,6 @@ function getVoxelChunkObject(K3D, config, voxelSize, chunkStructure) {
             depthWrite: false,
             transparent: true,
             lineWidth,
-            // the outlines sit on voxel edges seen past the faces next to them; three quarters
-            // of a voxel ahead keeps them whole where those faces are nearer, as the WebGL
-            // build drew them (half still breaks them up on a grazing flank)
-            depthBias: lineWidth * 7.5,
             resolution: new THREE.Vector2(K3D.getWorld().width, K3D.getWorld().height),
             side: THREE.DoubleSide,
         }, K3D);
