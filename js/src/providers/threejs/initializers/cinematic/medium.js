@@ -364,6 +364,48 @@ module.exports = function createMedium(tracer) {
 
     tracer.setMaterial(new MediumMaterial(params));
 
+    // Every setScene builds new BVH data with a new texture-atlas info array, and its uniform is
+    // named after the node's id - the one difference between the kernels of two scenes. Named
+    // once, the WGSL of a scene is the WGSL of the last, and three and Dawn reuse the compiled
+    // pipelines: a JIT of the material kernel is ~25 s on the LLVM SwiftShader of the test image.
+    function nameAtlasInfo(roots) {
+        const found = new Set();
+        const visited = new Set();
+
+        // the tracer's functions embed their dependencies as template args (WGSLTagFnNode.args)
+        // or as includes (three's FunctionNode), neither of which Node.traverse visits
+        const visit = (value) => {
+            // a callable wrapper (wgslFn, wgslTagFn) carries its node as functionNode
+            if (!value || (typeof value !== 'object' && typeof value !== 'function') || visited.has(value)) {
+                return;
+            }
+
+            visited.add(value);
+
+            if (Array.isArray(value)) {
+                value.forEach(visit);
+
+                return;
+            }
+
+            if (value.isBufferNode && value.elementType === 'uvec4' && value.name === '') {
+                found.add(value);
+            }
+
+            visit(value.functionNode);
+            visit(value.node);
+            visit(value.includes);
+            visit(value.args);
+        };
+
+        roots.forEach(visit);
+
+        if (found.size === 1) {
+            found.values().next().value.name = 'k3dAtlasInfo';
+        }
+
+    }
+
     function wrap(bvhData) {
         // the raw nodes, before the setters below replace them: through the proxy they would
         // resolve to the wrappers themselves
@@ -372,6 +414,8 @@ module.exports = function createMedium(tracer) {
         const sampleTrianglePoint = raw.sampleTrianglePoint;
         const getSurfaceRecord = raw.getSurfaceRecord;
         const attributesStruct = bvhData.structs.attributes;
+
+        nameAtlasInfo([getSurfaceRecord, raycast]);
 
         const mediumRaycast = wgslTagFn/* wgsl */`
             fn k3dMediumRaycast( ray: ${rayStruct}, result: ptr<function, ${rayIntersectionResultStruct}> ) -> bool {
