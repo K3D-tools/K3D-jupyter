@@ -79,7 +79,7 @@ function createImpostor(K3D, shader, opts) {
             pointSize = (perPointSize || size).mul(2.0);
         } else {
             const p11 = projection.element(1).y;
-            const fov = TSL.atan(TSL.float(1.0).div(p11)).mul(2.0 * 180.0 / Math.PI);
+            const fov = TSL.atan(TSL.float(1.0).div(p11)).mul((2.0 * 180.0) / Math.PI);
             const fovCorrection = TSL.tan(fov.mul(Math.PI / 180.0 / 2.0));
 
             pointSize = (perPointSize || size).mul(scale.div(mv.z.negate())).div(fovCorrection);
@@ -88,9 +88,8 @@ function createImpostor(K3D, shader, opts) {
         const perPointOpacity = opts.opacities ? TSL.attribute('opacities', 'float') : TSL.float(1.0);
 
         if (opts.colorMap) {
-            const texel = colormapAt(opts.colorMap.colormap, scaleToRange(
-                TSL.attribute('attributes', 'float'), opts.colorMap.low, opts.colorMap.high,
-            ));
+            const scaled = scaleToRange(TSL.attribute('attributes', 'float'), opts.colorMap.low, opts.colorMap.high);
+            const texel = colormapAt(opts.colorMap.colormap, scaled);
 
             vColor.assign(TSL.vec4(texel.rgb.mul(tint), texel.a.mul(perPointOpacity)));
         } else {
@@ -303,7 +302,7 @@ module.exports = {
             depthMaterial.vertexNode = imp.vertexNode;
             depthMaterial.maskNode = imp.inside;
             depthMaterial.depthNode = depthFromViewZ(imp.surfaceViewZ);
-            depthMaterial.outputNode = TSL.vec4(windowDepth(imp.surfaceViewZ), 0.0, 0.0, 1.0);
+            depthMaterial.outputNode = TSL.vec4(imp.surfaceViewZ, 0.0, 0.0, 1.0);
             depthMaterial.userData.k3dCustomShader = true;
             depthMaterial.blending = THREE.NoBlending;
 

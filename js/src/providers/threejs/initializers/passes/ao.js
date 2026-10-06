@@ -113,6 +113,11 @@ module.exports = function createAO(K3D, self) {
     // so the grid and the backdrop stay untouched.
     const aoTargets = { depth: null, raw: null, denoised: null };
     let aoTexture = null;
+
+    if (typeof window !== 'undefined') {
+        // diagnostic handle for headless probes: the stages of the AO pass
+        window.__k3dAO = aoTargets;
+    }
     let aoVolTexture = null;
 
     const gtao = createGTAOMaterial(generateMagicSquareNoise());

@@ -37,8 +37,9 @@ const k3dToneMap = Fn(([input, mode]) => {
     // used by every branch: built inside the first one otherwise, and the others read zero
     const rgb = vec3(input).toVar();
 
-    return select(mode.equal(int(1)), agxToneMapping(rgb, exposure),
-        select(mode.equal(int(2)), acesFilmicToneMapping(rgb, exposure), rgb));
+    const aces = select(mode.equal(int(2)), acesFilmicToneMapping(rgb, exposure), rgb);
+
+    return select(mode.equal(int(1)), agxToneMapping(rgb, exposure), aces);
 });
 
 /**

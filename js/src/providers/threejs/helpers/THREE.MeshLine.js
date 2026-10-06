@@ -233,7 +233,6 @@ module.exports = function (THREE) {
         Fn, If, vec2, vec4, float, attribute, uniform, texture, uv, select, max, normalize, all,
         cameraProjectionMatrix, modelViewMatrix, positionGeometry, positionView,
     } = THREE.TSL;
-    // eslint-disable-next-line global-require
     const { depthFromViewZ } = require('./nodes');
     const emptyMap = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
 
@@ -317,12 +316,17 @@ module.exports = function (THREE) {
         })();
 
         material.colorNode = vec4(fragmentColor.rgb, 1.0);
-        // a ribbon on a mesh edge would z-fight the faces it outlines: a hair towards the camera
-        material.depthNode = depthFromViewZ(positionView.z.mul(1.0 - 1e-5));
+        // a ribbon on a mesh edge would z-fight the faces it outlines: a hair towards the camera,
+        // plus depthBias in view units where the caller knows how far the edges it outlines
+        // are from the faces around them (voxel outlines, half a voxel)
+        const depthBias = uniform(check(parameters.depthBias, 0.0));
+
+        material.depthNode = depthFromViewZ(positionView.z.mul(1.0 - 1e-5).add(depthBias));
         material.opacityNode = fragmentColor.a;
 
         // the contract the objects write to: material.uniforms.name.value
         material.uniforms = {
+            depthBias,
             lineWidth,
             useMap,
             color,

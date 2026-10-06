@@ -7,7 +7,7 @@ const { volumeTexture } = require('../helpers/Fn');
 const { areAllChangesResolve } = require('../helpers/Fn');
 const { commonUpdate } = require('../helpers/Fn');
 const { ensure256size } = require('../helpers/Fn');
-const { depthFromViewZ, windowDepth, filterableScalarData } = require('../helpers/nodes');
+const { depthFromViewZ, filterableScalarData } = require('../helpers/nodes');
 const {
     emptyShadow, createClipPlanes, createVolumeUniforms, uniformsContract, createVolumeMarch,
     createLightMapMaterial, marchMaterial, aoShellFragment,
@@ -201,7 +201,7 @@ module.exports = {
 
         object.userData.k3dVolumeShell = true;
         object.userData.k3dAODepthMaterial = marchMaterial(
-            aoShellFragment(shell.march, shell.outDepth, depthFromViewZ, windowDepth),
+            aoShellFragment(shell.march, shell.outDepth, depthFromViewZ),
             true,
         );
 

@@ -17,7 +17,8 @@ const MAX_CLIP_PLANES = 8;
 const LUMA = [0.2126, 0.7152, 0.0722];
 
 function dataTexture(value) {
-    const t = new THREE.DataTexture(new Float32Array([value, value, value, 1]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
+    const data = new Float32Array([value, value, value, 1]);
+    const t = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat, THREE.FloatType);
 
     t.needsUpdate = true;
 
@@ -350,9 +351,12 @@ function createVolumeMarch(K3D, u, clip, opts) {
         const tBox = max(0.0, ray.tmin).toVar();
         // the sampling grid is anchored to the whole box, never to the segment - every
         // segmentation samples identical positions, so layer joints cannot seam
-        const gridStart = ray.origin.add(ray.direction.mul(tBox)).sub(u.translation).div(u.scale).add(0.5).toVar();
+        const gridStart = ray.origin.add(ray.direction.mul(tBox)).sub(u.translation).div(u.scale).add(0.5)
+            .toVar();
         const gridSpan = ray.origin.add(ray.direction.mul(ray.tmax)).sub(u.translation).div(u.scale)
-            .add(0.5).sub(gridStart).toVar();
+            .add(0.5)
+            .sub(gridStart)
+            .toVar();
         const totalCount = max(min(int(length(gridSpan).mul(u.samples)), int(u.samples.mul(1.8))), int(1)).toVar();
         const delta = gridSpan.div(float(totalCount)).toVar();
         const tStep = ray.tmax.sub(tBox).div(float(totalCount)).toVar();
@@ -375,7 +379,9 @@ function createVolumeMarch(K3D, u, clip, opts) {
                 });
 
                 If(tFar.greaterThanEqual(0.0), () => {
-                    kMax.assign(min(kMax, int(ceil(min(tFar, ray.tmax).sub(tBox).div(tStep).add(jitterOffset))).sub(1)));
+                    const kFar = ceil(min(tFar, ray.tmax).sub(tBox).div(tStep).add(jitterOffset));
+
+                    kMax.assign(min(kMax, int(kFar).sub(1)));
                 });
             });
         }
@@ -414,8 +420,10 @@ function createVolumeMarch(K3D, u, clip, opts) {
 
                         shadow.assign(tap(vec3(0.0))
                             .add(tap(vec3(lx, 0.0, 0.0))).add(tap(vec3(lx.negate(), 0.0, 0.0)))
-                            .add(tap(vec3(0.0, ly, 0.0))).add(tap(vec3(0.0, ly.negate(), 0.0)))
-                            .add(tap(vec3(0.0, 0.0, lz))).add(tap(vec3(0.0, 0.0, lz.negate())))
+                            .add(tap(vec3(0.0, ly, 0.0)))
+                            .add(tap(vec3(0.0, ly.negate(), 0.0)))
+                            .add(tap(vec3(0.0, 0.0, lz)))
+                            .add(tap(vec3(0.0, 0.0, lz.negate())))
                             .div(7.0));
                     }
 
@@ -436,7 +444,8 @@ function createVolumeMarch(K3D, u, clip, opts) {
                     if (!aoPass) {
                         If(pxColor.a.greaterThan(0.0), () => {
                             const normal = volumeNormal(u, px.mul(maskOpacity), textcoord, opts).toVar();
-                            const irradiance = lights.ambient.add(shIrradianceAt(lights.envRotation.mul(normal), lights.envSH));
+                            const sh = shIrradianceAt(lights.envRotation.mul(normal), lights.envSH);
+                            const irradiance = lights.ambient.add(sh);
                             const added = irradiance.mul(RECIPROCAL_PI).toVar();
                             const specular = vec3(0.0).toVar();
                             // vars, not expressions: TSL builds a shared expression once, inside
@@ -444,14 +453,17 @@ function createVolumeMarch(K3D, u, clip, opts) {
                             const f0 = mix(vec3(0.04), baseColor, u.metalness).toVar();
                             const rough = max(u.roughness, 0.0525).toVar();
                             const lit = float(1.0).sub(shadow).toVar();
-                            const specularWeight = scaledPx.mul(0.01).div(step).mul(pxColor.a).mul(lit).toVar();
+                            const specularWeight = scaledPx.mul(0.01).div(step).mul(pxColor.a).mul(lit)
+                                .toVar();
                             const viewDir = ray.direction.negate().toVar();
 
                             const addLight = (dir, color) => {
                                 const intensity = clamp(dot(dir, normal), 0.0, 1.0).toVar();
 
                                 added.addAssign(color.mul(intensity.mul(0.8).add(0.2)).mul(lit));
-                                specular.addAssign(color.mul(intensity).mul(brdfGGX(dir, viewDir, normal, f0, 1.0, rough))
+                                const ggx = brdfGGX(dir, viewDir, normal, f0, 1.0, rough);
+
+                                specular.addAssign(color.mul(intensity).mul(ggx)
                                     .mul(specularWeight));
                             };
 
@@ -524,7 +536,8 @@ function createMIPMarch(K3D, u, clip, opts) {
         const px = float(-3.402823466e+38).toVar();
         const pxColor = vec4(0.0).toVar();
         const textcoordEnd = TSL.positionGeometry.add(0.5).toVar();
-        const textcoordStart = textcoordEnd.sub(ray.tmax.sub(max(0.0, ray.tmin)).mul(ray.direction).div(u.scale)).toVar();
+        const span = ray.tmax.sub(max(0.0, ray.tmin));
+        const textcoordStart = textcoordEnd.sub(span.mul(ray.direction).div(u.scale)).toVar();
         const delta = textcoordEnd.sub(textcoordStart).toVar();
         const sampleCount = min(int(length(delta).mul(u.samples)), int(u.samples.mul(1.8))).toVar();
 
@@ -549,11 +562,15 @@ function createMIPMarch(K3D, u, clip, opts) {
                 If(tNear.lessThan(0.0), () => {
                     kMax.assign(-1);
                 }).Else(() => {
-                    kMin.assign(max(int(0), int(ceil(min(tNear, ray.tmax).sub(tRayStart).div(tStep).add(jitterOffset)))));
+                    const kNear = ceil(min(tNear, ray.tmax).sub(tRayStart).div(tStep).add(jitterOffset));
+
+                    kMin.assign(max(int(0), int(kNear)));
                 });
 
                 If(tFar.greaterThanEqual(0.0), () => {
-                    kMax.assign(min(kMax, int(ceil(min(tFar, ray.tmax).sub(tRayStart).div(tStep).add(jitterOffset))).sub(1)));
+                    const kFar = ceil(min(tFar, ray.tmax).sub(tRayStart).div(tStep).add(jitterOffset));
+
+                    kMax.assign(min(kMax, int(kFar).sub(1)));
                 });
 
                 textcoordStart.addAssign(delta.mul(float(kMin)));
@@ -654,18 +671,18 @@ function marchMaterial(fragment, aoPass) {
 }
 
 /**
- * The AO prepass shell of a marcher: window depth and marker 2 in the colour, the renderer's
- * depth encoding in the depth. No crossing: (almost) the far plane, still marked volumetric.
+ * The AO prepass shell of a marcher: view z and marker 2 in the colour, the renderer's depth
+ * encoding in the depth. No crossing: (almost) the far plane, still marked volumetric.
  */
-function aoShellFragment(march, outDepth, depthFromViewZ, windowDepth) {
+function aoShellFragment(march, outDepth, depthFromViewZ) {
     return Fn(() => {
         const found = march();
-        const color = vec4(0.999999, 2.0, 0.0, 1.0).toVar();
+        const color = vec4(TSL.cameraFar.negate().mul(0.999999), 2.0, 0.0, 1.0).toVar();
 
         TSL.depth.assign(0.999999);
 
         If(found, () => {
-            color.assign(vec4(windowDepth(outDepth), 2.0, 0.0, 1.0));
+            color.assign(vec4(outDepth, 2.0, 0.0, 1.0));
             TSL.depth.assign(depthFromViewZ(outDepth));
         });
 
@@ -709,7 +726,8 @@ function createLightMapMaterial(u, clip, opts) {
         const reducedSamples = u.samples.div(2.0);
         const aabbMin = vec3(-0.5).mul(u.scale).add(u.translation);
         const aabbMax = vec3(0.5).mul(u.scale).add(u.translation);
-        const box = intersectBox(local.sub(0.5).mul(u.scale).add(u.translation), lightDirection.negate(), aabbMin, aabbMax);
+        const world = local.sub(0.5).mul(u.scale).add(u.translation);
+        const box = intersectBox(world, lightDirection.negate(), aabbMin, aabbMax);
         const backoff = length(u.scale.div(u.volumeMapSize)).toVar();
         const dist = select(box.tmin.greaterThanEqual(box.tmax), float(0.0), TSL.abs(box.tmax)).add(backoff).toVar();
 

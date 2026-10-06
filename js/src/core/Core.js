@@ -406,7 +406,9 @@ function K3D(provider, targetDOMNode, parameters) {
             // Voxels, vectors and labels nest their meshes in a group, which carries no geometry
             // or material of its own, so disposing only the top level released nothing for them.
             object.traverse((node) => {
-                if (node.geometry) {
+                // every Sprite draws one geometry three keeps for all of them: disposed, the
+                // WebGPU backend destroys its buffers under the sprites still on screen
+                if (node.geometry && !node.isSprite) {
                     node.geometry.dispose();
                 }
 

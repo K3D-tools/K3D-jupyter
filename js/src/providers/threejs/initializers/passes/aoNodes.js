@@ -5,34 +5,36 @@ const THREE = require('three');
 
 const {
     Fn, If, Discard, vec2, vec3, vec4, float, int, ivec2, abs, max, pow, sqrt, acos, cos, sin,
-    clamp, mix, dot, cross, normalize, select, uniform, texture, screenUV, screenCoordinate,
-    screenSize, positionView, cameraNear, cameraFar, viewZToPerspectiveDepth,
+    clamp, mix, dot, cross, normalize, length, select, uniform, texture, screenUV, screenCoordinate,
+    screenSize, positionView,
 } = THREE.TSL;
 
 const placeholder = new THREE.DataTexture(new Float32Array([1, 1, 1, 1]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
 
 placeholder.needsUpdate = true;
 
-// window depth as WebGL's gl_FragCoord.z had it, whatever the depth buffer holds (log, reversed)
-const prepassDepth = () => viewZToPerspectiveDepth(positionView.z, cameraNear, cameraFar);
+// view-space z of the fragment, negative in front of the camera; the target is cleared to +1.
+// Not window depth: at K3D's near/far ratio it spans a few float ulps across a face, and the
+// normals reconstructed from it were noise (the WebGL build read a logarithmic gl_FragCoord.z)
+const prepassDepth = () => positionView.z;
 
 // bottom-up uv of this fragment, and its texel coordinate on a render target
 const glUv = () => vec2(screenUV.x, screenUV.y.oneMinus());
 const toTex = (uv) => vec2(uv.x, uv.y.oneMinus());
 
-// the prepass .r: depth, .g: 0 for a mesh (2 volume shell, 3 + glow for a glowing surface)
+// the prepass .r: view z, .g: 0 for a mesh (2 volume shell, 3 + glow for a glowing surface)
 function aoDepthOutput(marker) {
     return vec4(prepassDepth(), marker === undefined ? float(0.0) : marker, 0.0, 1.0);
 }
 
 function createDepthHelpers(tDepth, resolution, projectionInverse) {
-    const viewPosition = Fn(([uv, depth], builder) => {
-        const ndcZ = builder.renderer.coordinateSystem === THREE.WebGPUCoordinateSystem
-            ? depth : depth.mul(2.0).sub(1.0);
-        const clip = vec4(uv.mul(2.0).sub(1.0), ndcZ, 1.0);
-        const view = projectionInverse.mul(clip);
+    // where this pixel's ray reaches the view z: the far point of the ray scaled, which keeps
+    // float precision at the surface rather than at the far plane
+    const viewPosition = Fn(([uv, viewZ]) => {
+        const far = projectionInverse.mul(vec4(uv.mul(2.0).sub(1.0), 1.0, 1.0));
+        const ray = far.xyz.div(far.w);
 
-        return view.xyz.div(view.w);
+        return ray.mul(viewZ.div(ray.z));
     });
 
     const getDepth = (uv) => tDepth.sample(toTex(uv)).level(0).x;
@@ -59,12 +61,16 @@ function createDepthHelpers(tDepth, resolution, projectionInverse) {
         const ce = viewPosition(uv, c0).toVar();
         const dx = vec2(float(1.0).div(resolution.x), 0.0);
         const dy = vec2(0.0, float(1.0).div(resolution.y));
-        const dpdx = select(dl.lessThan(dr),
+        const dpdx = select(
+            dl.lessThan(dr),
             ce.sub(viewPosition(uv.sub(dx), l1)),
-            ce.negate().add(viewPosition(uv.add(dx), r1)));
-        const dpdy = select(db.lessThan(dt),
+            ce.negate().add(viewPosition(uv.add(dx), r1)),
+        );
+        const dpdy = select(
+            db.lessThan(dt),
             ce.sub(viewPosition(uv.sub(dy), b1)),
-            ce.negate().add(viewPosition(uv.add(dy), t1)));
+            ce.negate().add(viewPosition(uv.add(dy), t1)),
+        );
 
         return normalize(cross(dpdx, dpdy));
     };
@@ -88,9 +94,8 @@ function createGTAOMaterial(noiseTexture) {
         scale: uniform(1.0),
     };
     const noiseSize = noiseTexture.image.width;
-    const { viewPosition, getDepth, normalFromDepth } = createDepthHelpers(
-        u.tDepth, u.resolution, u.cameraProjectionMatrixInverse,
-    );
+    const helpers = createDepthHelpers(u.tDepth, u.resolution, u.cameraProjectionMatrixInverse);
+    const { viewPosition, getDepth, normalFromDepth } = helpers;
     const DIRECTIONS = 3;
     const STEPS = 6;
 
@@ -105,7 +110,7 @@ function createGTAOMaterial(noiseTexture) {
         const uv = glUv().toVar();
         const depth = getDepth(uv).toVar();
 
-        If(depth.greaterThanEqual(1.0), () => {
+        If(depth.greaterThanEqual(0.0), () => {
             Discard();
         });
 
@@ -124,7 +129,8 @@ function createGTAOMaterial(noiseTexture) {
             const sampleDir = normalize(tangent.mul(Math.cos(angle)).add(bitangent.mul(Math.sin(angle)))).toVar();
             const sliceBitangent = normalize(cross(sampleDir, viewDir)).toVar();
             const sliceTangent = cross(sliceBitangent, viewDir);
-            const normalInSlice = normalize(viewNormal.sub(sliceBitangent.mul(dot(viewNormal, sliceBitangent)))).toVar();
+            const normalInSlice = normalize(viewNormal.sub(sliceBitangent.mul(dot(viewNormal, sliceBitangent))))
+                .toVar();
             const tangentToNormalInSlice = cross(normalInSlice, sliceBitangent).toVar();
             const cosX = dot(viewDir, tangentToNormalInSlice).toVar();
             const cosY = dot(viewDir, tangentToNormalInSlice.negate()).toVar();
@@ -138,18 +144,25 @@ function createGTAOMaterial(noiseTexture) {
                     const delta = viewPosition(s.xy, s.z).sub(viewPos).toVar();
 
                     If(abs(delta.z).lessThan(u.thickness), () => {
-                        const sampleCos = dot(viewDir, normalize(delta));
+                        // not normalize(): a sample on this very texel has no direction, and the
+                        // NaN that GLSL's max() swallowed survives in WGSL as a black pixel
+                        const sampleCos = dot(viewDir, delta).div(max(length(delta), 1e-4));
 
                         cosH.addAssign(max(0.0, sampleCos.sub(cosH).mul(falloff)));
                     });
                 });
             }
 
+            // rounding past 1 would put NaN into sqrt and acos
+            cosX.assign(clamp(cosX, -1.0, 1.0));
+            cosY.assign(clamp(cosY, -1.0, 1.0));
+
             const sinX = sqrt(float(1.0).sub(cosX.mul(cosX)));
             const sinY = sqrt(float(1.0).sub(cosY.mul(cosY)));
             const nx = dot(normalInSlice, sliceTangent);
             const ny = dot(normalInSlice, viewDir);
-            const nxb = acos(cosY).sub(acos(cosX)).add(sinX.mul(cosX)).sub(sinY.mul(cosY)).mul(0.5);
+            const nxb = acos(cosY).sub(acos(cosX)).add(sinX.mul(cosX)).sub(sinY.mul(cosY))
+                .mul(0.5);
             const nyb = float(2.0).sub(cosX.mul(cosX)).sub(cosY.mul(cosY)).mul(0.5);
 
             ao.addAssign(nx.mul(nxb).add(ny.mul(nyb)));
@@ -187,9 +200,8 @@ function createPoissonDenoiseMaterial(noiseTexture) {
         samples.push([Math.cos(angle), Math.sin(angle), (i / 15) ** 2]);
     }
 
-    const { viewPosition, getDepth, normalFromDepth } = createDepthHelpers(
-        u.tDepth, u.resolution, u.cameraProjectionMatrixInverse,
-    );
+    const helpers = createDepthHelpers(u.tDepth, u.resolution, u.cameraProjectionMatrixInverse);
+    const { viewPosition, getDepth, normalFromDepth } = helpers;
     const luminance = (c) => dot(vec3(0.2125, 0.7154, 0.0721), c);
 
     const fragment = Fn(() => {
@@ -197,7 +209,7 @@ function createPoissonDenoiseMaterial(noiseTexture) {
         const depth = getDepth(uv).toVar();
         const viewNormal = normalFromDepth(uv).toVar();
 
-        If(depth.equal(1.0).or(dot(viewNormal, viewNormal).equal(0.0)), () => {
+        If(depth.greaterThanEqual(0.0).or(dot(viewNormal, viewNormal).equal(0.0)), () => {
             Discard();
         });
 
@@ -221,7 +233,8 @@ function createPoissonDenoiseMaterial(noiseTexture) {
             const sampleNormal = normalFromDepth(sampleUv);
             const viewPosSample = viewPosition(sampleUv, sampleDepth);
             const normalSimilarity = pow(max(dot(viewNormal, sampleNormal), 0.0), normalPhi);
-            const lumaSimilarity = max(float(1.0).sub(abs(luminance(neighbor).sub(luminance(center))).div(lumaPhi)), 0.0);
+            const lumaDiff = abs(luminance(neighbor).sub(luminance(center)));
+            const lumaSimilarity = max(float(1.0).sub(lumaDiff.div(lumaPhi)), 0.0);
             const depthDiff = abs(dot(viewPos.sub(viewPosSample), viewNormal));
             const depthSimilarity = max(float(1.0).sub(depthDiff.div(u.depthPhi)), 0.0);
             const w = lumaSimilarity.mul(depthSimilarity).mul(normalSimilarity).toVar();
