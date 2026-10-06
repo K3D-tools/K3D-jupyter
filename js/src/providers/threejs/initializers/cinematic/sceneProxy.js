@@ -73,11 +73,11 @@ function trilinearSampler(data, shape) {
 }
 
 // the path tracer requires identical wrap/filter flags on every texture in the scene
+// the wrap modes stay: the tracer's atlas applies them per texture, and a glTF that repeats
+// its map (BoxTextured: u in 5..6) clamped to one edge texel otherwise
 function normalizeTexture(texture) {
     const clone = texture.clone();
 
-    clone.wrapS = THREE.ClampToEdgeWrapping;
-    clone.wrapT = THREE.ClampToEdgeWrapping;
     clone.minFilter = THREE.LinearFilter;
     clone.magFilter = THREE.LinearFilter;
     clone.generateMipmaps = false;
