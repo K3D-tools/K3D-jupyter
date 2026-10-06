@@ -193,6 +193,21 @@ function tracerOwnGeometry(source) {
     return geometry;
 }
 
+// The wavefront tracer never finishes a sample over an empty TLAS: its rounds run and no pixel
+// is ever counted. A scene of labels alone, or text, is traced against one triangle of zero area.
+function emptySceneAnchor() {
+    const geometry = new THREE.BufferGeometry();
+
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), 3));
+    // the attribute set every proxy carries (MERGE_ATTRIBUTES): the kernels are compiled
+    // against the union over the scene, and the medium hooks read these fields
+    geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(12).fill(1.0), 4));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(6), 2));
+
+    return new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
+}
+
 function buildPassthrough(sourceObj, json) {
     const group = new THREE.Group();
 
@@ -1085,3 +1100,5 @@ module.exports = function createSceneProxy(K3D) {
         },
     };
 };
+
+module.exports.emptySceneAnchor = emptySceneAnchor;

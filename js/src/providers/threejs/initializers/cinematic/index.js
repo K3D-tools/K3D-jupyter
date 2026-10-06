@@ -3,6 +3,7 @@
 const THREE = require('three');
 const createWebGPUBackend = require('./webgpuBackend');
 const createSceneProxy = require('./sceneProxy');
+const { emptySceneAnchor } = require('./sceneProxy');
 const { getEnvironmentTexture } = require('../../helpers/environment');
 
 // must match Scene.applyRendererMode: both renderer modes orient the environment alike
@@ -326,6 +327,10 @@ module.exports = function cinematic(K3D, renderer, hooks) {
         const built = buildScene();
         const triangles = triangleCount(built);
 
+        if (triangles === 0) {
+            built.add(emptySceneAnchor());
+        }
+
         sceneDirty = false;
         materialsDirty = false;
         envKey = key;
@@ -468,6 +473,9 @@ module.exports = function cinematic(K3D, renderer, hooks) {
     // wall clock, not a turn count: the yield below is not throttled, so turns say nothing
     // a software adapter takes long over one sample of a large frame
     const STALL_MS = 120000;
+    // kernels take ~25 s to compile on the slowest adapter the suite runs on; a tracer that
+    // has finished no sample after this long is not compiling, its pipelines never ran
+    const NO_SAMPLE_MS = 300000;
 
     // Headless yields through the task queue: rAF is throttled on a hidden page and would
     // stall the suite. The interactive path drives itself off rAF instead (see wake()).
@@ -550,6 +558,12 @@ module.exports = function cinematic(K3D, renderer, hooks) {
                     // compile time rather than catch a stall - the volume shader takes ~16 s
                     if (backend.isCompiling()) {
                         idleSince = null;
+
+                        if (performance.now() - started > NO_SAMPLE_MS) {
+                            reject(new Error('the path tracer finished no sample in '
+                                + `${Math.round(NO_SAMPLE_MS / 1000)} s: its kernels never ran`));
+                            return;
+                        }
                     } else if (idleSince === null) {
                         idleSince = performance.now();
                     } else if (performance.now() - idleSince > STALL_MS) {

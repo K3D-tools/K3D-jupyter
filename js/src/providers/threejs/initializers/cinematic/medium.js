@@ -537,8 +537,9 @@ module.exports = function createMedium(tracer) {
                     // light_scale exposes the medium by its albedo: a simplification of the WebGL
                     // integrator, which scaled only the light collected at its events (decision D12)
                     result.color = vec4f( medium.rgb * ${params.lightScale}, 1.0 );
-                    // the kind of event, for getSurfaceRecord: uv is read by no map of the owner
-                    result.uv = vec4f( f32( indices.y ), 0.0, 0.0, 0.0 );
+                    // the kind of event, for getSurfaceRecord, in a field every scene's struct has;
+                    // a zero tangent is ignored by the material whatever its w
+                    result.tangent = vec4f( 0.0, 0.0, 0.0, f32( indices.y ) );
 
                     return result;
 
@@ -567,7 +568,7 @@ module.exports = function createMedium(tracer) {
 
                 // a surface event: a rough dielectric along the density gradient, as the WebGL
                 // integrator shaded it
-                if ( vertexData.uv.x > 0.5 ) {
+                if ( vertexData.tangent.w > 0.5 ) {
 
                     var surfaceMaterial = material;
                     surfaceMaterial.anisotropyRotation = 0.0;
