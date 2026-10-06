@@ -11,9 +11,7 @@ const { GltfCompliantMaterial } = require('three-gpu-pathtracer/src/webgpu/mater
 const { surfaceRecordStruct, scatterRecordStruct, materialStruct } = require('three-gpu-pathtracer/src/webgpu/nodes/structs.wgsl.js');
 const { rand2, rand4, RNG_INDEX_SCATTER_DIRECTION } = require('three-gpu-pathtracer/src/webgpu/nodes/random.wgsl.js');
 
-const {
-    uniform, texture, texture3D, sampler,
-} = THREE.TSL;
+const { uniform, texture, texture3D } = THREE.TSL;
 
 // a material field the medium sets and no surface does: anisotropy is 0, so its rotation is unused
 const MEDIUM_SENTINEL = -12345.0;
@@ -223,13 +221,15 @@ module.exports = function createMedium(tracer) {
 
     placeholderTF.needsUpdate = true;
 
-    const volumeNode = texture3D(placeholder3D);
     const params = {
         active: uniform(0, 'uint'),
         ownerSlot: uniform(0, 'uint'),
         worldToLocal: uniform(new THREE.Matrix4()),
-        volume: volumeNode,
-        volumeSampler: sampler(volumeNode),
+        // read with textureLoad only: a sampler would tie the kernels' bind layout to whether the
+        // texture at compile time was filterable, and a nearest-filtered volume (interpolation
+        // off, or the placeholder) would leave every kernel with an invalid pipeline
+        volume: texture3D(placeholder3D),
+        interpolate: uniform(1, 'uint'),
         transferFunction: texture(placeholderTF),
         low: uniform(0.0),
         high: uniform(1.0),
@@ -247,12 +247,51 @@ module.exports = function createMedium(tracer) {
         cameraTolerance: uniform(0.0),
     };
 
+    // the raw volume value at a texture coordinate: trilinear by hand, as a linear filter has it
+    // (texel centres at (i + 0.5) / n, clamped to the edge), or the nearest voxel
+    const fetchVolume = wgslTagFn/* wgsl */`
+        fn k3dMediumFetch( uvw: vec3f ) -> f32 {
+
+            let size = vec3i( textureDimensions( ${params.volume} ) );
+            let top = size - vec3i( 1 );
+
+            if ( ${params.interpolate} == 0u ) {
+
+                return textureLoad( ${params.volume}, clamp( vec3i( floor( uvw * vec3f( size ) ) ), vec3i( 0 ), top ), 0 ).x;
+
+            }
+
+            let p = uvw * vec3f( size ) - vec3f( 0.5 );
+            let base = vec3i( floor( p ) );
+            let f = p - floor( p );
+            let a = clamp( base, vec3i( 0 ), top );
+            let b = clamp( base + vec3i( 1 ), vec3i( 0 ), top );
+
+            let c000 = textureLoad( ${params.volume}, vec3i( a.x, a.y, a.z ), 0 ).x;
+            let c100 = textureLoad( ${params.volume}, vec3i( b.x, a.y, a.z ), 0 ).x;
+            let c010 = textureLoad( ${params.volume}, vec3i( a.x, b.y, a.z ), 0 ).x;
+            let c110 = textureLoad( ${params.volume}, vec3i( b.x, b.y, a.z ), 0 ).x;
+            let c001 = textureLoad( ${params.volume}, vec3i( a.x, a.y, b.z ), 0 ).x;
+            let c101 = textureLoad( ${params.volume}, vec3i( b.x, a.y, b.z ), 0 ).x;
+            let c011 = textureLoad( ${params.volume}, vec3i( a.x, b.y, b.z ), 0 ).x;
+            let c111 = textureLoad( ${params.volume}, vec3i( b.x, b.y, b.z ), 0 ).x;
+
+            let x00 = mix( c000, c100, f.x );
+            let x10 = mix( c010, c110, f.x );
+            let x01 = mix( c001, c101, f.x );
+            let x11 = mix( c011, c111, f.x );
+
+            return mix( mix( x00, x10, f.y ), mix( x01, x11, f.y ), f.z );
+
+        }
+    `;
+
     // the medium at a box-local point (+0.5, the raster's texture coordinate): the transfer
     // function colour in .rgb and the extinction per local unit in .w
     const sampleMedium = wgslTagFn/* wgsl */`
         fn k3dMediumSample( uvw: vec3f ) -> vec4f {
 
-            let px = textureSampleLevel( ${params.volume}, ${params.volumeSampler}, uvw, 0.0 ).x;
+            let px = ${fetchVolume}( uvw );
             let range = ${params.high} - ${params.low};
             let scaled = select( 0.5, ( px - ${params.low} ) / range, range != 0.0 );
 
@@ -277,7 +316,7 @@ module.exports = function createMedium(tracer) {
     const scaledAt = wgslTagFn/* wgsl */`
         fn k3dMediumScaled( uvw: vec3f ) -> f32 {
 
-            let px = textureSampleLevel( ${params.volume}, ${params.volumeSampler}, uvw, 0.0 ).x;
+            let px = ${fetchVolume}( uvw );
             let range = ${params.high} - ${params.low};
             let scaled = select( 0.5, ( px - ${params.low} ) / range, range != 0.0 );
 
@@ -536,6 +575,7 @@ module.exports = function createMedium(tracer) {
                     params.ownerSlot.value = slot;
                     params.worldToLocal.value.copy(volume.matrixWorld).invert();
                     params.volume.value = volume.texture;
+                    params.interpolate.value = volume.texture.minFilter === THREE.NearestFilter ? 0 : 1;
                     params.transferFunction.value = volume.transferFunction;
                     params.low.value = volume.low;
                     params.high.value = volume.high;
