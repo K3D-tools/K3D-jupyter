@@ -9,7 +9,9 @@ FROM python:3.12-slim@sha256:3d5ed973e45820f5ba5e46bd065bd88b3a504ff0724d85980dc
 # Chrome ships SwiftShader with its Subzero JIT, whose code for the path tracer's compute
 # kernels runs 4-5x slower than the same SwiftShader built with the LLVM backend (measured on
 # the cinematic suite: a 640x360 16-sample frame in 15.9 s against 4.3 s). The LLVM build below
-# replaces Chrome's copy; Chrome loads it by file name, so nothing else changes. Pinned like
+# replaces Chrome's copy; Chrome loads it by file name, so nothing else changes. The in-tree
+# LLVM 16 rather than the default LLVM 10: it compiles a kernel 8 s faster and runs it 10%
+# faster, and the JIT's optimisation level (REACTOR_DEFAULT_OPT_LEVEL) changes nothing. Pinned like
 # Chrome, and for the same reason: the two JITs differ by a few pixels per image. The sources
 # and the build tree are removed in the same layer, so the cache holds the 20 MB library only.
 RUN apt-get update && apt-get install -y -qq \
@@ -21,6 +23,7 @@ RUN mkdir -p /build/ss && cd /build/ss && git init -q \
     && (git fetch -q --depth=1 origin "${SWIFTSHADER_COMMIT}" || git fetch -q origin "${SWIFTSHADER_COMMIT}") \
     && git checkout -q FETCH_HEAD \
     && cmake -G Ninja -S /build/ss -B /build/out -DCMAKE_BUILD_TYPE=Release -DREACTOR_BACKEND=LLVM \
+        -DSWIFTSHADER_LLVM_VERSION=16.0 \
         -DSWIFTSHADER_BUILD_TESTS=OFF -DSWIFTSHADER_BUILD_PVR=OFF -DSWIFTSHADER_WARNINGS_AS_ERRORS=OFF \
     && ninja -C /build/out vk_swiftshader \
     && mkdir -p /out && cp /build/out/libvk_swiftshader.so /out/ \
