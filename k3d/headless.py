@@ -682,8 +682,11 @@ def get_headless_driver(no_headless=False, gpu=False, extra_args=None):
             options.add_argument("--headless")
             options.add_argument("--enable-unsafe-swiftshader")
 
-        # the cinematic denoiser runs on WebGPU, which headless Chrome leaves off
+        # the renderer is WebGPU, which headless Chrome leaves off
         options.add_argument("--enable-unsafe-webgpu")
+        # Tint's bounds check on every buffer and texture access: a third of the path tracer's
+        # time on SwiftShader, for shaders that are ours
+        options.add_argument("--enable-dawn-features=disable_robustness")
 
     for arg in extra_args or []:
         options.add_argument(arg)
