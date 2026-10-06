@@ -201,6 +201,11 @@ function buildPassthrough(sourceObj, json) {
             return;
         }
 
+        // outlines and wireframes are screen-space ribbons: not traced, as they never were
+        if (obj.material.isMeshLineMaterial) {
+            return;
+        }
+
         const material = sanitizeMaterial(obj.material, json);
 
         if (material === null) {
