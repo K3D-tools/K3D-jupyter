@@ -38,6 +38,8 @@ function createPrepassMaterial(wireframe) {
     material.outputNode = aoDepthOutput();
     // depth targets carry no alpha for a blend to read
     material.blending = THREE.NoBlending;
+    // an override inherits the object's `transparent`: no back-then-front pair for a depth
+    material.forceSinglePass = true;
 
     return material;
 }
@@ -180,14 +182,26 @@ module.exports = function createAO(K3D, self) {
     // backdrop), so it goes back to what it was
     const previousClear = new THREE.Color();
 
-    function clearTo(target, depth) {
+    // the clear rides in the pass that draws: on WebGPU a clear() is an encoder, a pass and a
+    // submit of its own
+    function renderCleared(target, depth, draw) {
         const previousAlpha = self.renderer.getClearAlpha();
 
         self.renderer.getClearColor(previousClear);
         self.renderer.setRenderTarget(target);
         self.renderer.setClearColor(0xffffff, 1);
-        self.renderer.clear(true, depth, false);
-        self.renderer.setClearColor(previousClear, previousAlpha);
+        self.renderer.autoClear = true;
+        self.renderer.autoClearDepth = depth;
+        self.renderer.autoClearStencil = false;
+
+        try {
+            draw();
+        } finally {
+            self.renderer.autoClear = false;
+            self.renderer.autoClearDepth = true;
+            self.renderer.autoClearStencil = true;
+            self.renderer.setClearColor(previousClear, previousAlpha);
+        }
     }
 
     function runGTAO(depthTexture, width, height, diagonal, output) {
@@ -206,8 +220,7 @@ module.exports = function createAO(K3D, self) {
         u.thickness.value = 2.0 * K3D.parameters.aoRadius * diagonal;
         u.scale.value = K3D.parameters.aoStrength;
 
-        clearTo(aoTargets.raw, false);
-        gtaoQuad.render(self.renderer);
+        renderCleared(aoTargets.raw, false, () => gtaoQuad.render(self.renderer));
 
         pd.uniforms.tDiffuse.value = aoTargets.raw.texture;
         pd.uniforms.tDepth.value = depthTexture;
@@ -216,8 +229,7 @@ module.exports = function createAO(K3D, self) {
         pd.uniforms.cameraFar.value = self.camera.far;
         pd.uniforms.depthPhi.value = 0.02 * diagonal;
 
-        clearTo(output, false);
-        pdQuad.render(self.renderer);
+        renderCleared(output, false, () => pdQuad.render(self.renderer));
     }
 
     // Full-frame AO for the current camera. Must run before any chunked/strip rendering:
@@ -304,9 +316,8 @@ module.exports = function createAO(K3D, self) {
 
         self.camera.updateMatrixWorld();
         aoTargets.depth.viewport.set(0, 0, width, height);
-        clearTo(aoTargets.depth, true);
         self.scene.overrideMaterial = depthMaterial;
-        self.renderer.render(self.scene, self.camera);
+        renderCleared(aoTargets.depth, true, () => self.renderer.render(self.scene, self.camera));
         self.scene.overrideMaterial = null;
 
         if (impostors.length > 0) {
@@ -389,8 +400,7 @@ module.exports = function createAO(K3D, self) {
                 obj.material = obj.userData.k3dAODepthMaterial;
             });
 
-            clearTo(aoTargets.depthVol, true);
-            self.renderer.render(self.scene, self.camera);
+            renderCleared(aoTargets.depthVol, true, () => self.renderer.render(self.scene, self.camera));
 
             volumeShells.forEach((obj) => {
                 obj.material = obj.userData.k3dAOColorMaterial;

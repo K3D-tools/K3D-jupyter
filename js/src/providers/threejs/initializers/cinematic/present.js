@@ -209,6 +209,8 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
 
     proxyDepthMaterial.outputNode = vec4(windowDepth(positionView.z), 0.0, 0.0, 1.0);
     proxyDepthMaterial.blending = THREE.NoBlending;
+    // an override inherits the object's `transparent`: no back-then-front pair for a depth
+    proxyDepthMaterial.forceSinglePass = true;
 
     // cinematic_denoise below 1: the traced and the denoised image, mixed in linear space
     const mixNodes = { raw: texture(placeholder), denoised: texture(placeholder), amount: uniform(1.0) };

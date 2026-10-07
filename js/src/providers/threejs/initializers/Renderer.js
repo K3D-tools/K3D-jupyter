@@ -230,8 +230,9 @@ module.exports = function (K3D) {
             toneTarget.viewport.copy(destination.viewport);
             self.renderer.setRenderTarget(toneTarget);
             self.renderer.setClearColor(0, 0);
-            self.renderer.clear();
+            self.renderer.autoClear = true;
             self.renderer.render(scene, camera);
+            self.renderer.autoClear = false;
 
             // AO on the linear image, before the curve
             ao.applyOverlay(camera, rt, toneTarget);
@@ -299,8 +300,10 @@ module.exports = function (K3D) {
             self.renderer.setRenderTarget(frameTarget);
             frameViewport(0, 0, size.x, size.y);
             self.renderer.setClearColor(0, 0);
-            self.renderer.clear();
+            // the clear rides in the grid's pass: on WebGPU a clear() is a pass and a submit
+            self.renderer.autoClear = true;
             self.renderer.render(self.gridScene, self.camera);
+            self.renderer.autoClear = false;
 
             applyClippingPlanes();
 
