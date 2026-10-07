@@ -72,6 +72,11 @@ module.exports = function createWebGPUBackend(renderer) {
         });
     }
 
+    // below 1 while the camera moves: the accumulation target shrinks and the compose blit
+    // stretches it, so a frame costs a fraction of a full one
+    let previewScale = 1;
+    let previewLatency = 0;
+
     function syncSize() {
         const size = new THREE.Vector2();
 
@@ -82,7 +87,10 @@ module.exports = function createWebGPUBackend(renderer) {
         }
 
         renderer.getDrawingBufferSize(size);
-        tracer.setSize(Math.max(1, size.x), Math.max(1, size.y));
+        tracer.setSize(
+            Math.max(1, Math.ceil(size.x * previewScale)),
+            Math.max(1, Math.ceil(size.y * previewScale)),
+        );
     }
 
     return {
@@ -159,6 +167,15 @@ module.exports = function createWebGPUBackend(renderer) {
             seededRandom.setSeed(pinned ? seed : null);
             tracer.reset();
             invalidateCounts();
+        },
+
+        previewScale() {
+            return previewScale;
+        },
+
+        // the size change lands at the next renderSample; the caller resets around it
+        setPreviewScale(scale) {
+            previewScale = scale;
         },
 
         // tiles were the WebGL tracer's way of bounding one call; frameBudget bounds it here
@@ -347,6 +364,46 @@ module.exports = function createWebGPUBackend(renderer) {
             }
 
             return { samples: countsEpoch === epoch ? counts.min : 0 };
+        },
+
+        // the frame after a reset while the camera moves: every pixel of the shrunken target gets
+        // a whole sample now, past the back-pressure - a frame presented between two resets
+        // shows nothing else, and a round at a quarter of the resolution is a fraction of it
+        renderPreview(samples) {
+            syncSize();
+
+            const size = new THREE.Vector2();
+
+            renderer.getDrawingBufferSize(size);
+
+            const pixels = Math.ceil(size.x * previewScale) * Math.ceil(size.y * previewScale);
+            const needed = Math.max(1, Math.ceil(pixels / tracer.frameBudget)) * Math.max(1, samples);
+            const previous = renderer.getRenderTarget();
+
+            renderer.setRenderTarget(sink);
+            medium.updateCamera(tracer.camera);
+
+            for (let i = 0; i < needed; i++) {
+                tracer.renderSample();
+            }
+
+            renderer.setRenderTarget(previous);
+            rounds += needed;
+            totalRounds += needed;
+
+            if (renderer.backend.device) {
+                // how long the GPU took to finish this frame's rounds: the loop sizes the next
+                const submitted = performance.now();
+
+                renderer.backend.device.queue.onSubmittedWorkDone().then(() => {
+                    previewLatency = performance.now() - submitted;
+                }, () => {});
+            }
+        },
+
+        // milliseconds from the last preview's submit to its completion, 0 before the first
+        previewLatency() {
+            return previewLatency;
         },
 
         // resolves with the counts of the accumulation as it stands, measured after the work queued

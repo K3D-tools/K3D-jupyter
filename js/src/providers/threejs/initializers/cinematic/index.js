@@ -88,6 +88,20 @@ module.exports = function cinematic(K3D, renderer, hooks) {
     // own loop waits out renderDelay for the same reason, and cross-fades on top of it.
     const SETTLE_MS = 200;
     let settleUntil = 0;
+    // a tenth of the pixels in each direction, as the library's own low-res mode: a 720p frame
+    // traces as 128x72, and the samples a frame grow while the GPU keeps up
+    const PREVIEW_SCALE = 0.1;
+    const PREVIEW_MAX_SAMPLES = 16;
+    // the GPU finished the last preview under this: double the samples; over the other: halve
+    const PREVIEW_FAST_MS = 6;
+    const PREVIEW_SLOW_MS = 14;
+    let previewSamples = 2;
+    let previewFrames = 0;
+
+    if (typeof window !== 'undefined') {
+        // diagnostic handle for the interaction probes
+        window.__k3dPreviewFrames = () => previewFrames;
+    }
 
     // Spend no samples until the interaction stops: a slider sends a change per pixel of the
     // drag and each one abandons the accumulation, so tracing between them only ever presents a
@@ -745,18 +759,56 @@ module.exports = function cinematic(K3D, renderer, hooks) {
                         restart();
                     }
 
-                    // a moving camera discards the accumulation every frame, leaving nothing
-                    // traced to show, and a camera that has just stopped is probably still being
-                    // dragged: rasterise until it holds still
                     // the focus helper is a rasterised affordance: while it is up there is
                     // nothing to accumulate, and tracing behind it would only waste the GPU
                     const helper = K3D.getWorld().focusHelper === true;
 
-                    if ((helper || performance.now() < settleUntil) && rasterizePreview !== null) {
+                    if (helper && rasterizePreview !== null) {
                         rasterizePreview();
-                        setHud(helper
-                            ? 'cinematic: focus helper - tracing paused'
-                            : sampleHud(0, budget));
+                        setHud('cinematic: focus helper - tracing paused');
+                        frameHandle = window.requestAnimationFrame(frame);
+
+                        return;
+                    }
+
+                    // a moving camera discards the accumulation every frame, so until it holds
+                    // still the trace runs at a fraction of the resolution: one sample a frame,
+                    // stretched by the compose blit, the light transport already the real one
+                    const moving = performance.now() < settleUntil;
+
+                    if (moving && backend.previewScale() !== PREVIEW_SCALE) {
+                        backend.setPreviewScale(PREVIEW_SCALE);
+                        backend.reset();
+                    } else if (!moving && backend.previewScale() !== 1) {
+                        // not restart(): that would hold the samples for another settle window
+                        backend.setPreviewScale(1);
+                        backend.reset();
+                        needsWarmup = true;
+                        overlayDirty = true;
+                    }
+
+                    if (moving) {
+                        if (overlayDirty && prepareOverlay !== null) {
+                            prepareOverlay(scene, world.width, world.height);
+                            overlayDirty = false;
+                        }
+
+                        const latency = backend.previewLatency();
+
+                        if (latency > 0 && latency < PREVIEW_FAST_MS) {
+                            previewSamples = Math.min(PREVIEW_MAX_SAMPLES, previewSamples * 2);
+                        } else if (latency > PREVIEW_SLOW_MS) {
+                            previewSamples = Math.max(1, Math.floor(previewSamples / 2));
+                        }
+
+                        backend.renderPreview(previewSamples);
+
+                        if (presentFrame !== null) {
+                            presentFrame(backend.targetTexture());
+                        }
+
+                        previewFrames += 1;
+                        setHud('cinematic: preview');
                         frameHandle = window.requestAnimationFrame(frame);
 
                         return;
