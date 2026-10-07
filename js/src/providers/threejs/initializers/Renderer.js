@@ -2,7 +2,7 @@ const THREE = require('three');
 const cameraModes = require('../../../core/lib/cameraMode').cameraModes;
 const error = require('../../../core/lib/Error').error;
 const getSSAAChunkedRender = require('../helpers/SSAAChunkedRender');
-const { isWebGPU, setTargetViewport } = require('../helpers/gpu');
+const { isWebGPU, installPlain3DTextures, setTargetViewport } = require('../helpers/gpu');
 const { createToneBlit, createPresent } = require('./passes/blit');
 const createAO = require('./passes/ao');
 const createDepthPeel = require('./passes/depthPeel');
@@ -81,9 +81,22 @@ module.exports = function (K3D) {
         error('GPU Error', `Device lost: ${info && info.message}`, false);
     };
 
+    // three asks for the default limits; a volume upload stages through a buffer the size
+    // of the texture, and the default maxBufferSize (256 MB) stops at 400^3 floats
+    const limits = backend === 'webgpu'
+        ? navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).then((adapter) => {
+            if (adapter && self.renderer.backend.parameters) {
+                self.renderer.backend.parameters.requiredLimits = {
+                    maxBufferSize: adapter.limits.maxBufferSize,
+                    maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
+                };
+            }
+        }, () => {})
+        : Promise.resolve();
+
     // render() and clear() throw until init() settles; everything that touches the GPU
     // waits for this
-    self.ready = self.renderer.init().then(() => {
+    self.ready = limits.then(() => self.renderer.init()).then(() => {
         const gpuBackend = isWebGPU(self.renderer) ? 'webgpu' : 'webgl2';
         const info = {
             backend: gpuBackend,
@@ -98,6 +111,8 @@ module.exports = function (K3D) {
         };
 
         if (gpuBackend === 'webgpu') {
+            installPlain3DTextures(self.renderer);
+
             const { device } = self.renderer.backend;
             const adapterInfo = (self.renderer.backend.adapter && self.renderer.backend.adapter.info)
                 || device.adapterInfo || {};

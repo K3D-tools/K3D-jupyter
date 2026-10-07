@@ -92,8 +92,63 @@ function forgetBlendState(renderer) {
     state.currentPremultipledAlpha = null;
 }
 
+/**
+ * Plain 3D textures on WebGPU. Three gives every texture RENDER_ATTACHMENT and uploads a 3D one
+ * slice by slice; on Dawn/D3D12 a render-target-capable volume samples up to 15x slower, and the
+ * first partial write of a plain one triggers a lazy clear through a buffer the size of the
+ * texture, which breaks the default maxBufferSize. So: no RENDER_ATTACHMENT on 3D textures and
+ * one full write, which needs no clear. Nothing in K3D renders into or mipmaps a volume.
+ */
+function installPlain3DTextures(renderer) {
+    const { backend } = renderer;
+
+    if (!isWebGPU(renderer) || !backend.device) {
+        return;
+    }
+
+    const { device } = backend;
+    const createTexture = device.createTexture.bind(device);
+
+    device.createTexture = (descriptor) => {
+        if (descriptor.dimension === '3d') {
+            descriptor.usage &= ~GPUTextureUsage.RENDER_ATTACHMENT;
+        }
+
+        return createTexture(descriptor);
+    };
+
+    const utils = backend.textureUtils;
+    const { updateTexture } = utils;
+
+    utils.updateTexture = function (texture, options) {
+        const whole = texture.isData3DTexture && texture.mipmaps.length === 0
+            && !(texture.layerUpdates && texture.layerUpdates.size > 0);
+
+        if (!whole) {
+            return updateTexture.call(this, texture, options);
+        }
+
+        const data = backend.get(texture);
+
+        if (data.textureDescriptorGPU === undefined) {
+            return undefined;
+        }
+
+        const { image } = options;
+        const bytesPerRow = image.width * this._getBytesPerTexel(data.textureDescriptorGPU.format);
+
+        return device.queue.writeTexture(
+            { texture: data.texture },
+            image.data,
+            { offset: 0, bytesPerRow, rowsPerImage: image.height },
+            { width: image.width, height: image.height, depthOrArrayLayers: image.depth },
+        );
+    };
+}
+
 module.exports = {
     isWebGPU,
+    installPlain3DTextures,
     forgetBlendState,
     readTarget,
     setTargetViewport,
