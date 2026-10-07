@@ -176,10 +176,18 @@ module.exports = function createAO(K3D, self) {
         });
     }
 
+    // the clear colour is renderer state others read later (the path tracer bakes it into its
+    // backdrop), so it goes back to what it was
+    const previousClear = new THREE.Color();
+
     function clearTo(target, depth) {
+        const previousAlpha = self.renderer.getClearAlpha();
+
+        self.renderer.getClearColor(previousClear);
         self.renderer.setRenderTarget(target);
         self.renderer.setClearColor(0xffffff, 1);
         self.renderer.clear(true, depth, false);
+        self.renderer.setClearColor(previousClear, previousAlpha);
     }
 
     function runGTAO(depthTexture, width, height, diagonal, output) {
