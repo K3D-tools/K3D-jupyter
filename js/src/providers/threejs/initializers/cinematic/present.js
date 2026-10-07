@@ -927,5 +927,10 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
                 cinematicMode.abort();
             }
         },
+
+        // whether the interactive loop has a frame queued
+        isRunning() {
+            return cinematicMode !== null && cinematicMode.isRunning();
+        },
     };
 };

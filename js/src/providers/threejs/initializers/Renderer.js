@@ -452,6 +452,13 @@ module.exports = function (K3D) {
                 return Promise.resolve(null);
             }
 
+            // the loop restarts itself when the camera moves; aborting it here cancels the
+            // frame it has queued, and pointer events arrive right before that frame, so a
+            // drag at one event a frame would cancel every frame of it
+            if (cinematicPresenter.isRunning()) {
+                return Promise.resolve(null);
+            }
+
             // abort now, not when the coalesced render starts: the accumulation is superseded
             cinematicPresenter.abort();
 
