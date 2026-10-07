@@ -181,7 +181,14 @@ module.exports = function createWebGPUBackend(renderer) {
                 }
             });
 
+            // with no scene.background the tracer bakes the renderer's clear colour and alpha
+            // into its backdrop; after an advanced frame that is opaque white
+            const clearColor = renderer.getClearColor(new THREE.Color());
+            const clearAlpha = renderer.getClearAlpha();
+
+            renderer.setClearColor(0, 0);
             tracer.setScene(scene, camera);
+            renderer.setClearColor(clearColor, clearAlpha);
             pending = medium.install(owner && owner.userData.k3dVolume, owner);
             invalidateCounts();
         },
@@ -235,7 +242,13 @@ module.exports = function createWebGPUBackend(renderer) {
         },
 
         updateEnvironment() {
+            // the backdrop is re-read here too
+            const clearColor = renderer.getClearColor(new THREE.Color());
+            const clearAlpha = renderer.getClearAlpha();
+
+            renderer.setClearColor(0, 0);
             tracer.updateEnvironment();
+            renderer.setClearColor(clearColor, clearAlpha);
             invalidateCounts();
         },
 
