@@ -92,7 +92,7 @@ ogp_custom_meta_tags = [
 html_theme_options = {
     "show_prev_next": False,
     "analytics": {
-        "google_analytics_id": 'UA-141840477-1',
+        "google_analytics_id": 'G-GQTG5K6702',
     },
     "icon_links": [
         {
@@ -111,6 +111,12 @@ html_theme_options = {
             "name": "Conda",
             "url": "https://anaconda.org/conda-forge/k3d",
             "icon": "fas fa-circle-notch",
+            "type": "fontawesome",
+        },
+        {
+            "name": "Support K3D",
+            "url": "https://k3d-jupyter.org/support.html",
+            "icon": "fas fa-heart",
             "type": "fontawesome",
         }
     ]
