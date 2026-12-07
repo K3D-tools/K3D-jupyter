@@ -113,7 +113,7 @@ module.exports = function (renderer, scene, camera, rt, fullWidth, fullHeight, c
     // selected by scissor instead: a per-chunk sub-frustum is a different projection matrix,
     // and float32 rasterisation then rounds a fraction of vertical positions onto a different
     // subpixel, so the strips did not reassemble into the image a single pass draws. The
-    // targets carry the rect (rows from the top), the renderer carries the test.
+    // targets carry both the rect (rows from the top) and the test.
     chunkHeights.forEach((c, chunkIndex) => {
         p = p.then(() => {
             const { width } = rt;
@@ -121,10 +121,11 @@ module.exports = function (renderer, scene, camera, rt, fullWidth, fullHeight, c
             // one chunk covers the target: the test would be a per-fragment no-op
             const chunked = chunkHeights.length > 1;
 
+            // three r187 takes the test from the bound target; the renderer's flag is the canvas's
             [rt, sampleRenderTarget].forEach((target) => {
                 target.scissor.set(0, c[0], width, height);
+                target.scissorTest = chunked;
             });
-            renderer.setScissorTest(chunked);
 
             for (let i = 0; i < jitterOffsets.length; i++) {
                 const jitterOffset = jitterOffsets[i];
@@ -153,9 +154,9 @@ module.exports = function (renderer, scene, camera, rt, fullWidth, fullHeight, c
                 accumulate.quad.render(renderer);
             }
 
-            renderer.setScissorTest(false);
             [rt, sampleRenderTarget].forEach((target) => {
                 target.scissor.set(0, 0, target.width, target.height);
+                target.scissorTest = false;
             });
         });
 
