@@ -110,6 +110,20 @@ module.exports = function createWebGPUBackend(renderer) {
         warming = true;
     }
 
+    function state() {
+        return {
+            rounds,
+            totalRounds,
+            inFlight,
+            epoch,
+            countsEpoch,
+            counts,
+            measuring: measuring !== null,
+            warming,
+            kernelsCompiling: Boolean(tracer) && tracer.compiling,
+        };
+    }
+
     function measure() {
         if (measuring !== null) {
             return;
@@ -226,9 +240,7 @@ module.exports = function createWebGPUBackend(renderer) {
                 // diagnostic handles for headless probes
                 window.__k3dTracer = tracer;
                 window.__k3dMedium = medium.params;
-                window.__k3dBackendState = () => ({
-                    rounds, totalRounds, inFlight, epoch, countsEpoch, counts, measuring: measuring !== null, warming,
-                });
+                window.__k3dBackendState = state;
                 window.__k3dSetInFlight = (limit) => {
                     inFlightLimit = limit;
                 };
@@ -439,6 +451,14 @@ module.exports = function createWebGPUBackend(renderer) {
         updateMaterials() {
             tracer.updateMaterials();
             invalidateCounts();
+        },
+
+        // the loop's counters, for an error that has to tell a stalled GPU from a slow one
+        state,
+
+        // the tracer's own compile of the kernels, while which a round dispatches nothing
+        kernelsCompiling() {
+            return Boolean(tracer) && tracer.compiling;
         },
 
         // no finished path since the reset: the first rounds compile the kernels

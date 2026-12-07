@@ -491,6 +491,7 @@ module.exports = function cinematic(K3D, renderer, hooks) {
     // kernels take ~25 s to compile on the slowest adapter the suite runs on; a tracer that
     // has finished no sample after this long is not compiling, its pipelines never ran
     const NO_SAMPLE_MS = 300000;
+    const COMPILE_POLL_MS = 50;
 
     // Headless yields through the task queue: rAF is throttled on a hidden page and would
     // stall the suite. The interactive path drives itself off rAF instead (see wake()).
@@ -576,19 +577,26 @@ module.exports = function cinematic(K3D, renderer, hooks) {
 
                         if (performance.now() - started > NO_SAMPLE_MS) {
                             reject(new Error('the path tracer finished no sample in '
-                                + `${Math.round(NO_SAMPLE_MS / 1000)} s: its kernels never ran`));
+                                + `${Math.round(NO_SAMPLE_MS / 1000)} s: its kernels never ran `
+                                + `${JSON.stringify(backend.state())}`));
                             return;
                         }
                     } else if (idleSince === null) {
                         idleSince = performance.now();
                     } else if (performance.now() - idleSince > STALL_MS) {
                         reject(new Error(`the path tracer stopped advancing at ${samples} `
-                            + `of ${target} samples`));
+                            + `of ${target} samples ${JSON.stringify(backend.state())}`));
                         return;
                     }
                 } else {
                     idleSince = null;
                     lastSamples = samples;
+                }
+
+                // nothing is dispatched while kernels compile: spinning steals the CPU a software GPU compiles on
+                if (backend.kernelsCompiling()) {
+                    setTimeout(step, COMPILE_POLL_MS);
+                    return;
                 }
 
                 const gpu = backend.idle();
