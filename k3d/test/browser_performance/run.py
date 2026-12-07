@@ -88,7 +88,7 @@ COLUMNS = (
     'bufferW', 'bufferH', 'devicePixelRatio', 'samples',
     'coverageAt1', 'coverageFinal', 'coverageSaturated', 'imageAt1', 'imageFinal',
     'transformIgnored', 'capped',
-    'gpu', 'error',
+    'gpu', 'backend', 'error',
 )
 
 

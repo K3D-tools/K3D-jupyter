@@ -17,6 +17,12 @@ docker compose run --rm k3d-build bash -lc "cd /opt/app/src && python -m ruff ch
 docker compose run --rm k3d-build bash -lc "cd /opt/app/src/js && npx grunt codeStyle"
 docker compose run --rm k3d-build bash -lc "cd /opt/app/src/k3d && python -m pytest"
 
+# Then performance, on the host: a green suite says nothing about speed. The harness needs a real
+# GPU and a visible browser window, so it is not in docker or CI. Measure the previous release
+# against this build, open the URL it prints, tick both bundles, Start, and read the report.
+python k3d/test/browser_performance/run.py --bundles <previous version> local
+python k3d/test/browser_performance/run.py --report
+
 docker compose run --rm --service-ports k3d-build bash
 
 git add and git commit
