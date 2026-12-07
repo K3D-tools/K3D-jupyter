@@ -17,8 +17,9 @@ const COUNT_EVERY = 4;
 // rounds queued on the GPU at once: one leaves it idle for the round trip through the JS loop
 // after every round, which on a fast GPU is most of the time; more only lengthens the readback
 const IN_FLIGHT = 3;
-// the shim aims every ray through the focal plane: at 0 that is the eye and the rays turn back
-const PINHOLE_FOCUS = 1.0;
+// the shim aims every ray through the focal plane: at 0 that is the eye and the rays turn back.
+// PhysicalCamera's own default, so a closed lens is one state whether or not one was ever opened
+const PINHOLE_FOCUS = 25;
 
 // requiring the library's worker makes webpack emit its chunk; its module-relative URL resolves in neither bundle
 function blobWorkerClass(url) {
@@ -355,8 +356,9 @@ module.exports = function createWebGPUBackend(renderer) {
 
             return {
                 bokehSize,
-                // a pinhole is applied with PINHOLE_FOCUS, asked for as 0
-                focusDistance: bokehSize > 0.0 ? tracer.camera.focusDistance : 0.0,
+                // a pinhole is applied with PINHOLE_FOCUS, asked for as 0; any other plane is reapplied
+                focusDistance: (bokehSize > 0.0 || tracer.camera.focusDistance !== PINHOLE_FOCUS)
+                    ? tracer.camera.focusDistance : 0.0,
                 apertureBlades: tracer.camera.apertureBlades,
             };
         },
