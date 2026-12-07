@@ -287,12 +287,19 @@ function peelT(peel, depthNode, u, origin, dir, noHitT) {
         const z = depthNode.sample(screenUV).r.toVar();
         const result = float(noHitT).toVar();
         const webgpu = builder.renderer.coordinateSystem === THREE.WebGPUCoordinateSystem;
+        // the peel stores standard window depth; a reversed projection maps it to 1 - z
+        const reversed = builder.renderer.reversedDepthBuffer === true;
+        let ndcZ = webgpu ? z : z.mul(2.0).sub(1.0);
+
+        if (reversed) {
+            ndcZ = z.oneMinus();
+        }
 
         If(z.lessThan(1.0), () => {
             const ndc = vec4(
                 screenUV.x.mul(2.0).sub(1.0),
                 screenUV.y.oneMinus().mul(2.0).sub(1.0),
-                webgpu ? z : z.mul(2.0).sub(1.0),
+                ndcZ,
                 1.0,
             );
             const view = peel.invProjection.mul(ndc).toVar();
@@ -342,9 +349,9 @@ function createVolumeMarch(K3D, u, clip, opts) {
     const lights = K3D.getWorld().k3dLightNodes;
     const peel = K3D.getWorld().k3dVolumePeel;
     const { aoPass } = opts;
-    const outDepth = float(0.999999).toVar('k3dVolumeDepth');
-
     const march = Fn(() => {
+        // declared in here and returned: since r187 a var is scoped to the Fn that first builds it
+        const outDepth = float(0.999999).toVar('k3dVolumeDepth');
         const jitter = u.jitter.sample(fragCoordGL().div(64.0)).level(0).r;
         const ray = rayOf(u);
         const value = vec4(0.0).toVar();
@@ -500,10 +507,10 @@ function createVolumeMarch(K3D, u, clip, opts) {
             });
         });
 
-        return aoPass ? found : value;
+        return aoPass ? vec2(TSL.select(found, 1.0, 0.0), outDepth) : value;
     });
 
-    return { march, outDepth };
+    return { march };
 }
 
 // the light map: slices of the volume's transmittance towards the light, tiled into a 2D target
@@ -528,9 +535,8 @@ function createMIPMarch(K3D, u, clip, opts) {
     const lights = K3D.getWorld().k3dLightNodes;
     const peel = K3D.getWorld().k3dVolumePeel;
     const { aoPass } = opts;
-    const outDepth = float(0.999999).toVar('k3dMipDepth');
-
     const march = Fn(() => {
+        const outDepth = float(0.999999).toVar('k3dMipDepth');
         const jitter = u.jitter.sample(fragCoordGL().div(64.0)).level(0).r;
         const ray = rayOf(u);
         const px = float(-3.402823466e+38).toVar();
@@ -620,7 +626,7 @@ function createMIPMarch(K3D, u, clip, opts) {
                 outDepth.assign(modelViewMatrix.mul(vec4(maxTextcoord.sub(0.5), 1.0)).z);
             });
 
-            return found;
+            return vec2(TSL.select(found, 1.0, 0.0), outDepth);
         }
 
         const normal = volumeNormal(u, px, maxTextcoord, opts).toVar();
@@ -643,7 +649,7 @@ function createMIPMarch(K3D, u, clip, opts) {
         return vec4(pxColor.rgb.mul(added).add(specular), pxColor.a);
     });
 
-    return { march, outDepth };
+    return { march };
 }
 
 // what both marchers share as materials: back faces, no box clipping, composited by blending
@@ -674,12 +680,15 @@ function marchMaterial(fragment, aoPass) {
  * The AO prepass shell of a marcher: view z and marker 2 in the colour, the renderer's depth
  * encoding in the depth. No crossing: (almost) the far plane, still marked volumetric.
  */
-function aoShellFragment(march, outDepth, depthFromViewZ) {
+function aoShellFragment(march, depthFromViewZ) {
     return Fn(() => {
-        const found = march();
+        const hit = march().toVar();
+        const found = hit.x.greaterThan(0.5);
+        const outDepth = hit.y;
         const color = vec4(TSL.cameraFar.negate().mul(0.999999), 2.0, 0.0, 1.0).toVar();
 
-        TSL.depth.assign(0.999999);
+        // through the renderer's encoding: a raw 0.999999 is the near plane of a reversed buffer
+        TSL.depth.assign(depthFromViewZ(TSL.cameraFar.negate().mul(0.999999)));
 
         If(found, () => {
             color.assign(vec4(outDepth, 2.0, 0.0, 1.0));

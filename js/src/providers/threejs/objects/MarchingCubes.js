@@ -150,9 +150,8 @@ module.exports = {
                 // the geometry runs from the origin to the field size, not from -0.5 to 0.5:
                 // adding a half clamped four vertices in five to the texture face
                 const local = TSL.positionGeometry.div(material.uniforms.kVolumeSize);
-                const scaled = TSL.clamp(scaleToRange(
-                    volumeNode.sample(local).x, material.uniforms.low, material.uniforms.high,
-                ), 0.01, 0.99);
+                const { low, high } = material.uniforms;
+                const scaled = TSL.clamp(scaleToRange(volumeNode.sample(local).x, low, high), 0.01, 0.99);
                 const texel = colormapAt(colormapNode, scaled);
 
                 material.colorNode = TSL.vec4(texel.rgb, texel.a);

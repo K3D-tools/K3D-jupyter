@@ -201,7 +201,7 @@ module.exports = {
 
         object.userData.k3dVolumeShell = true;
         object.userData.k3dAODepthMaterial = marchMaterial(
-            aoShellFragment(shell.march, shell.outDepth, depthFromViewZ),
+            aoShellFragment(shell.march, depthFromViewZ),
             true,
         );
 

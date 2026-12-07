@@ -220,6 +220,9 @@ function createSliceMaterial(config, modelMatrix) {
     const next2 = TSL.attribute('next2', 'vec3');
     const material = new THREE.MeshBasicNodeMaterial();
 
+    // one pass even when transparent and double-sided, as the ShaderMaterial of 3.2 drew it
+    material.forceSinglePass = true;
+
     const intersectPlane = (p1, p2, p) => {
         const distance1 = TSL.abs(TSL.dot(p1, p.xyz).add(p.w));
         const distance2 = TSL.abs(TSL.dot(p2, p.xyz).add(p.w));
@@ -233,7 +236,9 @@ function createSliceMaterial(config, modelMatrix) {
 
         visible.assign(0.0);
 
-        TSL.Loop({ start: 0, end: countNode, type: 'int', condition: '<' }, ({ i }) => {
+        TSL.Loop({
+            start: 0, end: countNode, type: 'int', condition: '<',
+        }, ({ i }) => {
             const plane = planesNode.element(i);
             const side1 = TSL.dot(position.negate(), plane.xyz).greaterThan(plane.w);
             const side2 = TSL.dot(next1.negate(), plane.xyz).greaterThan(plane.w);

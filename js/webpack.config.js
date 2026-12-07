@@ -27,6 +27,11 @@ const rules = [
         type: 'javascript/auto',
     },
     {
+        // the tracer probes `THREE.GPUTimer`, which three adds in r188, behind a guard
+        test: /node_modules[\\/]three-gpu-pathtracer[\\/]/,
+        parser: { exportsPresence: false },
+    },
+    {
         test: /\.css$/,
         use: [
             'style-loader',

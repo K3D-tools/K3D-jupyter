@@ -461,10 +461,11 @@ module.exports = {
     },
 
     recalculateFrustum(camera) {
+        // in the camera's own clip space: WebGPU's z range, and reversed when the buffer is
         camera.frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(
             camera.projectionMatrix,
             camera.matrixWorldInverse,
-        ));
+        ), camera.coordinateSystem, camera.reversedDepth === true);
     },
 
     commonUpdate(config, changes, resolvedChanges, obj, K3D) {

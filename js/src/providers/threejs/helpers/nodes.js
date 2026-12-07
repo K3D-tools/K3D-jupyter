@@ -71,7 +71,8 @@ const depthFromViewZ = THREE.TSL.Fn(([viewZ], builder) => {
         return THREE.TSL.viewZToLogarithmicDepth(viewZ, cameraNear, cameraFar);
     }
 
-    if (camera && camera.reversedDepth === true) {
+    // the renderer's flag: a camera is marked reversed only once it is rendered, after an early compile
+    if (renderer.reversedDepthBuffer === true || (camera && camera.reversedDepth === true)) {
         return THREE.TSL.viewZToReversedPerspectiveDepth(viewZ, cameraNear, cameraFar);
     }
 

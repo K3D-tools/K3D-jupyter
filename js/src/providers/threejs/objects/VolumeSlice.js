@@ -102,7 +102,9 @@ function textureUniform(node, placeholder) {
  * Up to two scalar volumes through a 1D or 2D colormap, or one RGB volume, with label masks.
  */
 function createSliceMaterial(config, opts) {
-    const d = { low: [], high: [], volumeTexture: [], volumeSize: [] };
+    const d = {
+        low: [], high: [], volumeTexture: [], volumeSize: [],
+    };
 
     config.volume.forEach((volume, id) => {
         d.volumeTexture.push(buildVolumeTexture(volume.data, volume.shape, config.interpolation > 0));
@@ -142,6 +144,9 @@ function createSliceMaterial(config, opts) {
 
     const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
 
+    // one pass even when transparent, as the ShaderMaterial of 3.2 drew it
+    material.forceSinglePass = true;
+
     material.colorNode = TSL.Fn(() => {
         const texelColor = TSL.vec4(0.0).toVar();
 
@@ -166,7 +171,8 @@ function createSliceMaterial(config, opts) {
             TSL.Loop({
                 start: 0, end: activeMasksCount, type: 'int', condition: '<',
             }, ({ i }) => {
-                const active = TSL.int(activeMasksNode.sample(TSL.vec2(TSL.float(i).div(255.0), 0.5)).b.mul(255.0).add(0.5));
+                const at = TSL.vec2(TSL.float(i).div(255.0), 0.5);
+                const active = TSL.int(activeMasksNode.sample(at).b.mul(255.0).add(0.5));
 
                 TSL.If(active.equal(TSL.int(maskValue)), () => {
                     const maskColor = maskColorsNode.sample(TSL.vec2(maskValue.div(255.0), 0.5)).rgb;
@@ -324,23 +330,23 @@ module.exports = {
             const materialUniforms = object.material.uniforms;
 
             ['volumeTexture', 'mask', 'colormap', 'activeMasks', 'maskColors'].forEach((name) => {
-                const uniform = materialUniforms[name];
+                const node = materialUniforms[name];
 
-                if (!uniform || !uniform.value) {
+                if (!node || !node.value) {
                     return;
                 }
 
-                if (Array.isArray(uniform.value)) {
-                    uniform.value.forEach((texture) => {
+                if (Array.isArray(node.value)) {
+                    node.value.forEach((texture) => {
                         if (texture && texture.dispose) {
                             texture.dispose();
                         }
                     });
-                } else if (uniform.value.dispose) {
-                    uniform.value.dispose();
+                } else if (node.value.dispose) {
+                    node.value.dispose();
                 }
 
-                uniform.value = undefined;
+                node.value = undefined;
             });
         };
 

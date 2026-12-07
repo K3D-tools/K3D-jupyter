@@ -1,16 +1,13 @@
 // Participating media on the WebGPU tracer, through its function hooks rather than a fork
 // (migration study §3.7). A scattering event inside a volume box is reported as a hit on the
-// volume's owner - a degenerate triangle carrying the box's world matrix and a medium material:
-// the local position rides in barycoord and indices are a sentinel, so sampleTrianglePoint
-// returns that position, getSurfaceRecord flags the surface as a volume particle and the material
-// scatters it with the Henyey-Greenstein phase function. Shadow rays go through the same raycast,
-// so a medium event on one is occlusion: delta-tracking transmittance.
+// volume's owner - a degenerate triangle carrying the box's world matrix: the local position
+// rides in barycoord and indices.x is a sentinel, so sampleTrianglePoint returns that position
+// and the shading model scatters a gas event with the Henyey-Greenstein phase function. A medium
+// event on a shadow ray is occlusion: delta-tracking transmittance.
 const THREE = require('three');
-const { wgslTagFn, rayStruct, rayIntersectionResultStruct } = require('three-mesh-bvh/webgpu');
-const { GltfCompliantMaterial } = require('three-gpu-pathtracer/src/webgpu/materials/GltfCompliantMaterial.js');
-const {
-    surfaceRecordStruct, scatterRecordStruct, materialStruct,
-} = require('three-gpu-pathtracer/src/webgpu/nodes/structs.wgsl.js');
+const { wgslTagFn, rayStruct, contextProxy } = require('three-mesh-bvh/webgpu');
+const { GLTFShadingModel } = require('three-gpu-pathtracer/src/webgpu/shadingModels/GLTFShadingModel.js');
+const { scatterRecordStruct, hitRecordStruct } = require('three-gpu-pathtracer/src/webgpu/nodes/structs.wgsl.js');
 const { rand2, rand4, RNG_INDEX_SCATTER_DIRECTION } = require('three-gpu-pathtracer/src/webgpu/nodes/random.wgsl.js');
 const {
     MajorantGrid, alphaToSigma, transferFunctionAlpha, ALPHA_MAX, HEADROOM,
@@ -18,8 +15,6 @@ const {
 
 const { uniform, texture, texture3D } = THREE.TSL;
 
-// a material field the medium sets and no surface does: anisotropy is 0, so its rotation is unused
-const MEDIUM_SENTINEL = -12345.0;
 // sobol dimensions seeding the tracking loop's own generator, one per ray kind so a shadow ray
 // and the bounce from the same vertex do not walk the same sequence
 const RNG_INDEX_MEDIUM_DISTANCE = 40;
@@ -67,13 +62,13 @@ function createMediumOwner(matrixWorld, albedo) {
 
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
     geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), 3));
+    // the tracer packs vertex colours only when a geometry has them, and the events carry theirs
+    geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(12).fill(1), 4));
 
     // the albedo of an event is the transfer function colour of its point, in the vertex colour
     const material = new THREE.MeshPhysicalMaterial({
         color: albedo, roughness: 1.0, metalness: 0.0, vertexColors: true,
     });
-
-    material.anisotropyRotation = MEDIUM_SENTINEL;
 
     const mesh = new THREE.Mesh(geometry, material);
 
@@ -122,64 +117,106 @@ const hgSample = wgslTagFn/* wgsl */`
 `;
 
 /**
- * The tracer's own material with the phase function in front of it for volume particles.
+ * The tracer's glTF shading with the medium's events in front of it: a surface event is a rough
+ * dielectric along the density gradient, a gas event scatters by the phase function.
  */
-class MediumMaterial extends GltfCompliantMaterial {
+class MediumShadingModel extends GLTFShadingModel {
     constructor(params) {
         super();
         this.k3dParams = params;
     }
 
-    getData() {
-        const data = super.getData();
-        const { g } = this.k3dParams;
+    updateFunctions() {
+        super.updateFunctions();
 
-        return {
-            bsdfSample: wgslTagFn/* wgsl */`
-                fn k3dBsdfSample( worldWo: vec3f, surf: ${surfaceRecordStruct} ) -> ${scatterRecordStruct} {
+        const { structs, fns } = this;
+        const { g, roughness, metalness } = this.k3dParams;
+        // the raw nodes: through the proxy they would resolve to the wrappers assigned below
+        const getSurfaceRecord = fns.getSurfaceRecord.proxyObject.getSurfaceRecord;
+        const bsdfSample = fns.bsdfSample.proxyObject.bsdfSample;
+        const bsdfEvalPdf = fns.bsdfEvalPdf.proxyObject.bsdfEvalPdf;
+        const attributesStruct = contextProxy('bvhData.structs.attributes');
 
-                    if ( surf.volumeParticle ) {
+        this.k3dRawSurfaceRecord = getSurfaceRecord;
 
-                        var record: ${scatterRecordStruct};
-                        let wi = ${hgSample}( - worldWo, ${g}, ${rand2}( ${RNG_INDEX_SCATTER_DIRECTION} ) );
-                        let phase = ${hgPhase}( dot( - worldWo, wi ), ${g} );
+        fns.getSurfaceRecord = wgslTagFn/* wgsl */`
+            fn k3dMediumSurfaceRecord(
+                material: ${structs.material},
+                objectColor: vec4f,
+                vertexData: ${attributesStruct},
+                hit: ${hitRecordStruct},
+                view: vec3f,
+                blurRoughness: f32,
+            ) -> ${structs.surfaceRecord} {
 
-                        record.direction = wi;
-                        record.pdf = phase;
-                        record.color = surf.color * phase;
-                        record.isTransmissive = false;
+                if ( hit.indices.x != ${MEDIUM_INDEX}u || hit.indices.y != ${SURFACE_EVENT}u ) {
 
-                        return record;
-
-                    }
-
-                    return ${data.bsdfSample}( worldWo, surf );
-
-                }
-            `,
-            bsdfEvalPdf: wgslTagFn/* wgsl */`
-                fn k3dBsdfEvalPdf( worldWo: vec3f, worldWi: vec3f, surf: ${surfaceRecordStruct} )
-                    -> ${scatterRecordStruct} {
-
-                    if ( surf.volumeParticle ) {
-
-                        var record: ${scatterRecordStruct};
-                        let phase = ${hgPhase}( dot( - worldWo, worldWi ), ${g} );
-
-                        record.direction = worldWi;
-                        record.pdf = phase;
-                        record.color = surf.color * phase;
-                        record.isTransmissive = false;
-
-                        return record;
-
-                    }
-
-                    return ${data.bsdfEvalPdf}( worldWo, worldWi, surf );
+                    return ${getSurfaceRecord}( material, objectColor, vertexData, hit, view, blurRoughness );
 
                 }
-            `,
-        };
+
+                // a surface event: a rough dielectric along the density gradient, as the WebGL
+                // integrator shaded it
+                var surfaceMaterial = material;
+                surfaceMaterial.roughness = ${roughness};
+                surfaceMaterial.metalness = ${metalness};
+                surfaceMaterial.ior = 1.5;
+                surfaceMaterial.transmission = 0.0;
+
+                var surfaceData = vertexData;
+                surfaceData.normal = vec4f( hit.normal, 0.0 );
+
+                return ${getSurfaceRecord}( surfaceMaterial, objectColor, surfaceData, hit, view, blurRoughness );
+
+            }
+        `;
+
+        fns.bsdfSample = wgslTagFn/* wgsl */`
+            fn k3dBsdfSample( hit: ${hitRecordStruct}, surf: ${structs.surfaceRecord}, worldWo: vec3f )
+                -> ${scatterRecordStruct} {
+
+                if ( hit.indices.x == ${MEDIUM_INDEX}u && hit.indices.y == ${GAS_EVENT}u ) {
+
+                    var record: ${scatterRecordStruct};
+                    let wi = ${hgSample}( - worldWo, ${g}, ${rand2}( ${RNG_INDEX_SCATTER_DIRECTION} ) );
+                    let phase = ${hgPhase}( dot( - worldWo, wi ), ${g} );
+
+                    record.direction = wi;
+                    record.pdf = phase;
+                    record.color = surf.color * phase;
+                    record.isTransmissive = false;
+
+                    return record;
+
+                }
+
+                return ${bsdfSample}( hit, surf, worldWo );
+
+            }
+        `;
+
+        fns.bsdfEvalPdf = wgslTagFn/* wgsl */`
+            fn k3dBsdfEvalPdf( hit: ${hitRecordStruct}, surf: ${structs.surfaceRecord}, worldWo: vec3f, worldWi: vec3f )
+                -> ${scatterRecordStruct} {
+
+                if ( hit.indices.x == ${MEDIUM_INDEX}u && hit.indices.y == ${GAS_EVENT}u ) {
+
+                    var record: ${scatterRecordStruct};
+                    let phase = ${hgPhase}( dot( - worldWo, worldWi ), ${g} );
+
+                    record.direction = worldWi;
+                    record.pdf = phase;
+                    record.color = surf.color * phase;
+                    record.isTransmissive = false;
+
+                    return record;
+
+                }
+
+                return ${bsdfEvalPdf}( hit, surf, worldWo, worldWi );
+
+            }
+        `;
     }
 }
 
@@ -343,7 +380,11 @@ module.exports = function createMedium(tracer) {
         }
     `;
 
-    tracer.setMaterial(new MediumMaterial(params));
+    const previousModel = tracer.getShadingModel();
+    const shadingModel = new MediumShadingModel(params);
+
+    tracer.setShadingModel(shadingModel);
+    previousModel.dispose();
 
     const grid = new MajorantGrid(tracer._renderer);
     // the reduction in flight for the current volume, or null
@@ -391,19 +432,168 @@ module.exports = function createMedium(tracer) {
         }
     }
 
+    // the box-local segment [t, tEnd] a world ray crosses, and the ray in box-local coordinates;
+    // d is left unnormalised so that t is the same parameter as in world space
+    const clipToBox = wgslTagFn/* wgsl */`
+        fn k3dMediumClip( ray: ${rayStruct}, o: ptr<function, vec3f>, d: ptr<function, vec3f> ) -> vec2f {
+
+            *o = ( ${params.worldToLocal} * vec4f( ray.origin, 1.0 ) ).xyz;
+            *d = ( ${params.worldToLocal} * vec4f( ray.direction, 0.0 ) ).xyz;
+            let inv = 1.0 / *d;
+            let ta = ( vec3f( -0.5 ) - *o ) * inv;
+            let tb = ( vec3f( 0.5 ) - *o ) * inv;
+            let tmin = min( ta, tb );
+            let tmax = max( ta, tb );
+            var tEnd = min( min( tmax.x, tmax.y ), tmax.z );
+
+            if ( ray.maxDist > 0.0 ) {
+
+                tEnd = min( tEnd, ray.maxDist );
+
+            }
+
+            return vec2f( max( max( max( tmin.x, tmin.y ), tmin.z ), 0.0 ), tEnd );
+
+        }
+    `;
+
+    // Woodcock tracking at the majorant of the cell in front of the ray rather than of the whole
+    // box, walking the grid with a 3D-DDA: an empty cell is crossed in one step, and restarting the
+    // exponential at every boundary is exact because it is memoryless. The t of the collision, or
+    // -1; a ray that exhausts the step cap is scattered where it stands
+    const track = wgslTagFn/* wgsl */`
+        fn k3dMediumTrack( o: vec3f, d: vec3f, tStart: f32, tEnd: f32, state: ptr<function, vec4u> ) -> f32 {
+
+            // extinction and majorant are per local unit; dirLen converts them to per unit of t
+            let dirLen = length( d );
+            var t = tStart;
+
+            // the ray in cell coordinates: one unit is one macrocell and the grid spans the box
+            let gO = ( o + vec3f( 0.5 ) ) * ${params.majorantScale};
+            let gD = d * ${params.majorantScale};
+            let nCells = vec3i( ${params.majorantCells} );
+            var cell = clamp( vec3i( floor( gO + gD * t ) ), vec3i( 0 ), nCells - vec3i( 1 ) );
+            var stepDir = vec3i( 0 );
+            // per axis: the t of the next cell boundary, and the t it takes to cross one whole cell
+            var tNext = vec3f( 1e30 );
+            var tDelta = vec3f( 1e30 );
+
+            if ( abs( gD.x ) > 1e-12 ) {
+
+                stepDir.x = select( -1, 1, gD.x > 0.0 );
+                tDelta.x = abs( 1.0 / gD.x );
+                tNext.x = max( ( f32( cell.x ) + max( f32( stepDir.x ), 0.0 ) - gO.x ) / gD.x, t );
+
+            }
+
+            if ( abs( gD.y ) > 1e-12 ) {
+
+                stepDir.y = select( -1, 1, gD.y > 0.0 );
+                tDelta.y = abs( 1.0 / gD.y );
+                tNext.y = max( ( f32( cell.y ) + max( f32( stepDir.y ), 0.0 ) - gO.y ) / gD.y, t );
+
+            }
+
+            if ( abs( gD.z ) > 1e-12 ) {
+
+                stepDir.z = select( -1, 1, gD.z > 0.0 );
+                tDelta.z = abs( 1.0 / gD.z );
+                tNext.z = max( ( f32( cell.z ) + max( f32( stepDir.z ), 0.0 ) - gO.z ) / gD.z, t );
+
+            }
+
+            var steps = 0u;
+
+            for ( var c = 0u; c < ${MAX_CELLS}u; c ++ ) {
+
+                let tCell = min( min( tNext.x, tNext.y ), tNext.z );
+                let tSeg = min( tCell, tEnd );
+                // the comparison below is false for NaN, so a NaN majorant reads as no medium
+                let sigmaMax = textureLoad( ${params.majorantGrid}, cell, 0 ).x * dirLen;
+
+                if ( sigmaMax > 0.0 ) {
+
+                    loop {
+
+                        if ( steps >= ${MAX_STEPS}u ) {
+
+                            return t;
+
+                        }
+
+                        steps ++;
+                        t -= log( max( ${pcg}( state ), 1e-8 ) ) / sigmaMax;
+
+                        if ( t >= tSeg ) {
+
+                            break;
+
+                        }
+
+                        let sigma = ${sampleMedium}( o + d * t + vec3f( 0.5 ) ).w * dirLen;
+
+                        if ( ${pcg}( state ) * sigmaMax < sigma ) {
+
+                            return t;
+
+                        }
+
+                    }
+
+                }
+
+                if ( tSeg >= tEnd ) {
+
+                    return -1.0;
+
+                }
+
+                t = tCell;
+
+                if ( tCell == tNext.x ) {
+
+                    cell.x += stepDir.x;
+                    tNext.x += tDelta.x;
+
+                } else if ( tCell == tNext.y ) {
+
+                    cell.y += stepDir.y;
+                    tNext.y += tDelta.y;
+
+                } else {
+
+                    cell.z += stepDir.z;
+                    tNext.z += tDelta.z;
+
+                }
+
+                if ( any( cell < vec3i( 0 ) ) || any( cell >= nCells ) ) {
+
+                    return -1.0;
+
+                }
+
+            }
+
+            return -1.0;
+
+        }
+    `;
+
     function wrap(bvhData) {
         // the raw nodes, before the setters below replace them: through the proxy they would
         // resolve to the wrappers themselves
         const raw = bvhData.fns.raycastFirstHit.proxyObject;
         const raycast = raw.raycastFirstHit;
+        const raycastShadow = raw.raycastShadow;
         const sampleTrianglePoint = raw.sampleTrianglePoint;
-        const getSurfaceRecord = raw.getSurfaceRecord;
+        const resultStruct = raycast.outputType;
         const attributesStruct = bvhData.structs.attributes;
 
-        nameAtlasInfo([getSurfaceRecord, raycast]);
+        nameAtlasInfo([shadingModel.k3dRawSurfaceRecord, raycast, raycastShadow]);
 
         const mediumRaycast = wgslTagFn/* wgsl */`
-            fn k3dMediumRaycast( ray: ${rayStruct}, result: ptr<function, ${rayIntersectionResultStruct}> ) -> bool {
+            fn k3dMediumRaycast( ray: ${rayStruct}, result: ptr<function, ${resultStruct}> ) -> bool {
 
                 let hit = ${raycast}( ray, result );
 
@@ -413,17 +603,10 @@ module.exports = function createMedium(tracer) {
 
                 }
 
-                // the unit box Volume.js marches, centred on the origin of its matrix; d is left
-                // unnormalised so that t is the same parameter as in world space
-                let o = ( ${params.worldToLocal} * vec4f( ray.origin, 1.0 ) ).xyz;
-                let d = ( ${params.worldToLocal} * vec4f( ray.direction, 0.0 ) ).xyz;
-                let inv = 1.0 / d;
-                let ta = ( vec3f( -0.5 ) - o ) * inv;
-                let tb = ( vec3f( 0.5 ) - o ) * inv;
-                let tmin = min( ta, tb );
-                let tmax = max( ta, tb );
-                var t = max( max( max( tmin.x, tmin.y ), tmin.z ), 0.0 );
-                var tEnd = min( min( tmax.x, tmax.y ), tmax.z );
+                var o: vec3f;
+                var d: vec3f;
+                let span = ${clipToBox}( ray, &o, &d );
+                var tEnd = span.y;
 
                 if ( hit ) {
 
@@ -432,155 +615,25 @@ module.exports = function createMedium(tracer) {
 
                 }
 
-                if ( ray.maxDist > 0.0 ) {
-
-                    tEnd = min( tEnd, ray.maxDist );
-
-                }
-
-                // extinction and majorant are per local unit; dirLen converts them to per unit of t
-                let dirLen = length( d );
-
-                if ( tEnd <= t ) {
+                if ( tEnd <= span.x ) {
 
                     return hit;
 
                 }
 
-                // the line of a camera ray passes through the eye, within the aperture; a camera ray
-                // is bounded too (near to far), so maxDist alone does not tell it from a shadow ray
+                var state = bitcast<vec4u>( ${rand4}( ${RNG_INDEX_MEDIUM_DISTANCE}u ) );
+                let t = ${track}( o, d, span.x, tEnd, &state );
+
+                if ( t < 0.0 ) {
+
+                    return hit;
+
+                }
+
+                // the line of a camera ray passes through the eye, within the aperture: only those
+                // collisions may be shaded as a surface (Kroes' hybrid)
                 let cameraRay = length( cross( ${params.cameraPosition} - ray.origin, ray.direction ) )
                     <= ${params.cameraTolerance};
-                let shadowRay = ray.maxDist > 0.0 && ! cameraRay;
-                let index = select( ${RNG_INDEX_MEDIUM_DISTANCE}u, ${RNG_INDEX_MEDIUM_SHADOW}u, shadowRay );
-                var state = bitcast<vec4u>( ${rand4}( index ) );
-
-                // the ray in cell coordinates: one unit is one macrocell and the grid spans the box
-                let gO = ( o + vec3f( 0.5 ) ) * ${params.majorantScale};
-                let gD = d * ${params.majorantScale};
-                let nCells = vec3i( ${params.majorantCells} );
-                var cell = clamp( vec3i( floor( gO + gD * t ) ), vec3i( 0 ), nCells - vec3i( 1 ) );
-                var stepDir = vec3i( 0 );
-                // per axis: the t of the next cell boundary, and the t it takes to cross one whole cell
-                var tNext = vec3f( 1e30 );
-                var tDelta = vec3f( 1e30 );
-
-                if ( abs( gD.x ) > 1e-12 ) {
-
-                    stepDir.x = select( -1, 1, gD.x > 0.0 );
-                    tDelta.x = abs( 1.0 / gD.x );
-                    tNext.x = max( ( f32( cell.x ) + max( f32( stepDir.x ), 0.0 ) - gO.x ) / gD.x, t );
-
-                }
-
-                if ( abs( gD.y ) > 1e-12 ) {
-
-                    stepDir.y = select( -1, 1, gD.y > 0.0 );
-                    tDelta.y = abs( 1.0 / gD.y );
-                    tNext.y = max( ( f32( cell.y ) + max( f32( stepDir.y ), 0.0 ) - gO.y ) / gD.y, t );
-
-                }
-
-                if ( abs( gD.z ) > 1e-12 ) {
-
-                    stepDir.z = select( -1, 1, gD.z > 0.0 );
-                    tDelta.z = abs( 1.0 / gD.z );
-                    tNext.z = max( ( f32( cell.z ) + max( f32( stepDir.z ), 0.0 ) - gO.z ) / gD.z, t );
-
-                }
-
-                // Woodcock tracking at the majorant of the cell in front of the ray rather than of
-                // the whole box, walking the grid with a 3D-DDA: an empty cell is crossed in one
-                // step, and restarting the exponential at every boundary is exact because it is
-                // memoryless. A ray that exhausts the step cap is scattered where it stands
-                var collided = false;
-                var steps = 0u;
-
-                for ( var c = 0u; c < ${MAX_CELLS}u; c ++ ) {
-
-                    let tCell = min( min( tNext.x, tNext.y ), tNext.z );
-                    let tSeg = min( tCell, tEnd );
-                    // the comparison below is false for NaN, so a NaN majorant reads as no medium
-                    let sigmaMax = textureLoad( ${params.majorantGrid}, cell, 0 ).x * dirLen;
-
-                    if ( sigmaMax > 0.0 ) {
-
-                        loop {
-
-                            if ( steps >= ${MAX_STEPS}u ) {
-
-                                collided = true;
-                                break;
-
-                            }
-
-                            steps ++;
-                            t -= log( max( ${pcg}( &state ), 1e-8 ) ) / sigmaMax;
-
-                            if ( t >= tSeg ) {
-
-                                break;
-
-                            }
-
-                            let sigma = ${sampleMedium}( o + d * t + vec3f( 0.5 ) ).w * dirLen;
-
-                            if ( ${pcg}( &state ) * sigmaMax < sigma ) {
-
-                                collided = true;
-                                break;
-
-                            }
-
-                        }
-
-                        if ( collided ) {
-
-                            break;
-
-                        }
-
-                    }
-
-                    if ( tSeg >= tEnd ) {
-
-                        return hit;
-
-                    }
-
-                    t = tCell;
-
-                    if ( tCell == tNext.x ) {
-
-                        cell.x += stepDir.x;
-                        tNext.x += tDelta.x;
-
-                    } else if ( tCell == tNext.y ) {
-
-                        cell.y += stepDir.y;
-                        tNext.y += tDelta.y;
-
-                    } else {
-
-                        cell.z += stepDir.z;
-                        tNext.z += tDelta.z;
-
-                    }
-
-                    if ( any( cell < vec3i( 0 ) ) || any( cell >= nCells ) ) {
-
-                        return hit;
-
-                    }
-
-                }
-
-                if ( ! collided ) {
-
-                    return hit;
-
-                }
-
                 var kind = ${GAS_EVENT}u;
                 var normal = - ray.direction;
 
@@ -610,83 +663,82 @@ module.exports = function createMedium(tracer) {
             }
         `;
 
-        mediumRaycast.outputType = rayIntersectionResultStruct;
+        mediumRaycast.outputType = resultStruct;
+
+        // transmittance by delta tracking: a collision anywhere before the light is occlusion
+        const mediumRaycastShadow = wgslTagFn/* wgsl */`
+            fn k3dMediumRaycastShadow( ray: ${rayStruct}, result: ptr<function, ${resultStruct}> ) -> bool {
+
+                if ( ${raycastShadow}( ray, result ) ) {
+
+                    return true;
+
+                }
+
+                if ( ${params.active} == 0u ) {
+
+                    return false;
+
+                }
+
+                var o: vec3f;
+                var d: vec3f;
+                let span = ${clipToBox}( ray, &o, &d );
+
+                if ( span.y <= span.x ) {
+
+                    return false;
+
+                }
+
+                var state = bitcast<vec4u>( ${rand4}( ${RNG_INDEX_MEDIUM_SHADOW}u ) );
+
+                if ( ${track}( o, d, span.x, span.y, &state ) < 0.0 ) {
+
+                    return false;
+
+                }
+
+                ( *result ).didHit = true;
+
+                return true;
+
+            }
+        `;
+
+        mediumRaycastShadow.outputType = resultStruct;
 
         const mediumSampleTrianglePoint = wgslTagFn/* wgsl */`
-            fn k3dMediumSampleTrianglePoint( barycoord: vec3f, indices: vec3u ) -> ${attributesStruct} {
+            fn k3dMediumSampleTrianglePoint( barycoord: vec3f, indices: vec3u, attributesOffset: u32 )
+                -> ${attributesStruct} {
 
                 if ( indices.x == ${MEDIUM_INDEX}u ) {
 
                     var result: ${attributesStruct};
-                    result.position = vec4f( barycoord, 1.0 );
+                    result.position = barycoord;
                     result.normal = vec4f( 0.0, 0.0, 1.0, 0.0 );
                     let medium = ${sampleMedium}( barycoord + vec3f( 0.5 ) );
                     // light_scale exposes the medium by its albedo: a simplification of the WebGL
                     // integrator, which scaled only the light collected at its events (decision D12)
                     result.color = vec4f( medium.rgb * ${params.lightScale}, 1.0 );
-                    // the kind of event, for getSurfaceRecord, in a field every scene's struct has;
-                    // a zero tangent is ignored by the material whatever its w
-                    result.tangent = vec4f( 0.0, 0.0, 0.0, f32( indices.y ) );
 
                     return result;
 
                 }
 
-                return ${sampleTrianglePoint}( barycoord, indices );
-
-            }
-        `;
-
-        const mediumSurfaceRecord = wgslTagFn/* wgsl */`
-            fn k3dMediumSurfaceRecord(
-                material: ${materialStruct},
-                vertexData: ${attributesStruct},
-                side: f32,
-                faceNormal: vec3f,
-                view: vec3f,
-                blurRoughness: f32,
-            ) -> ${surfaceRecordStruct} {
-
-                if ( material.anisotropyRotation != ${MEDIUM_SENTINEL.toFixed(1)} ) {
-
-                    return ${getSurfaceRecord}( material, vertexData, side, faceNormal, view, blurRoughness );
-
-                }
-
-                // a surface event: a rough dielectric along the density gradient, as the WebGL
-                // integrator shaded it
-                if ( vertexData.tangent.w > 0.5 ) {
-
-                    var surfaceMaterial = material;
-                    surfaceMaterial.anisotropyRotation = 0.0;
-                    surfaceMaterial.roughness = ${params.roughness};
-                    surfaceMaterial.metalness = ${params.metalness};
-                    surfaceMaterial.ior = 1.5;
-                    surfaceMaterial.transmission = 0.0;
-
-                    var surfaceData = vertexData;
-                    surfaceData.normal = vec4f( faceNormal, 0.0 );
-
-                    return ${getSurfaceRecord}( surfaceMaterial, surfaceData, 1.0, faceNormal, view, blurRoughness );
-
-                }
-
-                var surf = ${getSurfaceRecord}( material, vertexData, side, faceNormal, view, blurRoughness );
-                surf.volumeParticle = true;
-
-                return surf;
+                return ${sampleTrianglePoint}( barycoord, indices, attributesOffset );
 
             }
         `;
 
         bvhData.fns.raycastFirstHit = mediumRaycast;
+        bvhData.fns.raycastShadow = mediumRaycastShadow;
         bvhData.fns.sampleTrianglePoint = mediumSampleTrianglePoint;
-        bvhData.fns.getSurfaceRecord = mediumSurfaceRecord;
     }
 
     return {
         /**
-         * After every setScene: the BVH data is new, and update() put the tracer's own functions back.
+         * After every setScene resolves: the BVH data is new, with the tracer's own functions.
          * @param {Object} volume the owner's k3dVolume, or null when the scene has no traced volume
          */
         install(volume, owner) {
@@ -695,15 +747,10 @@ module.exports = function createMedium(tracer) {
             params.active.value = 0;
 
             if (volume && owner) {
-                let slot = -1;
+                const info = bvhData.getObjectInfo(owner);
+                const slot = info ? info.objectIndex : -1;
 
                 pending = null;
-
-                bvhData._getTransformMap(bvhData.bvh).forEach((info) => {
-                    if (info.object === owner) {
-                        slot = info.slot;
-                    }
-                });
 
                 if (slot >= 0) {
                     params.ownerSlot.value = slot;
@@ -764,7 +811,7 @@ module.exports = function createMedium(tracer) {
 
             this.updateCamera(tracer.camera);
             wrap(bvhData);
-            // the trace kernels are flagged only here; rebuild() recompiles the material kernel alone
+            // the kernels bake the scene's functions in: flag them to rebuild with the hooks
             tracer._pathTracer.setBVHData(bvhData);
 
             return pending;
@@ -795,4 +842,3 @@ module.exports = function createMedium(tracer) {
 };
 
 module.exports.createMediumOwner = createMediumOwner;
-module.exports.MEDIUM_SENTINEL = MEDIUM_SENTINEL;

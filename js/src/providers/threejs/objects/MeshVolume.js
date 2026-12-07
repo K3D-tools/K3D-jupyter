@@ -86,9 +86,8 @@ module.exports = {
         const material = new THREE.MeshBasicNodeMaterial({ side: getSide(config) });
         // the volume is placed by its bounds in world space, not by the mesh
         const coord = TSL.positionWorld.sub(uniforms.b1).div(uniforms.b2.sub(uniforms.b1));
-        const scaled = TSL.max(TSL.min(scaleToRange(
-            uniforms.volumeTexture.sample(coord).x, uniforms.low, uniforms.high,
-        ), 0.99), 0.01);
+        const value = scaleToRange(uniforms.volumeTexture.sample(coord).x, uniforms.low, uniforms.high);
+        const scaled = TSL.max(TSL.min(value, 0.99), 0.01);
 
         material.uniforms = uniforms;
         material.colorNode = colormapAt(uniforms.colormap, scaled);
@@ -119,16 +118,16 @@ module.exports = {
         object.updateMatrixWorld();
 
         object.onRemove = function () {
-            const { uniforms } = object.material;
+            const materialUniforms = object.material.uniforms;
 
-            if (uniforms.volumeTexture && uniforms.volumeTexture.value) {
-                uniforms.volumeTexture.value.dispose();
-                uniforms.volumeTexture.value = undefined;
+            if (materialUniforms.volumeTexture && materialUniforms.volumeTexture.value) {
+                materialUniforms.volumeTexture.value.dispose();
+                materialUniforms.volumeTexture.value = undefined;
             }
 
-            if (uniforms.colormap && uniforms.colormap.value) {
-                uniforms.colormap.value.dispose();
-                uniforms.colormap.value = undefined;
+            if (materialUniforms.colormap && materialUniforms.colormap.value) {
+                materialUniforms.colormap.value.dispose();
+                materialUniforms.colormap.value = undefined;
             }
         };
 

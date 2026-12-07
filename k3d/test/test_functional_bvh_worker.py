@@ -71,7 +71,6 @@ def test_worker_built_bvh_traces_the_same_image():
         pytest.headless.browser.execute_script(REBUILD, None)
 
     assert main_build['worker'] is False, main_build
-    # the WebGPU tracer builds its BVHs itself, on the main thread, whatever the threshold says;
-    # the worker is the WebGL backend's, so here only the trace has to agree with itself
+    assert worker_build['worker'] is True, worker_build
     assert main_build['triangles'] == worker_build['triangles']
     assert in_worker == on_main_thread

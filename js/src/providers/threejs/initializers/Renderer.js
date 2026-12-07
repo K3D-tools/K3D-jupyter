@@ -59,12 +59,17 @@ module.exports = function (K3D) {
 
     const depthPeel = createDepthPeel(K3D, self, { toneMappingMode, aoState: ao.state });
 
+    // On WebGPU the precision log depth is asked for comes from a reversed float buffer: log depth
+    // writes depth in every fragment shader, which turns early-z off.
+    const reversedDepth = backend === 'webgpu' && K3D.parameters.logarithmicDepthBuffer === true;
+
     self.renderer = new THREE.WebGPURenderer({
         canvas,
         alpha: true,
         // MSAA lives on frameTarget; the canvas only receives a copy
         antialias: false,
-        logarithmicDepthBuffer: K3D.parameters.logarithmicDepthBuffer,
+        logarithmicDepthBuffer: K3D.parameters.logarithmicDepthBuffer && !reversedDepth,
+        reversedDepthBuffer: reversedDepth,
         forceWebGL: backend === 'webgl2',
         powerPreference: 'high-performance',
     });

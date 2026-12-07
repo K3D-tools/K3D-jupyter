@@ -53,11 +53,11 @@ const noiseNode = texture(noise);
 const pixelSeed = vec4(0).toVar('k3dBlueDitherSeed');
 
 const init = wgslTagFn/* wgsl */`
-    fn k3dBlueDitherInitialize( pixel: vec2u, pathIndex: u32, bounceIndex: u32 ) -> void {
+    fn k3dBlueDitherInitialize( globalSeed: u32, pixel: vec2u, pathIndex: u32, bounceIndex: u32 ) -> void {
 
         let coord = vec2i( pixel % vec2u( ${BN_SIZE}u ) );
         ${pixelSeed} = textureLoad( ${noiseNode}, coord, 0 );
-        ${rngInit}( vec2u( 0 ), pathIndex, bounceIndex );
+        ${rngInit}( globalSeed, vec2u( 0 ), pathIndex, bounceIndex );
 
     }
 `;

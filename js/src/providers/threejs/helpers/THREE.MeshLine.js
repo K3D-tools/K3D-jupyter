@@ -266,6 +266,9 @@ module.exports = function (THREE) {
 
         const material = new THREE.MeshBasicNodeMaterial();
 
+        // one pass even when transparent and double-sided, as the ShaderMaterial of 3.2 drew it
+        material.forceSinglePass = true;
+
         material.vertexNode = Fn(() => {
             const aspect = resolution.x.div(resolution.y);
             const pixelWidthRatio = float(1.0).div(resolution.x.mul(cameraProjectionMatrix.element(0).x));

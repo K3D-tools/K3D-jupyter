@@ -22,10 +22,17 @@ function init(K3D, gui, obj, prefix, dispatch) {
     function refresh(current, render) {
         const { camera } = K3D.getWorld();
         camera.updateMatrixWorld();
+        // the near plane in the camera's own clip space: z = -1 lies behind a reversed camera
+        let near = camera.coordinateSystem === THREE.WebGPUCoordinateSystem ? 0 : -1;
+
+        if (camera.reversedDepth === true) {
+            near = 1;
+        }
+
         const plane = new THREE.Plane().setFromCoplanarPoints(
-            new THREE.Vector3(-1, -1, -1).unproject(camera),
-            new THREE.Vector3(1, 1, -1).unproject(camera),
-            new THREE.Vector3(1, -1, -1).unproject(camera),
+            new THREE.Vector3(-1, -1, near).unproject(camera),
+            new THREE.Vector3(1, 1, near).unproject(camera),
+            new THREE.Vector3(1, -1, near).unproject(camera),
         );
 
         plane.constant -= current.obj.camDist;

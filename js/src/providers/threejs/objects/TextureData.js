@@ -80,6 +80,9 @@ module.exports = {
 
             const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
 
+            // one pass even when transparent, as the ShaderMaterial of 3.2 drew it
+            material.forceSinglePass = true;
+
             material.uniforms = uniforms;
             material.colorNode = colormapAt(
                 uniforms.colormap,
