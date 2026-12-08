@@ -6,7 +6,7 @@ const { forgetBlendState } = require('../../helpers/gpu');
 
 const {
     Fn, If, Discard, vec2, vec4, int, uniform, texture, mrt, output, mix, max, clamp,
-    screenUV, viewportUV, positionView, cameraNear, cameraFar, viewZToPerspectiveDepth,
+    screenUV, viewportUV, positionView, cameraNear, cameraFar, viewZToPerspectiveDepth, renderGroup,
 } = THREE.TSL;
 
 const farTexture = new THREE.DataTexture(new Float32Array([1, 1, 1, 1]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
@@ -18,10 +18,11 @@ farTexture.needsUpdate = true;
  * discards what is not strictly behind it. Depth is window depth, as WebGL's gl_FragCoord.z was.
  */
 function createPeelNodes() {
-    const layer = uniform(0, 'int');
+    // shared: in the object group a new layer would rewrite the uniform buffer of every object drawn
+    const layer = uniform(0, 'int').setGroup(renderGroup);
     const prevDepth = texture(farTexture);
     // bridges the ulp disagreement between the depth written and the depth tested
-    const depthOffset = uniform(0.0000001);
+    const depthOffset = uniform(0.0000001).setGroup(renderGroup);
     const fragmentDepth = viewZToPerspectiveDepth(positionView.z, cameraNear, cameraFar);
 
     // a material that computes its own depth (impostors) builds the mask from that
