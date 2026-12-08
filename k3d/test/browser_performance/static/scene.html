@@ -1134,6 +1134,8 @@
                         Promise.resolve(new lib.CreateK3DAndLoadBinarySnapshot(blob, stage))
                             .then(function (instance) {
                                 window.K3D = instance;
+                                // now, before the loader's deferred setCamera puts the snapshot's own camera back
+                                rememberCamera();
                                 window.__state.loadMs = performance.now() - started;
                                 window.__state.createMs = window.__state.loadMs;
                                 resolve(instance);
@@ -1146,7 +1148,14 @@
         })
         .then(function (instance) {
             // the new renderer has no device until init() settles, and the snapshot does not wait
-            return Promise.resolve(instance.getWorld().ready).then(function () { return instance; });
+            return Promise.resolve(instance.getWorld().ready).then(function () {
+                // the loader applies the snapshot's camera 10 ms after it resolves: let it land, then undo it
+                return new Promise(function (resolve) { setTimeout(resolve, 50); });
+            }).then(function () {
+                restoreCamera();
+
+                return instance;
+            });
         })
         .then(function (instance) {
             var world = instance.getWorld();
@@ -1178,7 +1187,6 @@
             window.__state.menu = CONFIG.menu ? 'kept' : hideMenu(instance);
             window.__state.menuTurnedOff = window.__state.menu === 'off';
 
-            rememberCamera();
             window.__state.phase = 'ready';
 
             var gpu = gpuOf(world);
