@@ -90,10 +90,12 @@ def plot(
     height : int, optional
         Height of the Widget in pixels, changes have no effect after displaying. Default is 512.
     antialias : int, optional
-        Enable antialiasing in WebGL renderer, changes have no effect after displaying. Default is
-        3.
+        Antialiasing, changes have no effect after displaying. 0 turns it off; any higher value
+        draws the interactive view with 4x MSAA. Raster screenshots are supersampled with
+        2**antialias jittered samples, capped at 5 (32 samples). Default is 3.
     logarithmic_depth_buffer : bool, optional
-        Enables the logarithmic depth buffer. Default is True.
+        Depth precision over large depth ranges. On WebGPU it is a reversed float32 depth buffer,
+        on the WebGL2 backend a logarithmic depth buffer. Default is True.
     backend : str, optional
         The GPU API, changes have no effect after displaying: `'webgpu'`, `'webgl2'` or `'auto'`,
         which takes WebGPU where the browser has it and WebGL2 otherwise. The renderer and its

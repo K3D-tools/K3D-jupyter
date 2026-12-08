@@ -164,6 +164,10 @@ the list of what changes object by object live on their own page: :ref:`cinemati
 What you are rendering on
 -------------------------
 
+.. versionadded:: 3.3.0
+    WebGPU, the WebGL2 fallback, the ``backend`` option and ``get_gpu_info()``. Up to 3.2.0
+    every renderer drew through WebGL.
+
 The frontend draws through WebGPU, and where the browser has none it draws the
 same scene through WebGL2 instead - ``simple`` and ``advanced`` look the same on
 both, ``cinematic`` exists only on WebGPU. The plot's ``backend`` option, fixed at

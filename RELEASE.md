@@ -40,15 +40,24 @@ npm publish
 # prepublishOnly runs the webpack build and the manifest check
 cd ../docs
 make html
+# k3d-jupyter.org is not built by CI: it serves whatever docs/build/html was last copied to its
+# server, so the site stays on the previous release until this build is uploaded there. Check
+# afterwards that a page that changed in this release shows the change.
 
 # Then the GitHub Release, from main, after the devel -> main PR is merged. This is what
 # archives the release: the Zenodo webhook listens for `release` events only, and never
 # backfills, so a version released without this step is uncitable.
-gh release create vX.Y.Z --repo K3D-tools/K3D-jupyter --target main --title "vX.Y.Z" --generate-notes
+# The notes are the release note written for this version (what changes for users, breaking,
+# performance), not --generate-notes, which only lists merged PR titles.
+gh release create vX.Y.Z --repo K3D-tools/K3D-jupyter --target main --title "vX.Y.Z" --notes-file <release notes>.md
 
 # Confirm Zenodo picked it up (a few minutes):
 # -L is not optional: 3247652 is the concept DOI and answers 302 with HTML, pointing at the
 # record for the version just archived. Without it this prints a JSONDecodeError.
 curl -sL https://zenodo.org/api/records/3247652 | python -c "import json,sys; m=json.load(sys.stdin)['metadata']; print(m.get('version'), m.get('publication_date'))"
+
+# conda-forge: the regro-cf-autotick-bot opens a version PR on conda-forge/k3d-feedstock a few
+# hours after the PyPI upload. Merge it once its CI is green; if the Python dependencies in
+# pyproject.toml changed, update the recipe's requirements in that PR first.
 
 # Finally bump `version` and `date-released` in CITATION.cff to the version just published.

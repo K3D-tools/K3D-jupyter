@@ -58,11 +58,14 @@ runs with ``--enable-unsafe-swiftshader``, so it renders in software and works o
 machine with no usable GPU at all - a CI runner, a container without passthrough. Pass
 ``gpu=True`` for the real card, ``no_headless=True`` to watch the window, and
 ``extra_args=[...]`` for switches the library should not choose for everyone.
-``get_headless_firefox_driver()`` is the Firefox equivalent.
+Headless Chrome leaves WebGPU off, so the driver turns it on with ``--enable-unsafe-webgpu``
+in both modes; under SwiftShader the WebGPU adapter is a software one too.
+``get_headless_firefox_driver()`` is the Firefox equivalent, without that switch: it draws
+through the WebGL2 fallback, so ``cinematic`` is not available there.
 
 .. note::
     Software rendering is correct and slow. Every image comes out right, so the only
-    thing that tells you which one you got is the clock - see ``get_gl_info()`` below,
+    thing that tells you which one you got is the clock - see ``get_gpu_info()`` below,
     and :ref:`renderers` for why the texture limits are not the tell.
 
 -----------------
@@ -121,11 +124,17 @@ Diagnostics
 
 .. code-block:: python3
 
-    headless.get_gl_info()
-    # {'vendor': 'Google Inc. (NVIDIA)', 'renderer': 'ANGLE (NVIDIA, ...)', ...}
+    headless.get_gpu_info()
+    # {'backend': 'webgpu', 'vendor': 'nvidia', 'renderer': 'lovelace', ...}
 
 What the browser actually got. A container that loses its GPU passthrough does not fail,
-it falls back to software rendering, and the renderer string is where that shows.
+it falls back to software rendering, and the adapter is where that shows. ``backend`` says
+whether the plot runs on WebGPU or on the WebGL2 fallback: a run that needs WebGPU - every
+``cinematic`` one - checks it rather than trusting the browser flags. ``get_gl_info()``,
+the 3.2.0 call, now returns the same dict.
+
+.. versionadded:: 3.3.0
+    ``get_gpu_info()`` and its ``backend`` key.
 
 .. code-block:: python3
 
