@@ -1,7 +1,7 @@
 // The ray marchers of Volume and MIP in TSL: the GLSL they replace ported 1:1, with the parts both
 // shaders had copied (box, rotation, peel segments, clipping, gradient, light) written once.
 const THREE = require('three');
-const { brdfGGX, shIrradianceAt, MAX_DIR_LIGHTS } = require('./lightingNodes');
+const { brdfGGX, envIrradianceAt, MAX_DIR_LIGHTS } = require('./lightingNodes');
 const { scaleToRange } = require('./nodes');
 
 const { TSL } = THREE;
@@ -338,7 +338,9 @@ function sumLights(lights, normal, eachDir, envLight) {
         });
     }
 
-    envLight(lights.envLightDir, lights.envLightColor.mul(RECIPROCAL_PI));
+    If(lights.envOn.equal(int(1)), () => {
+        envLight(lights.envLightDir, lights.envLightColor.mul(RECIPROCAL_PI));
+    });
 }
 
 /**
@@ -451,8 +453,7 @@ function createVolumeMarch(K3D, u, clip, opts) {
                     if (!aoPass) {
                         If(pxColor.a.greaterThan(0.0), () => {
                             const normal = volumeNormal(u, px.mul(maskOpacity), textcoord, opts).toVar();
-                            const sh = shIrradianceAt(lights.envRotation.mul(normal), lights.envSH);
-                            const irradiance = lights.ambient.add(sh);
+                            const irradiance = lights.ambient.add(envIrradianceAt(lights, normal));
                             const added = irradiance.mul(RECIPROCAL_PI).toVar();
                             const specular = vec3(0.0).toVar();
                             // vars, not expressions: TSL builds a shared expression once, inside
@@ -630,7 +631,7 @@ function createMIPMarch(K3D, u, clip, opts) {
         }
 
         const normal = volumeNormal(u, px, maxTextcoord, opts).toVar();
-        const irradiance = lights.ambient.add(shIrradianceAt(lights.envRotation.mul(normal), lights.envSH));
+        const irradiance = lights.ambient.add(envIrradianceAt(lights, normal));
         const added = irradiance.mul(RECIPROCAL_PI).toVar();
         const specular = vec3(0.0).toVar();
         const f0 = mix(vec3(0.04), pxColor.rgb, u.metalness).toVar();

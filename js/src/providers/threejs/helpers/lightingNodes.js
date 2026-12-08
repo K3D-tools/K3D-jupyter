@@ -3,7 +3,7 @@
 const THREE = require('three');
 
 const {
-    Fn, float, int, uniform, uniformArray, sqrt, max, exp2, normalize, dot, clamp, renderGroup,
+    Fn, If, float, int, vec3, uniform, uniformArray, sqrt, max, exp2, normalize, dot, clamp, renderGroup,
 } = THREE.TSL;
 
 const RECIPROCAL_PI = 0.3183098861837907;
@@ -33,6 +33,8 @@ function createLightNodes(world) {
         envLightDir: shared(uniform(world.k3dEnvLightDir.value)),
         envLightColor: shared(uniform(world.k3dEnvLightColor.value)),
         envSurfaceBoost: shared(uniform(world.k3dEnvSurfaceBoost.value)),
+        // 0 while the environment is dark, as in simple: its terms are skipped, not summed as zeros
+        envOn: shared(uniform(0, 'int')),
     };
 
     // what three's WebGL light uniforms held: visible directional lights in scene order
@@ -61,6 +63,8 @@ function createLightNodes(world) {
 
         nodes.dirCount.value = count;
         nodes.envSurfaceBoost.value = world.k3dEnvSurfaceBoost.value;
+        nodes.envOn.value = (world.k3dEnvLightColor.value.lengthSq() > 0.0
+            || world.k3dEnvSH.value.some((band) => band.lengthSq() > 0.0)) ? 1 : 0;
     };
 
     return nodes;
@@ -122,10 +126,22 @@ const shIrradianceAt = (normal, sh) => {
         .add(c(8).mul(0.429043).mul(x.mul(x).sub(y.mul(y))));
 };
 
+// the environment's irradiance at a normal held in a var; inside a Fn
+const envIrradianceAt = (lights, normal) => {
+    const irradiance = vec3(0.0).toVar();
+
+    If(lights.envOn.equal(int(1)), () => {
+        irradiance.assign(shIrradianceAt(lights.envRotation.mul(normal), lights.envSH));
+    });
+
+    return irradiance;
+};
+
 module.exports = {
     MAX_DIR_LIGHTS,
     createLightNodes,
     brdfLambert,
     brdfGGX,
     shIrradianceAt,
+    envIrradianceAt,
 };

@@ -8,7 +8,7 @@ const {
     scaleToRange, colormapAt, depthFromViewZ, windowDepth, uniform,
 } = require('../helpers/nodes');
 const {
-    brdfLambert, brdfGGX, shIrradianceAt, MAX_DIR_LIGHTS,
+    brdfLambert, brdfGGX, envIrradianceAt, MAX_DIR_LIGHTS,
 } = require('../helpers/lightingNodes');
 
 const { TSL } = THREE;
@@ -136,15 +136,13 @@ function litSphere(K3D, imp, roughness, metalness) {
         const normal = TSL.vec3(imp.impostor, imp.normalizedDepth).toVar();
         const viewDir = TSL.normalize(TSL.vec3(imp.vMv.xy, imp.vMv.z.add(imp.depthOfFragment)).negate()).toVar();
         // normal * mat3(viewMatrix): view to world
-        const worldNormal = TSL.normalize(TSL.transpose(TSL.mat3(TSL.cameraViewMatrix)).mul(normal));
+        const worldNormal = TSL.normalize(TSL.transpose(TSL.mat3(TSL.cameraViewMatrix)).mul(normal)).toVar();
         const color = imp.vColor;
         const diffuseColor = color.rgb.mul(TSL.float(1.0).sub(metalness)).toVar();
         // a var: an expression shared by branches is built inside the first one only
         const rough = TSL.max(roughness, 0.0525).toVar();
         const specularColor = TSL.mix(TSL.vec3(0.04), color.rgb, metalness).toVar();
-        const irradiance = lights.ambient.add(
-            shIrradianceAt(lights.envRotation.mul(worldNormal), lights.envSH).mul(lights.envSurfaceBoost),
-        );
+        const irradiance = lights.ambient.add(envIrradianceAt(lights, worldNormal).mul(lights.envSurfaceBoost));
         const lambert = brdfLambert(diffuseColor).toVar();
         const diffuse = irradiance.mul(lambert).toVar();
         const specular = TSL.vec3(0.0).toVar();
@@ -170,13 +168,15 @@ function litSphere(K3D, imp, roughness, metalness) {
         }
 
         // advanced: the dominant directional light distilled from the environment's L1 band;
-        // zero in simple, where the GLSL compiled it out
-        const envDir = TSL.normalize(TSL.cameraViewMatrix.mul(TSL.vec4(lights.envLightDir, 0.0)).xyz).toVar();
-        const envIrradiance = lights.envLightColor.mul(lights.envSurfaceBoost)
-            .mul(TSL.clamp(TSL.dot(envDir, normal), 0.0, 1.0)).toVar();
+        // skipped in simple, where the GLSL compiled it out
+        TSL.If(lights.envOn.equal(1), () => {
+            const envDir = TSL.normalize(TSL.cameraViewMatrix.mul(TSL.vec4(lights.envLightDir, 0.0)).xyz).toVar();
+            const envIrradiance = lights.envLightColor.mul(lights.envSurfaceBoost)
+                .mul(TSL.clamp(TSL.dot(envDir, normal), 0.0, 1.0)).toVar();
 
-        diffuse.addAssign(envIrradiance.mul(lambert));
-        specular.addAssign(envIrradiance.mul(brdfGGX(envDir, viewDir, normal, specularColor, 1.0, rough)));
+            diffuse.addAssign(envIrradiance.mul(lambert));
+            specular.addAssign(envIrradiance.mul(brdfGGX(envDir, viewDir, normal, specularColor, 1.0, rough)));
+        });
 
         return diffuse.add(specular);
     })();
