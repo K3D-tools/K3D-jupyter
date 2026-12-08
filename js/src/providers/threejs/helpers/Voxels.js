@@ -6,11 +6,144 @@ const voxelMeshGenerator = require('../../../core/lib/helpers/voxelMeshGenerator
 const interactionsVoxels = require('../interactions/Voxels');
 const buffer = require('../../../core/lib/helpers/buffer');
 
-function getVoxelChunkObject(K3D, config, voxelSize, chunkStructure) {
+// voxels along an edge whose chunks share one outline mesh: the span of one regular chunk
+const OUTLINE_CELL = 96;
+
+function createOutlineMaterial(K3D, config, voxelSize) {
+    const lineWidth = new THREE.Matrix4().fromArray(config.model_matrix.data).getMaxScaleOnAxis()
+        / (Math.max(voxelSize.width, voxelSize.height, voxelSize.length) * 10);
+    const material = new MeshLine.MeshLineMaterial({
+        color: new THREE.Color(config.outlines_color),
+        opacity: 0.75 * config.opacity,
+        sizeAttenuation: true,
+        depthWrite: false,
+        transparent: true,
+        lineWidth,
+        resolution: new THREE.Vector2(K3D.getWorld().width, K3D.getWorld().height),
+        side: THREE.DoubleSide,
+    }, K3D);
+
+    material.userData = { outline: true };
+
+    return material;
+}
+
+// the outlines of every chunk in a cell as one mesh: a draw per chunk is what they cost
+function createOutlineBatches(K3D, config, object) {
+    const cells = new Map();
+    const dirty = new Set();
+    const material = createOutlineMaterial(K3D, config, object.voxelSize);
+    const dims = [object.voxelSize.width, object.voxelSize.height, object.voxelSize.length];
+
+    // a peeled layer keeps the nearest fragment; unsorted within a cell, only the depth test can
+    if (K3D.parameters.depthPeels > 0) {
+        material.depthWrite = true;
+    }
+
+    function drop(chunkObject) {
+        const cell = cells.get(chunkObject.outlineCell);
+
+        if (cell && cell.chunks.delete(chunkObject)) {
+            dirty.add(chunkObject.outlineCell);
+        }
+    }
+
+    return {
+        material,
+
+        set(chunkObject, outlines) {
+            const { offset } = chunkObject.voxel.chunk;
+            const index = [0, 1, 2].map((i) => Math.floor(offset[i] / OUTLINE_CELL));
+            const key = index.join(',');
+
+            if (!outlines || outlines.length === 0) {
+                drop(chunkObject);
+
+                return;
+            }
+
+            if (!cells.has(key)) {
+                cells.set(key, { index, chunks: new Map(), mesh: null });
+            }
+
+            // chunk space -> cell space
+            const shift = index.map((v, i) => (offset[i] - v * OUTLINE_CELL) / dims[i]);
+            const data = new Float32Array(outlines.length);
+
+            for (let i = 0; i < data.length; i += 3) {
+                data[i] = outlines[i] + shift[0];
+                data[i + 1] = outlines[i + 1] + shift[1];
+                data[i + 2] = outlines[i + 2] + shift[2];
+            }
+
+            chunkObject.outlineCell = key;
+            cells.get(key).chunks.set(chunkObject, data);
+            dirty.add(key);
+        },
+
+        remove: drop,
+
+        flush() {
+            dirty.forEach((key) => {
+                const cell = cells.get(key);
+                let length = 0;
+                let at = 0;
+
+                cell.chunks.forEach((data) => {
+                    length += data.length;
+                });
+
+                if (cell.mesh) {
+                    cell.mesh.geometry.dispose();
+                }
+
+                if (length === 0) {
+                    if (cell.mesh) {
+                        object.remove(cell.mesh);
+                    }
+
+                    cells.delete(key);
+
+                    return;
+                }
+
+                const merged = new Float32Array(length);
+                const line = new MeshLine.MeshLine();
+
+                cell.chunks.forEach((data) => {
+                    merged.set(data, at);
+                    at += data.length;
+                });
+
+                line.setGeometry(merged, true);
+                line.geometry.computeBoundingSphere();
+                line.geometry.computeBoundingBox();
+
+                if (cell.mesh) {
+                    cell.mesh.geometry = line.geometry;
+                } else {
+                    cell.mesh = new THREE.Mesh(line.geometry, material);
+                    cell.mesh.position.set(
+                        (cell.index[0] * OUTLINE_CELL) / dims[0],
+                        (cell.index[1] * OUTLINE_CELL) / dims[1],
+                        (cell.index[2] * OUTLINE_CELL) / dims[2],
+                    );
+                    cell.mesh.updateMatrix();
+                    object.add(cell.mesh);
+                    // the scene bounds are read before the next frame would update it
+                    cell.mesh.updateMatrixWorld(true);
+                }
+            });
+
+            dirty.clear();
+        },
+    };
+}
+
+function getVoxelChunkObject(K3D, config, voxelSize, mergedOutlines, chunkStructure) {
     const geometry = new THREE.BufferGeometry();
     const voxelsChunkObject = new THREE.Object3D();
     const MaterialConstructor = config.wireframe ? THREE.MeshBasicMaterial : THREE.MeshStandardMaterial;
-    let lineWidth;
     let line;
     let material;
 
@@ -62,22 +195,11 @@ function getVoxelChunkObject(K3D, config, voxelSize, chunkStructure) {
         material,
     ));
 
-    if (config.outlines && !config.wireframe) {
-        lineWidth = new THREE.Matrix4().fromArray(config.model_matrix.data).getMaxScaleOnAxis()
-            / (Math.max(voxelSize.width, voxelSize.height, voxelSize.length) * 10);
+    if (mergedOutlines) {
+        voxelsChunkObject.outlines = chunkStructure.outlines;
+    } else if (config.outlines && !config.wireframe) {
         line = new MeshLine.MeshLine();
-        material = new MeshLine.MeshLineMaterial({
-            color: new THREE.Color(config.outlines_color),
-            opacity: 0.75 * config.opacity,
-            sizeAttenuation: true,
-            depthWrite: false,
-            transparent: true,
-            lineWidth,
-            resolution: new THREE.Vector2(K3D.getWorld().width, K3D.getWorld().height),
-            side: THREE.DoubleSide,
-        }, K3D);
-
-        material.userData = { outline: true };
+        material = createOutlineMaterial(K3D, config, voxelSize);
 
         line.setGeometry(new Float32Array(chunkStructure.outlines), true);
         line.geometry.computeBoundingSphere();
@@ -118,8 +240,16 @@ function rebuildChunk(object, forRebuild) {
             if (geometry.attributes.position.count > 0) {
                 geometry.boundsTree = new threeMeshBVH.MeshBVH(geometry);
             }
+
+            if (object.outlineBatches) {
+                object.outlineBatches.set(mesh, newMesh.outlines);
+            }
         }
     });
+
+    if (object.outlineBatches) {
+        object.outlineBatches.flush();
+    }
 
     forRebuild.clear();
 }
@@ -140,6 +270,7 @@ module.exports = {
             const { colorsToFloat32Array } = buffer;
             let viewModelistenerId;
             let resizelistenerId;
+            let outlinesListenerId;
 
             config.opacity = typeof (config.opacity) !== 'undefined' ? config.opacity : 1.0;
             config.visible = typeof (config.visible) !== 'undefined' ? config.visible : true;
@@ -185,6 +316,13 @@ module.exports = {
 
             // the greedy mesher bakes opacity < 1.0 into the geometry itself
             object.userData.builtTransparent = config.opacity < 1.0;
+
+            // blended over transparent faces the outlines are sorted chunk by chunk, so they
+            // are merged only where their order cannot show: opaque faces, or peeled layers
+            if (config.outlines && !config.wireframe
+                && (config.opacity >= 1.0 || K3D.parameters.depthPeels > 0)) {
+                object.outlineBatches = createOutlineBatches(K3D, config, object);
+            }
             object.voxelsChunks = voxelsChunks;
             object.addChunk = function (chunk) {
                 const generate = voxelMeshGenerator.initializeGreedyVoxelMesh(
@@ -207,13 +345,19 @@ module.exports = {
                     chunkData = generate();
                 }
 
-                voxelChunkObject = getVoxelChunkObject(K3D, config, object.voxelSize, chunkData);
+                const merged = !!object.outlineBatches;
+
+                voxelChunkObject = getVoxelChunkObject(K3D, config, object.voxelSize, merged, chunkData);
 
                 voxelChunkObject.voxel = {
                     generate,
                     chunk,
-                    getVoxelChunkObject: getVoxelChunkObject.bind(this, K3D, config, object.voxelSize),
+                    getVoxelChunkObject: getVoxelChunkObject.bind(this, K3D, config, object.voxelSize, merged),
                 };
+
+                if (merged) {
+                    object.outlineBatches.set(voxelChunkObject, voxelChunkObject.outlines);
+                }
 
                 if (chunkData.vertices.length > 0) {
                     voxelChunkObject.children[0].geometry.boundsTree = new threeMeshBVH.MeshBVH(
@@ -259,7 +403,20 @@ module.exports = {
                     rollOverMesh.visible = false;
                 });
 
+                if (object.outlineBatches) {
+                    object.outlineBatches.flush();
+                    // edits remesh chunk by chunk: their cells are rebuilt once, before the frame
+                    outlinesListenerId = K3D.on(K3D.events.BEFORE_RENDER, object.outlineBatches.flush);
+                }
+
                 resizelistenerId = K3D.on(K3D.events.RESIZED, () => {
+                    if (object.outlineBatches) {
+                        const { resolution } = object.outlineBatches.material.uniforms;
+
+                        resolution.value.x = K3D.getWorld().width;
+                        resolution.value.y = K3D.getWorld().height;
+                    }
+
                     object.children.forEach((obj) => {
                         if (obj.children[1]) {
                             // update outlines
@@ -272,6 +429,10 @@ module.exports = {
                 object.onRemove = function () {
                     K3D.off(K3D.events.VIEW_MODE_CHANGE, viewModelistenerId);
                     K3D.off(K3D.events.RESIZED, resizelistenerId);
+
+                    if (outlinesListenerId !== undefined) {
+                        K3D.off(K3D.events.BEFORE_RENDER, outlinesListenerId);
+                    }
                 };
 
                 resolve(object);
