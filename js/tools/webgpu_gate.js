@@ -55,10 +55,11 @@ const ALLOWED = {
 const problems = [];
 
 function walk(dir) {
-    fs.readdirSync(dir).forEach((f) => {
-        const p = path.join(dir, f);
+    // the entry's kind comes with the listing: a separate stat before the read is a check-then-use race
+    fs.readdirSync(dir, { withFileTypes: true }).forEach((entry) => {
+        const p = path.join(dir, entry.name);
 
-        if (fs.statSync(p).isDirectory()) {
+        if (entry.isDirectory()) {
             walk(p);
             return;
         }
