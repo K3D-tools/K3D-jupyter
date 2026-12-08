@@ -1,4 +1,5 @@
 const objectsGUIprovider = require('../../../core/lib/objectsGUIprovider');
+const alignAxesCamera = require('./alignAxesCamera');
 
 module.exports = function (THREE) {
     THREE.SliceControls = function (object, domElement, K3D) {
@@ -300,6 +301,11 @@ module.exports = function (THREE) {
             _this.object.up.copy(up.clone().normalize());
             _this.target.copy(slicePosition);
             _this.object.lookAt(_this.target);
+
+            // the camera moves here without a change event, which is what the gizmo otherwise follows
+            if (K3D.getWorld().controls === _this) {
+                alignAxesCamera(K3D.getWorld(), K3D);
+            }
 
             // update slice?
             const newSlice = new THREE.Vector3();
