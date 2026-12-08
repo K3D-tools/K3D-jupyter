@@ -10,6 +10,7 @@ import inspect
 import unittest
 
 import numpy as np
+from traitlets import TraitError
 
 import k3d
 from k3d._widget import K3DAnyWidget
@@ -108,7 +109,7 @@ class TestPlotFactory(unittest.TestCase):
         self.assertEqual("auto", k3d.plot().backend)
         self.assertEqual("webgl2", k3d.plot(backend="webgl2").backend)
 
-        with self.assertRaises(Exception):
+        with self.assertRaises(TraitError):
             k3d.plot(backend="webgl")
 
     def test_values_arrive(self):
