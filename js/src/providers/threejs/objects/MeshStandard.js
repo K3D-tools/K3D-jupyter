@@ -9,6 +9,10 @@ const { guardIndices } = require('../helpers/Fn');
 const { scaleToColorRange } = require('../helpers/Fn');
 const { baseColor } = require('../helpers/Fn');
 const buffer = require('../../../core/lib/helpers/buffer');
+const { colormapAt, uniform } = require('../helpers/nodes');
+const { GlassMaterial } = require('../helpers/glass');
+
+const { TSL } = THREE;
 
 const maximumSlicePlanes = 8;
 
@@ -166,30 +170,13 @@ function injectColorMap(material, geometry, colorMap, colorRange, values, opacit
     texture.needsUpdate = true;
     geometry.setAttribute('k3dColorMapValue', new THREE.BufferAttribute(scaled, 1));
 
-    const uniform = { value: texture };
-    const previous = material.onBeforeCompile;
+    const colormap = TSL.texture(texture);
 
-    material.userData.k3dColorMap = uniform;
-    material.onBeforeCompile = function (shader, renderer) {
-        shader.uniforms.k3dColorMap = uniform;
-        shader.vertexShader = `attribute float k3dColorMapValue;\nvarying float vK3dColorMapValue;\n${
-            shader.vertexShader.replace(
-                '#include <begin_vertex>',
-                '#include <begin_vertex>\nvK3dColorMapValue = k3dColorMapValue;',
-            )}`;
-        shader.fragmentShader = `uniform sampler2D k3dColorMap;\nvarying float vK3dColorMapValue;\n${
-            shader.fragmentShader.replace(
-                '#include <map_fragment>',
-                '#include <map_fragment>\n'
-                + 'diffuseColor *= texture2D(k3dColorMap, vec2(vK3dColorMapValue, 0.5));',
-            )}`;
-
-        if (previous && previous !== THREE.Material.prototype.onBeforeCompile) {
-            previous.call(this, shader, renderer);
-        }
-    };
-    // three keys programs by onBeforeCompile.toString(), the same text for every closure
-    material.customProgramCacheKey = () => `k3dColorMap:${material.userData.k3dPeelDepthOut ? 1 : 0}`;
+    material.userData.k3dColorMap = colormap;
+    // after the image map, before the vertex colours - where map_fragment had it
+    material.colorNode = TSL.vec4(TSL.materialColor).mul(
+        colormapAt(colormap, TSL.attribute('k3dColorMapValue', 'float')),
+    );
 }
 
 // per-vertex colour and alpha as one attribute; 'opaque' ignores the alpha
@@ -220,6 +207,87 @@ function vertexColors(config, count) {
     return new THREE.BufferAttribute(rgba, 4);
 }
 
+// The section outline: each triangle that straddles a plane becomes the segment where it crosses
+// it; the others collapse and are discarded. Planes are in the mesh's local space.
+function createSliceMaterial(config, modelMatrix) {
+    const planes = getSlicePlanesUniform(config.slice_planes, modelMatrix);
+    const planesNode = TSL.uniformArray(planes, 'vec4');
+    const countNode = uniform(Math.min(config.slice_planes.length, maximumSlicePlanes), 'int');
+    const diffuse = uniform(new THREE.Color(config.color));
+    const opacity = uniform(config.opacity);
+    const visible = TSL.varyingProperty('float', 'vK3dSliceVisible');
+    const next1 = TSL.attribute('next1', 'vec3');
+    const next2 = TSL.attribute('next2', 'vec3');
+    const material = new THREE.MeshBasicNodeMaterial();
+
+    // one pass even when transparent and double-sided, as the ShaderMaterial of 3.2 drew it
+    material.forceSinglePass = true;
+
+    const intersectPlane = (p1, p2, p) => {
+        const distance1 = TSL.abs(TSL.dot(p1, p.xyz).add(p.w));
+        const distance2 = TSL.abs(TSL.dot(p2, p.xyz).add(p.w));
+
+        return p1.add(p2.sub(p1).mul(distance1).div(distance1.add(distance2)));
+    };
+
+    material.vertexNode = TSL.Fn(() => {
+        const position = TSL.positionGeometry.toVar();
+        const result = TSL.vec4(0.0).toVar();
+
+        visible.assign(0.0);
+
+        TSL.Loop({
+            start: 0, end: countNode, type: 'int', condition: '<',
+        }, ({ i }) => {
+            const plane = planesNode.element(i);
+            const side1 = TSL.dot(position.negate(), plane.xyz).greaterThan(plane.w);
+            const side2 = TSL.dot(next1.negate(), plane.xyz).greaterThan(plane.w);
+            const side3 = TSL.dot(next2.negate(), plane.xyz).greaterThan(plane.w);
+            const allSame = side1.and(side2).and(side3).or(side1.not().and(side2.not()).and(side3.not()));
+
+            TSL.If(allSame.not(), () => {
+                TSL.If(side1.notEqual(side2), () => {
+                    position.assign(intersectPlane(position, next1, plane));
+                });
+
+                TSL.If(side1.notEqual(side3), () => {
+                    position.assign(intersectPlane(position, next2, plane));
+                });
+
+                visible.assign(1.0);
+                result.assign(TSL.cameraProjectionMatrix.mul(TSL.modelViewMatrix).mul(TSL.vec4(position, 1.0)));
+                TSL.Break();
+            });
+        });
+
+        return result;
+    })();
+
+    material.colorNode = diffuse;
+    material.opacityNode = opacity;
+    material.maskNode = visible.notEqual(0.0);
+    material.depthWrite = config.opacity === 1.0;
+    material.transparent = config.opacity !== 1.0;
+    material.userData.k3dCustomShader = true;
+
+    // the contract update() writes to
+    material.uniforms = {
+        slicePlanes: {
+            get value() {
+                return planesNode.array;
+            },
+            set value(v) {
+                v.forEach((p, i) => planesNode.array[i].copy(p));
+            },
+        },
+        slicePlanesCount: countNode,
+        diffuse,
+        opacity,
+    };
+
+    return material;
+}
+
 function create(config, K3D) {
     config.color = typeof (config.color) !== 'undefined' ? config.color
         : baseColor(config, ['colors', 'attribute', 'triangles_attribute', 'texture'], 255);
@@ -240,7 +308,7 @@ function create(config, K3D) {
     const modelMatrix = new THREE.Matrix4();
     const transmissive = (config.transmission || 0) > 0;
     // transmission, ior and volume exist on the physical material only
-    let MaterialConstructor = transmissive ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
+    let MaterialConstructor = transmissive ? GlassMaterial.bind(null, K3D) : THREE.MeshStandardMaterial;
 
     if (config.wireframe) {
         MaterialConstructor = THREE.MeshBasicMaterial;
@@ -312,7 +380,7 @@ function create(config, K3D) {
 
     if (K3D.parameters.depthPeels !== 0) {
         material.blending = THREE.NoBlending;
-        material.onBeforeCompile = K3D.colorOnBeforeCompile;
+        K3D.peelMaterial(material);
         material.userData.k3dPeelDepthOut = true;
     }
 
@@ -429,36 +497,11 @@ function create(config, K3D) {
             geometry.setAttribute('next2', new THREE.BufferAttribute(next2, 3));
             geometry.setAttribute('position', new THREE.BufferAttribute(lines, 3));
 
-            const sliceMaterial = new THREE.ShaderMaterial({
-                uniforms: THREE.UniformsUtils.merge([
-                    THREE.UniformsLib.lights,
-                    THREE.UniformsLib.common,
-                    {
-                        slicePlanes: {
-                            value: getSlicePlanesUniform(config.slice_planes, modelMatrix),
-                        },
-                        diffuse: {
-                            value: new THREE.Color(config.color),
-                        },
-                        slicePlanesCount: {
-                            value: Math.min(config.slice_planes.length, maximumSlicePlanes),
-                        },
-                        opacity: {
-                            value: config.opacity,
-                        },
-                    },
-                ]),
-                defines: {
-                    MAXIMUM_SLICE_PLANES: maximumSlicePlanes,
-                },
-                color: config.color,
-                vertexShader: require('./shaders/MeshStandardSlice.vertex.glsl'),
-                fragmentShader: require('./shaders/MeshStandardSlice.fragment.glsl'),
-                depthWrite: config.opacity === 1.0,
-                transparent: config.opacity !== 1.0,
-                lights: true,
-                clipping: true,
-            });
+            const sliceMaterial = createSliceMaterial(config, modelMatrix);
+
+            if (K3D.parameters.depthPeels !== 0) {
+                K3D.peelMaterial(sliceMaterial);
+            }
 
             object = new THREE.LineSegments(geometry, sliceMaterial);
             object.renderOrder = 10;

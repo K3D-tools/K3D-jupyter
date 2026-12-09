@@ -6,6 +6,8 @@
 // https://msdn.microsoft.com/en-us/library/windows/desktop/ff476218%28v=vs.85%29.aspx?f=255&MSPPError=-2147217396
 
 const THREE = require('three');
+const { readTarget } = require('./gpu');
+const { createAccumulate } = require('../initializers/passes/blit');
 
 const JitterVectors = [
     [
@@ -58,162 +60,129 @@ function unpremultiply(image) {
     return image;
 }
 
+// straight-alpha bytes, rows top-down, from a premultiplied float accumulation
 function getArrayFromRenderTarget(renderer, rt) {
-    const array = new Float32Array(rt.width * rt.height * 4);
-    const image = new Uint8ClampedArray(rt.width * rt.height * 4);
-    let i;
+    return readTarget(renderer, rt).then((array) => {
+        const image = new Uint8ClampedArray(rt.width * rt.height * 4);
 
-    renderer.readRenderTargetPixels(rt, 0, 0, rt.width, rt.height, array);
+        for (let i = 0; i < array.length; i += 4) {
+            const a = array[i + 3];
+            const scale = a > 0.0 ? 1.0 / a : 0.0;
 
-    for (i = 0; i < array.length; i += 4) {
-        const a = array[i + 3];
-        const scale = a > 0.0 ? 1.0 / a : 0.0;
+            image[i] = Math.floor(array[i] * scale * 256.0);
+            image[i + 1] = Math.floor(array[i + 1] * scale * 256.0);
+            image[i + 2] = Math.floor(array[i + 2] * scale * 256.0);
+            image[i + 3] = Math.floor(a * 256.0);
+        }
 
-        image[i] = Math.floor(array[i] * scale * 256.0);
-        image[i + 1] = Math.floor(array[i + 1] * scale * 256.0);
-        image[i + 2] = Math.floor(array[i + 2] * scale * 256.0);
-        image[i + 3] = Math.floor(a * 256.0);
-    }
-
-    return image;
+        return image;
+    });
 }
 
 module.exports = function (renderer, scene, camera, rt, fullWidth, fullHeight, chunkHeights, sampleLevel, render) {
-    return new Promise((resolve) => {
-        const jitterOffsets = JitterVectors[Math.max(0, Math.min(sampleLevel, 5))];
-        const { autoClear } = renderer;
-        const copyShader = THREE.CopyShader;
-        const copyUniforms = THREE.UniformsUtils.clone(copyShader.uniforms);
-        const copyMaterial = new THREE.ShaderMaterial({
-            uniforms: copyUniforms,
-            vertexShader: copyShader.vertexShader,
-            fragmentShader: copyShader.fragmentShader,
-            premultipliedAlpha: true,
-            transparent: true,
-            blending: THREE.AdditiveBlending,
-            depthTest: false,
-            depthWrite: false,
-        });
-        const sampleRenderTarget = new THREE.WebGLRenderTarget(rt.width, rt.height, {
-            minFilter: THREE.LinearFilter,
-            magFilter: THREE.LinearFilter,
-            format: THREE.RGBAFormat,
-            stencilBuffer: true,
-        });
+    const jitterOffsets = JitterVectors[Math.max(0, Math.min(sampleLevel, 5))];
+    const { autoClear } = renderer;
+    const accumulate = createAccumulate();
+    const sampleRenderTarget = new THREE.RenderTarget(rt.width, rt.height, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat,
+        stencilBuffer: true,
+    });
 
-        const camera2 = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-        const scene2 = new THREE.Scene();
-        const quad2 = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), copyMaterial);
+    renderer.autoClear = false;
 
-        quad2.frustumCulled = false;
-        scene2.add(quad2);
+    const oldClearColor = new THREE.Color();
+    renderer.getClearColor(oldClearColor);
 
-        renderer.autoClear = false;
+    const oldClearAlpha = renderer.getClearAlpha();
 
-        let oldClearColor = new THREE.Color();
-        renderer.getClearColor(oldClearColor);
-        oldClearColor = oldClearColor.getHex();
+    const baseSampleWeight = 1.0 / jitterOffsets.length;
+    const roundingRange = 1 / 32;
 
-        const oldClearAlpha = renderer.getClearAlpha();
+    accumulate.source.value = sampleRenderTarget.texture;
 
-        const baseSampleWeight = 1.0 / jitterOffsets.length;
-        const roundingRange = 1 / 32;
+    // clear() ignores the scissor on WebGPU, so the accumulator is cleared once, not per chunk
+    renderer.setRenderTarget(rt);
+    renderer.setClearColor(0x000000, 0.0);
+    renderer.clear();
 
-        copyUniforms.tDiffuse.value = sampleRenderTarget.texture;
+    let p = Promise.resolve();
 
-        let p = Promise.resolve();
+    // Every chunk is rendered through the SAME projection an unchunked render uses, and is
+    // selected by scissor instead: a per-chunk sub-frustum is a different projection matrix,
+    // and float32 rasterisation then rounds a fraction of vertical positions onto a different
+    // subpixel, so the strips did not reassemble into the image a single pass draws. The
+    // targets carry both the rect (rows from the top) and the test.
+    chunkHeights.forEach((c, chunkIndex) => {
+        p = p.then(() => {
+            const { width } = rt;
+            const height = c[1];
+            // one chunk covers the target: the test would be a per-fragment no-op
+            const chunked = chunkHeights.length > 1;
 
-        // Every chunk is rendered through the SAME projection an unchunked render uses, and
-        // is selected by scissor instead. A per-chunk sub-frustum is a different projection
-        // matrix - setViewOffset with a chunk height scales y by fullHeight/chunkHeight - and
-        // float32 rasterisation then rounds a fraction of vertical positions onto a different
-        // 1/256 subpixel, so the strips did not reassemble into the image a single pass draws.
-        // Scissor changes nothing a fragment can observe: same matrix, same viewport, same
-        // gl_FragCoord, fragments outside the rect discarded. The render targets carry the
-        // rect rather than the renderer, because setRenderTarget copies scissor state off the
-        // target it binds (three.module.js) and would undo it on every pass.
-        chunkHeights.forEach((c, chunkIndex) => {
-            p = p.then(() => {
-                const { width } = rt;
-                const height = c[1];
-                // readback and scissor are both bottom-up; c[0] counts from the top
-                const bottom = fullHeight - c[0] - height;
-
-                // one chunk covers the target, so the rect is the whole of it and the test is
-                // semantically a no-op - but only semantically: a software rasteriser pays for
-                // it per fragment, which is every pixel of every jitter pass
-                const chunked = chunkHeights.length > 1;
-
-                [rt, sampleRenderTarget].forEach((target) => {
-                    target.scissor.set(0, bottom, width, height);
-                    target.scissorTest = chunked;
-                });
-
-                for (let i = 0; i < jitterOffsets.length; i++) {
-                    const jitterOffset = jitterOffsets[i];
-
-                    camera.setViewOffset(
-                        fullWidth,
-                        fullHeight,
-                        jitterOffset[0] * 0.0625,
-                        jitterOffset[1] * 0.0625, // 0.0625 = 1 / 16
-                        width,
-                        fullHeight,
-                    );
-
-                    let sampleWeight = baseSampleWeight;
-                    const uniformCenteredDistribution = (-0.5 + (i + 0.5) / jitterOffsets.length);
-                    sampleWeight += roundingRange * uniformCenteredDistribution;
-
-                    copyUniforms.opacity.value = sampleWeight;
-
-                    renderer.setClearColor(0x000000, 0);
-                    renderer.setRenderTarget(sampleRenderTarget);
-                    renderer.clear();
-                    render(scene, camera, sampleRenderTarget);
-
-                    renderer.setRenderTarget(rt);
-
-                    if (i === 0) {
-                        renderer.setClearColor(0x000000, 0.0);
-                        renderer.clear();
-                    }
-
-                    renderer.render(scene2, camera2);
-                }
-
-                [rt, sampleRenderTarget].forEach((target) => {
-                    target.scissorTest = false;
-                });
+            // three r187 takes the test from the bound target; the renderer's flag is the canvas's
+            [rt, sampleRenderTarget].forEach((target) => {
+                target.scissor.set(0, c[0], width, height);
+                target.scissorTest = chunked;
             });
 
-            // one macrotask instead of a fixed 100 ms, matching the interactive path, and
-            // none at all after the last chunk - nothing follows it but the readback
-            if (chunkIndex < chunkHeights.length - 1) {
-                p = p.then(() => new Promise((chunkResolve) => {
-                    setTimeout(chunkResolve, 0);
-                }));
+            for (let i = 0; i < jitterOffsets.length; i++) {
+                const jitterOffset = jitterOffsets[i];
+
+                camera.setViewOffset(
+                    fullWidth,
+                    fullHeight,
+                    jitterOffset[0] * 0.0625,
+                    jitterOffset[1] * 0.0625, // 0.0625 = 1 / 16
+                    width,
+                    fullHeight,
+                );
+
+                let sampleWeight = baseSampleWeight;
+                const uniformCenteredDistribution = (-0.5 + (i + 0.5) / jitterOffsets.length);
+                sampleWeight += roundingRange * uniformCenteredDistribution;
+
+                accumulate.weight.value = sampleWeight;
+
+                renderer.setClearColor(0x000000, 0);
+                renderer.setRenderTarget(sampleRenderTarget);
+                renderer.clear();
+                render(scene, camera, sampleRenderTarget);
+
+                renderer.setRenderTarget(rt);
+                accumulate.quad.render(renderer);
             }
+
+            [rt, sampleRenderTarget].forEach((target) => {
+                target.scissor.set(0, 0, target.width, target.height);
+                target.scissorTest = false;
+            });
         });
 
-        p = p.then(() => {
-            if (camera.clearViewOffset) {
-                camera.clearViewOffset();
-            }
+        // one macrotask between chunks, none after the last - nothing follows it but the readback
+        if (chunkIndex < chunkHeights.length - 1) {
+            p = p.then(() => new Promise((chunkResolve) => {
+                setTimeout(chunkResolve, 0);
+            }));
+        }
+    });
 
-            renderer.autoClear = autoClear;
-            renderer.setClearColor(oldClearColor, oldClearAlpha);
+    return p.then(() => {
+        if (camera.clearViewOffset) {
+            camera.clearViewOffset();
+        }
 
-            // one readback of the whole target: each chunk was scissored into its own rows
-            // of it, so there is nothing left to reassemble
-            const image = getArrayFromRenderTarget(renderer, rt);
+        renderer.autoClear = autoClear;
+        renderer.setClearColor(oldClearColor, oldClearAlpha);
 
-            sampleRenderTarget.dispose();
-            copyMaterial.dispose();
-            quad2.geometry.dispose();
+        // one readback of the whole target: each chunk was scissored into its own rows of it
+        return getArrayFromRenderTarget(renderer, rt);
+    }).then((image) => {
+        sampleRenderTarget.dispose();
+        accumulate.quad.material.dispose();
 
-            resolve(image);
-        });
+        return image;
     });
 };
 

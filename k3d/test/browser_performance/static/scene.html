@@ -42,6 +42,124 @@
         );
     });
 
+    // the same count on WebGPU, where a draw is recorded into a pass or a bundle
+    ['GPURenderPassEncoder', 'GPURenderBundleEncoder'].forEach(function (name) {
+        if (typeof window[name] === 'undefined') {
+            return;
+        }
+
+        var proto = window[name].prototype;
+
+        ['draw', 'drawIndexed', 'drawIndirect', 'drawIndexedIndirect'].forEach(function (method) {
+            if (typeof proto[method] !== 'function') {
+                return;
+            }
+
+            var original = proto[method];
+
+            proto[method] = function () {
+                window.__gl.draws += 1;
+                window.__gl.drew = true;
+
+                return original.apply(this, arguments);
+            };
+        });
+    });
+
+    // One face for three renderers: WebGLRenderer (up to 3.2), and WebGPURenderer on either of
+    // its backends. A WebGPU device has no synchronous readback, so sync() is a promise everywhere.
+    function gpuOf(world) {
+        var renderer = world.renderer;
+        var backend = renderer.backend || null;
+        var device = (backend && backend.device) || null;
+        var modern = !!renderer.isWebGPURenderer;
+        var gl = device ? null : ((backend && backend.gl) || renderer.getContext());
+        var canvas = renderer.domElement;
+        var pixel = new Uint8Array(4);
+        var scratch = null;
+
+        function width() {
+            return modern ? canvas.width : gl.drawingBufferWidth;
+        }
+
+        function height() {
+            return modern ? canvas.height : gl.drawingBufferHeight;
+        }
+
+        return {
+            backend: device ? 'webgpu' : (modern ? 'webgl2' : 'webgl'),
+            width: width,
+            height: height,
+
+            // makes the GPU catch up with everything queued so far
+            sync: function () {
+                if (device) {
+                    return device.queue.onSubmittedWorkDone();
+                }
+
+                gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+
+                return Promise.resolve();
+            },
+
+            // RGBA of the whole frame. Rows run top-down on the new renderer and bottom-up on
+            // the old one, which only a cross-bundle comparison would notice, and none is made.
+            pixels: function () {
+                var w = width();
+                var h = height();
+
+                if (!modern) {
+                    var out = new Uint8Array(w * h * 4);
+
+                    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, out);
+
+                    return Promise.resolve(out);
+                }
+
+                // the canvas holds a frame only until it is composited, so it is copied in the
+                // continuation of the render that drew it, before the task ends
+                return Promise.resolve(world.render(true)).then(function () {
+                    if (scratch === null || scratch.width !== w || scratch.height !== h) {
+                        scratch = document.createElement('canvas');
+                        scratch.width = w;
+                        scratch.height = h;
+                    }
+
+                    var context = scratch.getContext('2d', { willReadFrequently: true });
+
+                    context.clearRect(0, 0, w, h);
+                    context.drawImage(canvas, 0, 0);
+
+                    return context.getImageData(0, 0, w, h).data;
+                });
+            },
+
+            diagnostics: function (instance) {
+                if (!modern) {
+                    var info = gl.getExtension('WEBGL_debug_renderer_info');
+
+                    return {
+                        samples: gl.getParameter(gl.SAMPLES),
+                        mediumFloatPrecision: gl.getShaderPrecisionFormat(
+                            gl.FRAGMENT_SHADER, gl.MEDIUM_FLOAT).precision,
+                        renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null,
+                    };
+                }
+
+                var gpuInfo = instance.gpuInfo || {};
+                // MSAA lives on k3d's frame target, the canvas only receives a copy
+                var target = typeof world.frameTarget === 'function' ? world.frameTarget() : null;
+
+                return {
+                    samples: target ? target.samples : null,
+                    mediumFloatPrecision: gl ? gl.getShaderPrecisionFormat(
+                        gl.FRAGMENT_SHADER, gl.MEDIUM_FLOAT).precision : null,
+                    renderer: gpuInfo.unmaskedRenderer || gpuInfo.renderer || null,
+                };
+            },
+        };
+    }
+
     var params = new URLSearchParams(window.location.search);
 
     var bundleMatch = /^[A-Za-z0-9._-]+$/.exec(params.get('bundle') || 'local');
@@ -465,7 +583,9 @@
 
     window.__coverage = function () {
         var world = window.K3D.getWorld();
-        var gl = world.renderer.getContext();
+        var gpu = gpuOf(world);
+        var w = gpu.width();
+        var h = gpu.height();
 
         return Promise.resolve(world.render(true))
             .then(function () {
@@ -473,13 +593,8 @@
                 // fires there and this would hang. The measurement below does need real frames.
                 return new Promise(function (resolve) { setTimeout(resolve, 30); });
             })
-            .then(function () {
-                var w = gl.drawingBufferWidth;
-                var h = gl.drawingBufferHeight;
-                var pixels = new Uint8Array(w * h * 4);
-
-                gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-
+            .then(function () { return gpu.pixels(); })
+            .then(function (pixels) {
                 var covered = 0;
                 var image = 0;
 
@@ -646,12 +761,7 @@
     // one-pixel readback, divide. Works in a window getting no frames at all.
     window.__probe = function () {
         var world = window.K3D.getWorld();
-        var gl = world.renderer.getContext();
-        var pixel = new Uint8Array(4);
-
-        function sync() {
-            gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-        }
+        var gpu = gpuOf(world);
 
         // The probe sweeps the camera as the measurement does: a still one prices a raymarched
         // volume at whatever that single angle costs.
@@ -674,18 +784,14 @@
         function timed(count) {
             var started = performance.now();
 
-            return renders(count).then(function () {
-                sync();
-
+            return renders(count).then(gpu.sync).then(function () {
                 return (performance.now() - started) / count;
             });
         }
 
         restoreCamera();
 
-        return Promise.resolve(world.render(true)).then(function () {
-            sync();
-
+        return Promise.resolve(world.render(true)).then(gpu.sync).then(function () {
             // Calibrate, then run batches long enough to amortise the readback. The calibration batch
             // is warm-up and the MEDIAN of the rest is returned: one batch is not a measurement.
             return timed(CONFIG.probeReps).then(function (rough) {
@@ -729,7 +835,7 @@
     // empty frame - workMs = T - F is the object.
     window.__run = function () {
         var world = window.K3D.getWorld();
-        var gl = world.renderer.getContext();
+        var gpu = gpuOf(world);
         var stats = window.__geometryStats();
         var row = {
             scene: CONFIG.scene,
@@ -746,8 +852,9 @@
             geometriesAt1: stats.geometries,
             duplicate: CONFIG.duplicate,
             menu: window.__state.menu,
-            bufferW: gl.drawingBufferWidth,
-            bufferH: gl.drawingBufferHeight,
+            bufferW: gpu.width(),
+            bufferH: gpu.height(),
+            backend: gpu.backend,
             loadMs: window.__state.loadMs,
             bundleMs: window.__state.bundleMs,
             fetchMs: window.__state.fetchMs,
@@ -1027,6 +1134,8 @@
                         Promise.resolve(new lib.CreateK3DAndLoadBinarySnapshot(blob, stage))
                             .then(function (instance) {
                                 window.K3D = instance;
+                                // now, before the loader's deferred setCamera puts the snapshot's own camera back
+                                rememberCamera();
                                 window.__state.loadMs = performance.now() - started;
                                 window.__state.createMs = window.__state.loadMs;
                                 resolve(instance);
@@ -1038,8 +1147,18 @@
             });
         })
         .then(function (instance) {
+            // the new renderer has no device until init() settles, and the snapshot does not wait
+            return Promise.resolve(instance.getWorld().ready).then(function () {
+                // the loader applies the snapshot's camera 10 ms after it resolves: let it land, then undo it
+                return new Promise(function (resolve) { setTimeout(resolve, 50); });
+            }).then(function () {
+                restoreCamera();
+
+                return instance;
+            });
+        })
+        .then(function (instance) {
             var world = instance.getWorld();
-            var gl = world.renderer.getContext();
 
             // k3d follows the display, and a HiDPI screen would silently double the buffer - the
             // whole point of this harness is that the load does not depend on the machine
@@ -1068,22 +1187,21 @@
             window.__state.menu = CONFIG.menu ? 'kept' : hideMenu(instance);
             window.__state.menuTurnedOff = window.__state.menu === 'off';
 
-            rememberCamera();
             window.__state.phase = 'ready';
+
+            var gpu = gpuOf(world);
+            var gpuDiagnostics = gpu.diagnostics(instance);
+
             window.__state.diagnostics = {
                 objects: Object.keys(world.ObjectsListJson).length,
-                drawingBuffer: [gl.drawingBufferWidth, gl.drawingBufferHeight],
+                drawingBuffer: [gpu.width(), gpu.height()],
                 requested: [CONFIG.width, CONFIG.height],
                 pixelRatio: world.renderer.getPixelRatio(),
                 devicePixelRatio: window.devicePixelRatio,
-                samples: gl.getParameter(gl.SAMPLES),
-                mediumFloatPrecision: gl.getShaderPrecisionFormat(
-                    gl.FRAGMENT_SHADER, gl.MEDIUM_FLOAT).precision,
-                renderer: (function () {
-                    var info = gl.getExtension('WEBGL_debug_renderer_info');
-
-                    return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null;
-                })(),
+                backend: gpu.backend,
+                samples: gpuDiagnostics.samples,
+                mediumFloatPrecision: gpuDiagnostics.mediumFloatPrecision,
+                renderer: gpuDiagnostics.renderer,
                 rendererMode: instance.parameters.renderer || null,
             };
 

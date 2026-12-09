@@ -22,6 +22,7 @@ _PLOT_PARAMS = (
     ("labelColor", "label_color"),
     ("antialias", "antialias"),
     ("logarithmicDepthBuffer", "logarithmic_depth_buffer"),
+    ("backend", "backend"),
     ("screenshotScale", "screenshot_scale"),
     ("clearColor", "background_color"),
     ("clippingPlanes", "clipping_planes"),

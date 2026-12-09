@@ -3,12 +3,10 @@ const THREE = require('three');
 // K3D composites its own render targets, so three's sRGB output (on by default since r152) would
 // cover only part of the pipeline.
 THREE.ColorManagement.enabled = false;
-THREE.ShaderChunk.k3d_color_range = require('./objects/shaders/chunks/colorRange.glsl');
 
 const threeMeshBVH = require('three-mesh-bvh');
 
 require('./helpers/THREE.STLLoader')(THREE);
-require('./helpers/THREE.CopyShader')(THREE);
 require('./helpers/THREE.TrackballControls')(THREE);
 require('./helpers/THREE.SliceControls')(THREE);
 require('./helpers/THREE.VolumeSidesControls')(THREE);

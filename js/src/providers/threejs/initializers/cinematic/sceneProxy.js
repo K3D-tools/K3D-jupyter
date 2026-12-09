@@ -2,10 +2,10 @@
 // the path tracer. K3DObjects is the source of truth and is never modified.
 const THREE = require('three');
 const { mergeGeometries, mergeVertices } = require('three/examples/jsm/utils/BufferGeometryUtils');
-const { FogVolumeMaterial } = require('three-gpu-pathtracer');
 const streamLine = require('../../helpers/Streamline');
 const Fn = require('../../helpers/Fn');
 const buffer = require('../../../../core/lib/helpers/buffer');
+const { createMediumOwner } = require('./medium');
 const colorMapHelper = require('../../../../core/lib/helpers/colorMap');
 const timeSeries = require('../../../../core/lib/timeSeries');
 
@@ -73,11 +73,11 @@ function trilinearSampler(data, shape) {
 }
 
 // the path tracer requires identical wrap/filter flags on every texture in the scene
+// the wrap modes stay: the tracer's atlas applies them per texture, and a glTF that repeats
+// its map (BoxTextured: u in 5..6) clamped to one edge texel otherwise
 function normalizeTexture(texture) {
     const clone = texture.clone();
 
-    clone.wrapS = THREE.ClampToEdgeWrapping;
-    clone.wrapT = THREE.ClampToEdgeWrapping;
     clone.minFilter = THREE.LinearFilter;
     clone.magFilter = THREE.LinearFilter;
     clone.generateMipmaps = false;
@@ -166,11 +166,58 @@ function bakeInjectedColorMap(geometry, json) {
     return baked;
 }
 
+// every buffer shared but the index, which the BVH build sorts, and without a bounds tree
+function tracerOwnGeometry(source) {
+    const geometry = new THREE.BufferGeometry();
+
+    if (source.index) {
+        geometry.setIndex(new THREE.BufferAttribute(source.index.array.slice(), 1));
+    }
+
+    Object.keys(source.attributes).forEach((name) => {
+        geometry.setAttribute(name, source.attributes[name]);
+    });
+    source.groups.forEach((group) => {
+        geometry.addGroup(group.start, group.count, group.materialIndex);
+    });
+    geometry.setDrawRange(source.drawRange.start, source.drawRange.count);
+
+    if (source.boundingBox) {
+        geometry.boundingBox = source.boundingBox.clone();
+    }
+
+    if (source.boundingSphere) {
+        geometry.boundingSphere = source.boundingSphere.clone();
+    }
+
+    return geometry;
+}
+
+// The wavefront tracer never finishes a sample over an empty TLAS: its rounds run and no pixel
+// is ever counted. A scene of labels alone, or text, is traced against one triangle of zero area.
+function emptySceneAnchor() {
+    const geometry = new THREE.BufferGeometry();
+
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), 3));
+    // the attribute set every proxy carries (MERGE_ATTRIBUTES): the kernels are compiled
+    // against the union over the scene, and the medium hooks read these fields
+    geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(12).fill(1.0), 4));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(6), 2));
+
+    return new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
+}
+
 function buildPassthrough(sourceObj, json) {
     const group = new THREE.Group();
 
     sourceObj.traverse((obj) => {
         if (!obj.isMesh || !obj.visible || !obj.material || obj.material.color === undefined) {
+            return;
+        }
+
+        // outlines and wireframes are screen-space ribbons: not traced, as they never were
+        if (obj.material.isMeshLineMaterial) {
             return;
         }
 
@@ -186,6 +233,10 @@ function buildPassthrough(sourceObj, json) {
             geometry = bakeInjectedColorMap(geometry, json);
             material.vertexColors = true;
         }
+
+        // the tracer builds its BVH in place (it reorders the index) and adds normals and
+        // tangents: the raster object's geometry, and the picking BVH on it, must not see that
+        geometry = tracerOwnGeometry(geometry);
 
         const clone = new THREE.Mesh(geometry, material);
 
@@ -654,21 +705,6 @@ function buildTextureData(json, sourceMesh) {
     return bakeWorldMatrix(new THREE.Mesh(sourceMesh.geometry, material), sourceMesh);
 }
 
-// The tracer sees a volume as a closed fog box: the BVH only tells a ray where it enters and
-// leaves the medium, the tracer material does the tracking against the 3D texture itself.
-// Density and opacity of the fog material are therefore meaningless here; only its flag is.
-// the flag makes upstream track entering and leaving the medium; the zero makes it an empty
-// passthrough if the K3D medium is ever off while the box is in the BVH. density goes on after
-// construction: FogVolumeMaterial declares it only after MeshStandardMaterial has already
-// warned about an unknown parameter
-function fogBoundary() {
-    const material = new FogVolumeMaterial();
-
-    material.density = 0;
-
-    return material;
-}
-
 function buildVolume(sourceObj) {
     const u = sourceObj.material && sourceObj.material.uniforms;
 
@@ -676,11 +712,8 @@ function buildVolume(sourceObj) {
         return null;
     }
 
-    // the same unit box Volume.js marches, under the same matrix
-    const mesh = bakeWorldMatrix(
-        new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), fogBoundary()),
-        sourceObj,
-    );
+    // the owner of the medium events in the unit box Volume.js marches, under the same matrix
+    const mesh = createMediumOwner(sourceObj.matrixWorld, 0xffffff);
 
     mesh.userData.k3dVolume = {
         texture: u.volumeTexture.value,
@@ -721,6 +754,12 @@ function normalizeMergeAttributes(node) {
     node.traverse((mesh) => {
         if (!mesh.isMesh || !mesh.geometry) {
             return;
+        }
+
+        // the tracer skips the back faces of a FrontSide mesh: an opaque one wound inward traps every
+        // ray. A blended one keeps its side, which decides how many layers show through
+        if (mesh.material && mesh.material.side === THREE.FrontSide && !mesh.material.transparent) {
+            mesh.material.side = THREE.DoubleSide;
         }
 
         const source = mesh.geometry;
@@ -926,8 +965,8 @@ module.exports = function createSceneProxy(K3D) {
 
                     // the medium does not read the mask, so a masked volume keeps the
                     // raster path rather than being traced as if it had none
-                    if (sourceObj.material && sourceObj.material.defines
-                        && sourceObj.material.defines.USE_MASK === 1) {
+                    if (sourceObj.material && sourceObj.material.uniforms
+                        && sourceObj.material.uniforms.mask && sourceObj.material.uniforms.mask.value) {
                         console.warn('K3D.cinematic: the path tracer does not apply volume masks - '
                             + `volume ${id} stays on the raster layer`);
 
@@ -937,8 +976,7 @@ module.exports = function createSceneProxy(K3D) {
                     // the medium takes its density from the red channel and its colour from a
                     // transfer function, so an RGB volume would be traced as a fog shaped by
                     // red and tinted by a ramp that carries no colour at all
-                    if (sourceObj.material && sourceObj.material.defines
-                        && sourceObj.material.defines.USE_RGB_VOLUME === 1) {
+                    if (sourceObj.material && sourceObj.material.userData.k3dRgbVolume) {
                         console.warn('K3D.cinematic: the path tracer has no medium for colour per '
                             + `voxel - volume ${id} stays on the raster layer`);
 
@@ -1062,3 +1100,5 @@ module.exports = function createSceneProxy(K3D) {
         },
     };
 };
+
+module.exports.emptySceneAnchor = emptySceneAnchor;

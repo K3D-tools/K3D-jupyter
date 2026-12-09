@@ -174,6 +174,18 @@ module.exports = function (THREE) {
             }
         }
 
+        // a NaN separator on either side ends the run: folding it onto the current point takes the
+        // one-sided branch of the shader. Done here, WGSL may assume there is no NaN to test for.
+        for (j = 0; j < this.positions.length; j += 3) {
+            [this.previous, this.next].forEach((neighbour) => {
+                if (Number.isNaN(neighbour[j]) || Number.isNaN(neighbour[j + 1]) || Number.isNaN(neighbour[j + 2])) {
+                    neighbour[j] = this.positions[j];
+                    neighbour[j + 1] = this.positions[j + 1];
+                    neighbour[j + 2] = this.positions[j + 2];
+                }
+            });
+        }
+
         if (!this.attributes) {
             this.attributes = {
                 position: new THREE.BufferAttribute(this.positions, 3),
@@ -217,128 +229,17 @@ module.exports = function (THREE) {
         this.geometry.setIndex(this.attributes.index);
     };
 
-    function MeshLineMaterial(parameters, K3D) {
-        const vertexShaderSource = [
-            'precision highp float;',
-            '',
-            'attribute vec3 previous;',
-            'attribute vec3 next;',
-            'attribute vec3 colors;',
-            'attribute float side;',
-            'attribute float width;',
-            'attribute float counters;',
-            '',
-            'uniform vec2 resolution;',
-            'uniform float lineWidth;',
-            'uniform vec3 color;',
-            'uniform float opacity;',
-            'uniform float near;',
-            'uniform float far;',
-            'uniform float sizeAttenuation;',
-            '',
-            'varying vec2 vUV;',
-            'varying vec4 vColor;',
-            'varying float vCounters;',
-            '',
-            '#include <common>',
-            '#include <logdepthbuf_pars_vertex>',
-            '#include <clipping_planes_pars_vertex>',
-            '',
-            'vec2 fix( vec4 i, float aspect ) {',
-            '',
-            '    vec2 res = i.xy / i.w;',
-            '    res.x *= aspect;',
-            '    vCounters = counters;',
-            '    return res;',
-            '',
-            '}',
-            '',
-            'void main() {',
-            '',
-            '    float aspect = resolution.x / resolution.y;',
-            '    float pixelWidthRatio = 1. / (resolution.x * projectionMatrix[0][0]);',
-            '',
-            '    vColor = vec4( color * colors, opacity );',
-            '    vUV = uv;',
-            '',
-            '    vec3 mvPosition = (modelViewMatrix * vec4(position, 1.0)).xyz;',
-            '    #include <clipping_planes_vertex>',
-            '',
-            '    mat4 m = projectionMatrix * modelViewMatrix;',
-            '    vec4 finalPosition = m * vec4( position, 1.0 );',
-            '    vec4 prevPos = m * vec4( previous, 1.0 );',
-            '    vec4 nextPos = m * vec4( next, 1.0 );',
-            '',
-            '    vec2 currentP = fix( finalPosition, aspect );',
-            '    vec2 prevP = fix( prevPos, aspect );',
-            '    vec2 nextP = fix( nextPos, aspect );',
-            '',
-            '    // a NaN separator on either side ends the run; folding it onto the current',
-            '    // point takes the one-sided branch below instead of writing NaN into',
-            '    // gl_Position, which drops the quad and with it a two-point run entirely',
-            '    if( prevP != prevP ) prevP = currentP;',
-            '    if( nextP != nextP ) nextP = currentP;',
-            '',
-            '    float pixelWidth = finalPosition.w * pixelWidthRatio;',
-            '    float w = 1.8 * pixelWidth * lineWidth * width;',
-            '',
-            '    if( sizeAttenuation == 1. ) {',
-            '        w = max(1.8 * pixelWidth * 2.0, 1.8 * lineWidth * width);',
-            '    }',
-            '',
-            '    vec2 dir;',
-            '    if( nextP == currentP ) dir = normalize( currentP - prevP );',
-            '    else if( prevP == currentP ) dir = normalize( nextP - currentP );',
-            '    else {',
-            '        vec2 dir1 = normalize( currentP - prevP );',
-            '        vec2 dir2 = normalize( nextP - currentP );',
-            '        dir = normalize( dir1 + dir2 );',
-            '',
-            '        vec2 perp = vec2( -dir1.y, dir1.x );',
-            '        vec2 miter = vec2( -dir.y, dir.x );',
-            '        //w = clamp( w / dot( miter, perp ), 0., 4. * lineWidth * width );',
-            '',
-            '    }',
-            '',
-            '    //vec2 normal = ( cross( vec3( dir, 0. ), vec3( 0., 0., 1. ) ) ).xy;',
-            '    vec2 normal = vec2( -dir.y, dir.x );',
-            '    normal.x /= aspect;',
-            '    normal *= .5 * w;',
-            '',
-            '    vec4 offset = vec4( normal * side, 0.0, 1.0 );',
-            '    finalPosition.xy += offset.xy;',
-            '',
-            '',
-            '    gl_Position = finalPosition;',
-            '    #include <logdepthbuf_vertex>',
-            '',
-            '}'];
-        const fragmentShaderSource = [
-            'precision mediump float;',
-            '',
-            'uniform sampler2D map;',
-            'uniform float useMap;',
-            'uniform float visibility;',
-            '',
-            'varying vec2 vUV;',
-            'varying vec4 vColor;',
-            'varying float vCounters;',
-            '',
-            '#include <logdepthbuf_pars_fragment>',
-            '#include <clipping_planes_pars_fragment>',
-            '',
-            'void main() {',
-            '',
-            ' #include <clipping_planes_fragment>',
-            ' #include <logdepthbuf_fragment>',
-            '',
-            '    vec4 c = vColor;',
-            '    if( useMap == 1. ) c *= texture2D( map, vUV);',
-            '    gl_FragColor = c;',
-            '    gl_FragColor.a *= step(vCounters, visibility);',
-            '}'];
-        let material;
+    const {
+        Fn, If, vec2, vec4, float, attribute, uniform, texture, uv, select, max, normalize, all,
+        cameraProjectionMatrix, modelViewMatrix, positionGeometry, positionView,
+    } = THREE.TSL;
+    const { depthFromViewZ } = require('./nodes');
+    const emptyMap = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
 
+    emptyMap.needsUpdate = true;
+
+    // screen-space ribbons: the quad is extruded in clip space, perpendicular to the line as drawn
+    function MeshLineMaterial(parameters) {
         function check(v, d) {
             if (v === undefined) {
                 return d;
@@ -349,37 +250,104 @@ module.exports = function (THREE) {
 
         parameters = parameters || {};
 
-        this.lineWidth = check(parameters.lineWidth, 1);
-        this.map = check(parameters.map, null);
-        this.useMap = check(parameters.useMap, 0);
-        this.color = check(parameters.color, new THREE.Color(0xffffff));
-        this.opacity = check(parameters.opacity, 1);
-        this.resolution = check(parameters.resolution, new THREE.Vector2(1, 1));
-        this.sizeAttenuation = check(parameters.sizeAttenuation, 1);
-        this.near = check(parameters.near, 1);
-        this.far = check(parameters.far, 1);
-        this.visibility = check(parameters.visibility, 1);
+        const lineWidth = uniform(check(parameters.lineWidth, 1));
+        const useMap = uniform(check(parameters.useMap, 0));
+        const color = uniform(check(parameters.color, new THREE.Color(0xffffff)));
+        const opacity = uniform(check(parameters.opacity, 1));
+        const resolution = uniform(check(parameters.resolution, new THREE.Vector2(1, 1)));
+        const sizeAttenuation = uniform(check(parameters.sizeAttenuation, 1) ? 1 : 0);
+        const mapNode = texture(check(parameters.map, null) || emptyMap, uv());
 
-        material = new THREE.ShaderMaterial({
-            uniforms: {
-                lineWidth: { type: 'f', value: this.lineWidth },
-                map: { type: 't', value: this.map },
-                useMap: { type: 'f', value: this.useMap },
-                color: { type: 'c', value: this.color },
-                opacity: { type: 'f', value: this.opacity },
-                resolution: { type: 'v2', value: this.resolution },
-                sizeAttenuation: { type: 'f', value: this.sizeAttenuation },
-                near: { type: 'f', value: this.near },
-                far: { type: 'f', value: this.far },
-                visibility: { type: 'f', value: this.visibility },
+        const previous = attribute('previous', 'vec3');
+        const next = attribute('next', 'vec3');
+        const side = attribute('side', 'float');
+        const width = attribute('width', 'float');
+        const colors = attribute('colors', 'vec3');
+
+        const material = new THREE.MeshBasicNodeMaterial();
+
+        // one pass even when transparent and double-sided, as the ShaderMaterial of 3.2 drew it
+        material.forceSinglePass = true;
+
+        material.vertexNode = Fn(() => {
+            const aspect = resolution.x.div(resolution.y);
+            const pixelWidthRatio = float(1.0).div(resolution.x.mul(cameraProjectionMatrix.element(0).x));
+            const m = cameraProjectionMatrix.mul(modelViewMatrix);
+            const finalPosition = m.mul(vec4(positionGeometry, 1.0)).toVar();
+            const prevPos = m.mul(vec4(previous, 1.0));
+            const nextPos = m.mul(vec4(next, 1.0));
+            const fix = (i) => i.xy.div(i.w).mul(vec2(aspect, 1.0));
+            const currentP = fix(finalPosition).toVar();
+            const prevP = fix(prevPos).toVar();
+            const nextP = fix(nextPos).toVar();
+
+            const pixelWidth = finalPosition.w.mul(pixelWidthRatio);
+            const w = select(
+                sizeAttenuation.equal(1.0),
+                max(pixelWidth.mul(1.8 * 2.0), lineWidth.mul(width).mul(1.8)),
+                pixelWidth.mul(lineWidth).mul(width).mul(1.8),
+            );
+
+            const dir = vec2(0.0).toVar();
+
+            If(all(nextP.equal(currentP)), () => {
+                dir.assign(normalize(currentP.sub(prevP)));
+            }).ElseIf(all(prevP.equal(currentP)), () => {
+                dir.assign(normalize(nextP.sub(currentP)));
+            }).Else(() => {
+                const dir1 = normalize(currentP.sub(prevP));
+                const dir2 = normalize(nextP.sub(currentP));
+
+                dir.assign(normalize(dir1.add(dir2)));
+            });
+
+            const normal = vec2(dir.y.negate().div(aspect), dir.x).mul(w.mul(0.5));
+
+            finalPosition.xy.addAssign(normal.mul(side));
+
+            return finalPosition;
+        })();
+
+        const fragmentColor = Fn(() => {
+            const c = vec4(color.mul(colors), opacity).toVar();
+
+            If(useMap.equal(1.0), () => {
+                c.mulAssign(mapNode);
+            });
+
+            return c;
+        })();
+
+        material.colorNode = vec4(fragmentColor.rgb, 1.0);
+        // a ribbon on a mesh edge would z-fight the faces it outlines: a hair towards the camera,
+        // plus depthBias in view units where the caller knows how far the edges it outlines
+        // are from the faces around them (voxel outlines, half a voxel)
+        const depthBias = uniform(check(parameters.depthBias, 0.0));
+
+        material.depthNode = depthFromViewZ(positionView.z.mul(1.0 - 1e-5).add(depthBias));
+        material.opacityNode = fragmentColor.a;
+
+        // the contract the objects write to: material.uniforms.name.value
+        material.uniforms = {
+            depthBias,
+            lineWidth,
+            useMap,
+            color,
+            opacity,
+            resolution,
+            sizeAttenuation,
+            map: {
+                get value() {
+                    return mapNode.value === emptyMap ? null : mapNode.value;
+                },
+                set value(v) {
+                    mapNode.value = v || emptyMap;
+                },
             },
-            vertexShader: vertexShaderSource.join('\r\n'),
-            fragmentShader: fragmentShaderSource.join('\r\n'),
-            clipping: true,
-        });
+        };
 
-        parameters.transparent = this.opacity !== 1.0;
-        material.depthWrite = this.opacity === 1.0;
+        parameters.transparent = opacity.value !== 1.0;
+        material.depthWrite = opacity.value === 1.0;
 
         delete parameters.lineWidth;
         delete parameters.map;
@@ -393,31 +361,11 @@ module.exports = function (THREE) {
         delete parameters.visibility;
 
         material.type = 'MeshLineMaterial';
+        material.isMeshLineMaterial = true;
         material.setValues(parameters);
 
         return material;
     }
-
-    MeshLineMaterial.prototype = Object.create(THREE.Material.prototype);
-    MeshLineMaterial.prototype.constructor = MeshLineMaterial;
-    MeshLineMaterial.prototype.isMeshLineMaterial = true;
-
-    MeshLineMaterial.prototype.copy = function (source) {
-        THREE.Material.prototype.copy.call(this, source);
-
-        this.lineWidth = source.lineWidth;
-        this.map = source.map;
-        this.useMap = source.useMap;
-        this.color.copy(source.color);
-        this.opacity = source.opacity;
-        this.resolution.copy(source.resolution);
-        this.sizeAttenuation = source.sizeAttenuation;
-        this.near = source.near;
-        this.far = source.far;
-        this.visibility = source.visibility;
-
-        return this;
-    };
 
     return {
         MeshLine,

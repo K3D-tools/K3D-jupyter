@@ -4,6 +4,31 @@
 # antialiasing on every rebuild exactly the way a floating Chrome moves everything else.
 # This digest is Debian trixie with libfreetype6 2.13.3+dfsg-1+deb13u1, which is what drew the
 # committed references. Raising it is expected to require regenerating the text references.
+FROM python:3.12-slim@sha256:3d5ed973e45820f5ba5e46bd065bd88b3a504ff0724d85980dcd05eab361fcf4 AS swiftshader
+
+# Chrome ships SwiftShader with its Subzero JIT, whose code for the path tracer's compute
+# kernels runs 4-5x slower than the same SwiftShader built with the LLVM backend (measured on
+# the cinematic suite: a 640x360 16-sample frame in 15.9 s against 4.3 s). The LLVM build below
+# replaces Chrome's copy; Chrome loads it by file name, so nothing else changes. The in-tree
+# LLVM 16 rather than the default LLVM 10: it compiles a kernel 8 s faster and runs it 10%
+# faster, and the JIT's optimisation level (REACTOR_DEFAULT_OPT_LEVEL) changes nothing. Pinned like
+# Chrome, and for the same reason: the two JITs differ by a few pixels per image. The sources
+# and the build tree are removed in the same layer, so the cache holds the 20 MB library only.
+RUN apt-get update && apt-get install -y -qq \
+        git cmake ninja-build build-essential libx11-dev libxext-dev \
+    && rm -rf /var/lib/apt/lists/*
+ARG SWIFTSHADER_COMMIT=1e80438d2b93ef36a7c05f8d2b81233bac0e3d16
+RUN mkdir -p /build/ss && cd /build/ss && git init -q \
+    && git remote add origin https://swiftshader.googlesource.com/SwiftShader \
+    && (git fetch -q --depth=1 origin "${SWIFTSHADER_COMMIT}" || git fetch -q origin "${SWIFTSHADER_COMMIT}") \
+    && git checkout -q FETCH_HEAD \
+    && cmake -G Ninja -S /build/ss -B /build/out -DCMAKE_BUILD_TYPE=Release -DREACTOR_BACKEND=LLVM \
+        -DSWIFTSHADER_LLVM_VERSION=16.0 \
+        -DSWIFTSHADER_BUILD_TESTS=OFF -DSWIFTSHADER_BUILD_PVR=OFF -DSWIFTSHADER_WARNINGS_AS_ERRORS=OFF \
+    && ninja -C /build/out vk_swiftshader \
+    && mkdir -p /out && cp /build/out/libvk_swiftshader.so /out/ \
+    && rm -rf /build
+
 FROM python:3.12-slim@sha256:3d5ed973e45820f5ba5e46bd065bd88b3a504ff0724d85980dcd05eab361fcf4
 
 SHELL ["/bin/bash", "--login", "-c"]
@@ -50,6 +75,9 @@ RUN apt-get update \
     && ln -sf /opt/chromedriver-linux64/chromedriver /usr/local/bin/chromedriver \
     && rm -rf /var/lib/apt/lists/* \
     && google-chrome --version && chromedriver --version
+
+# the LLVM-backend SwiftShader from the stage above, in place of Chrome's Subzero build
+COPY --from=swiftshader /out/libvk_swiftshader.so /opt/chrome-linux64/libvk_swiftshader.so
 
 
 RUN curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/master/install.sh | bash

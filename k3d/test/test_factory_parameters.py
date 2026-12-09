@@ -10,6 +10,7 @@ import inspect
 import unittest
 
 import numpy as np
+from traitlets import TraitError
 
 import k3d
 from k3d._widget import K3DAnyWidget
@@ -103,6 +104,13 @@ class TestPlotFactory(unittest.TestCase):
     def test_mode_reaches_the_plot(self):
         self.assertEqual("callback", k3d.plot(mode="callback").mode)
         self.assertEqual("manipulate", k3d.plot(mode="manipulate").mode)
+
+    def test_backend_is_validated(self):
+        self.assertEqual("auto", k3d.plot().backend)
+        self.assertEqual("webgl2", k3d.plot(backend="webgl2").backend)
+
+        with self.assertRaises(TraitError):
+            k3d.plot(backend="webgl")
 
     def test_values_arrive(self):
         given = {

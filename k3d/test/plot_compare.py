@@ -56,6 +56,15 @@ DEFAULT_THRESHOLD = 0.012
 # sample cannot fail the suite at random.
 CINEMATIC_FLAKE_BUDGET = 64
 
+# The WebGPU migration's oracle: every reference changes when the renderer does, so against the
+# 3.2.x references a render passes on a looser per-pixel threshold and a pixel budget, and each
+# comparison is logged (results/oracle.jsonl) for triage. Never set when references are accepted.
+ORACLE = os.environ.get("K3D_ORACLE", "") not in ("", "0")
+ORACLE_THRESHOLD = float(os.environ.get("K3D_ORACLE_THRESHOLD", "0.1"))
+ORACLE_PIXEL_FRACTION = float(os.environ.get("K3D_ORACLE_PIXELS", "0.002"))
+# K3D_MODES=simple,advanced compares only these renderers - a migration triage aid, never in CI
+ONLY_MODES = [m.strip() for m in os.environ.get("K3D_MODES", "").split(",") if m.strip()]
+
 # Modes listed in K3D_ACCEPT_REFERENCES ("cinematic", "simple,advanced", "all") have their
 # renders written as the new reference instead of asserted. Never set in CI.
 ACCEPT_REFERENCES = [
@@ -202,6 +211,9 @@ def compare(
     Cinematic has no such fallback: a missing references/cinematic/<name>.png is a failure.
     """
     for mode in modes:
+        if ONLY_MODES and mode not in ONLY_MODES:
+            continue
+
         if pytest.plot.renderer != mode:
             pytest.plot.renderer = mode
 
@@ -255,11 +267,23 @@ def compare(
             "one." % (name, mode, reference_path)
         )
 
-        mismatch = pixelmatch(
+        strict = pixelmatch(
             result, reference, img_diff, threshold=threshold, includeAA=True
         )
-
+        mismatch = strict
         budget = max_mismatched_pixels
+
+        if ORACLE:
+            loose_diff = Image.new("RGBA", result.size)
+            mismatch = pixelmatch(
+                result, reference, loose_diff, threshold=max(threshold, ORACLE_THRESHOLD), includeAA=True
+            )
+            budget = max(budget, int(ORACLE_PIXEL_FRACTION * result.size[0] * result.size[1]))
+
+            os.makedirs(RESULTS_DIR, exist_ok=True)
+            with open(os.path.join(RESULTS_DIR, "oracle.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps({"name": ref_name, "strict": strict, "loose": mismatch,
+                                    "budget": budget, "size": list(result.size)}) + "\n")
 
         if mode == "cinematic":
             budget = max(budget, CINEMATIC_FLAKE_BUDGET)

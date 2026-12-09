@@ -42,8 +42,8 @@ Interactivity with anywidget
 K3D-jupyter being an anywidget_ (built on the Jupyter widgets protocol), it
 natively contains front-end and back-end. |br|
 The back-end is a Python process where the data is prepared, and
-the frontend is a JavaScript application with WebGL_ (via `Three.js`_ and
-custom `pixel shaders <pixelshaders>`_) access.
+the frontend is a JavaScript application that draws with WebGPU_ - or WebGL2_ in
+a browser without WebGPU - via `Three.js`_ and its node materials (see :ref:`renderers`).
 
 The Jupyter widgets architecture allows for communication of these two parts.
 K3D-jupyter exposes this communication and allows for easy dataset updates on existing plots. |br|
@@ -102,10 +102,10 @@ back-end, send by email or embedded in webpages.
 .. _tomography: https://en.wikipedia.org/wiki/Tomography
 .. _Computer Tomography: https://en.wikipedia.org/wiki/CT_scan
 .. _anywidget: https://anywidget.dev/
-.. _WebGL: https://www.khronos.org/webgl/
+.. _WebGPU: https://www.w3.org/TR/webgpu/
+.. _WebGL2: https://www.khronos.org/webgl/
 .. _Three.js: https://threejs.org/
 .. _HPC: https://en.wikipedia.org/wiki/High-performance_computing
-.. _pixelshaders: https://www.nvidia.com/en-us/drivers/feature-pixelshader/
 .. _NumPy: https://numpy.org
 .. _PyVista: https://docs.pyvista.org/
 .. _Jupyter Notebook: https://jupyter.org/

@@ -54,7 +54,7 @@ module.exports = {
         // into the peel layers instead of being peeled
         if (K3D.parameters.depthPeels !== 0) {
             material.blending = THREE.NoBlending;
-            material.onBeforeCompile = K3D.colorOnBeforeCompile;
+            K3D.peelMaterial(material);
             material.userData.k3dPeelDepthOut = true;
         }
 

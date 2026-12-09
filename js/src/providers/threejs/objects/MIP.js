@@ -6,6 +6,10 @@ const { volumeTexture } = require('../helpers/Fn');
 const { areAllChangesResolve } = require('../helpers/Fn');
 const { commonUpdate } = require('../helpers/Fn');
 const { ensure256size } = require('../helpers/Fn');
+const { depthFromViewZ, filterableScalarData } = require('../helpers/nodes');
+const {
+    createClipPlanes, createVolumeUniforms, uniformsContract, createMIPMarch, marchMaterial, aoShellFragment,
+} = require('../helpers/volumeNodes');
 
 /**
  * Loader strategy to handle Volume object
@@ -98,89 +102,54 @@ module.exports = {
             maskEnabled = true;
         }
 
-        const uniforms = {
-            maskOpacities: { value: ensure256size(config.mask_opacities.data) },
-            volumeMapSize: {
-                value: new THREE.Vector3(
-                    config.volume.shape[2],
-                    config.volume.shape[1],
-                    config.volume.shape[0],
-                ),
-            },
-            low: { value: typeof (colorRange[0]) === 'number' ? colorRange[0] : 0.0 },
-            high: { value: typeof (colorRange[1]) === 'number' ? colorRange[1] : 1.0 },
-            gradient_step: { value: config.gradient_step },
-            roughness: { value: typeof (config.roughness) !== 'undefined' ? config.roughness : 0.25 },
-            metalness: { value: typeof (config.metalness) !== 'undefined' ? config.metalness : 0.0 },
-            samples: { value: samples },
-            translation: { value: translation },
-            rotation: { value: rotation },
-            scale: { value: scale },
-            volumeTexture: { type: 't', value: texture },
-            mask: { type: 't', value: mask },
-            colormap: { type: 't', value: colormap },
-            jitterTexture: { type: 't', value: jitterTexture },
-        };
-
-        const material = new THREE.ShaderMaterial({
-            uniforms: _.merge(
-                uniforms,
-                THREE.UniformsLib.lights,
-            ),
-            defines: {
-                K3D_ENV_LIGHT: (K3D.parameters.renderer === 'simple' ? 0 : 1),
-                USE_SPECULAR: 1,
-                USE_MASK: (maskEnabled ? 1 : 0),
-                USE_RGB_VOLUME: (isRgbVolume ? 1 : 0),
-            },
-            vertexShader: require('./shaders/MIP.vertex.glsl'),
-            fragmentShader: require('../helpers/ggxChunk')(require('./shaders/MIP.fragment.glsl')),
-            side: THREE.BackSide,
-            depthTest: false,
-            depthWrite: false,
-            lights: true,
-            clipping: true,
-            transparent: true,
+        const u = createVolumeUniforms({
+            translation,
+            rotation,
+            scale,
+            low: typeof (colorRange[0]) === 'number' ? colorRange[0] : 0.0,
+            high: typeof (colorRange[1]) === 'number' ? colorRange[1] : 1.0,
+            samples,
+            gradientStep: config.gradient_step,
+            roughness: typeof (config.roughness) !== 'undefined' ? config.roughness : 0.25,
+            metalness: typeof (config.metalness) !== 'undefined' ? config.metalness : 0.0,
+            volumeTexture: texture,
+            colormap,
+            jitterTexture,
+            mask,
+            maskOpacities: ensure256size(config.mask_opacities.data),
         });
-
-        material.uniforms.k3dEnvSH = K3D.getWorld().k3dEnvSH;
-        material.uniforms.k3dEnvRotation = K3D.getWorld().k3dEnvRotation;
-        material.uniforms.k3dEnvLightDir = K3D.getWorld().k3dEnvLightDir;
-        material.uniforms.k3dEnvLightColor = K3D.getWorld().k3dEnvLightColor;
-
-        // peel segment bounds, shared by reference; inert while uPeelSegment == 0
-        Object.assign(material.uniforms, K3D.getWorld().k3dVolumePeel);
+        const opts = { rgb: isRgbVolume, mask: maskEnabled };
 
         geometry.computeBoundingSphere();
         geometry.computeBoundingBox();
 
-        const object = new THREE.Mesh(geometry, material);
+        const object = new THREE.Mesh(geometry);
+        const clip = createClipPlanes(K3D, object);
+        const color = createMIPMarch(K3D, u, clip, opts);
+
+        object.material = marchMaterial(color.march(), false);
+        object.material.uniforms = uniformsContract(u);
         object.applyMatrix4(modelMatrix);
         object.updateMatrixWorld();
 
+        // with depth peeling the maximum is taken per segment between the layers, as a Volume
+        // composites; drawn whole into every layer it was composited once per layer
+        object.userData.k3dVolumeSegments = true;
+
         // the occluder shell for the AO prepass: the maximum-intensity point, when the
-        // colormap alpha there crosses one half. Uniforms shared by reference.
+        // colormap alpha there crosses one half
+        const shell = createMIPMarch(K3D, u, clip, { ...opts, aoPass: true });
+
         object.userData.k3dVolumeShell = true;
-        object.userData.k3dAODepthMaterial = new THREE.ShaderMaterial({
-            uniforms: material.uniforms,
-            defines: { K3D_AO_DEPTH_PASS: 1, ...material.defines },
-            vertexShader: require('./shaders/MIP.vertex.glsl'),
-            fragmentShader: require('../helpers/ggxChunk')(require('./shaders/MIP.fragment.glsl')),
-            side: THREE.BackSide,
-            depthTest: true,
-            depthWrite: true,
-            lights: true,
-            clipping: true,
-            extensions: {
-                fragDepth: true,
-            },
-        });
+        object.userData.k3dAODepthMaterial = marchMaterial(
+            aoShellFragment(shell.march, depthFromViewZ),
+            true,
+        );
 
         object.onRemove = function () {
             if (object.material.uniforms.volumeTexture.value) {
                 object.material.uniforms.volumeTexture.value.dispose();
             }
-            object.material.uniforms.volumeTexture.value = undefined;
 
             if (object.material.uniforms.mask && object.material.uniforms.mask.value) {
                 object.material.uniforms.mask.value.dispose();
@@ -188,7 +157,6 @@ module.exports = {
             }
 
             object.material.uniforms.colormap.value.dispose();
-            object.material.uniforms.colormap.value = undefined;
             jitterTexture.dispose();
             jitterTexture = undefined;
         };
@@ -221,11 +189,11 @@ module.exports = {
         if (typeof (changes.volume) !== 'undefined' && !changes.volume.timeSeries) {
             const image = obj.material.uniforms.volumeTexture.value.image;
 
-            if (image.data.constructor === changes.volume.data.constructor
+            if (image.data.constructor === filterableScalarData(changes.volume.data).constructor
                 && image.width === changes.volume.shape[2]
                 && image.height === changes.volume.shape[1]
                 && image.depth === changes.volume.shape[0]) {
-                image.data = changes.volume.data;
+                image.data = filterableScalarData(changes.volume.data);
                 obj.material.uniforms.volumeTexture.value.needsUpdate = true;
 
                 resolvedChanges.volume = null;
@@ -267,7 +235,6 @@ module.exports = {
             // the shader has USE_MASK at all, and without it the object has to be rebuilt
             if (obj.material.uniforms.mask.value !== null) {
                 obj.material.uniforms.maskOpacities.value = ensure256size(changes.mask_opacities.data);
-                obj.material.uniforms.maskOpacities.value.needsUpdate = true;
 
                 resolvedChanges.mask_opacities = null;
             }

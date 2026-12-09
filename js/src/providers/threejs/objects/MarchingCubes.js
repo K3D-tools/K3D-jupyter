@@ -8,6 +8,11 @@ const {
 } = require('../helpers/Fn');
 const { commonUpdate } = require('../helpers/Fn');
 const colorMapHelper = require('../../../core/lib/helpers/colorMap');
+const {
+    scaleToRange, colormapAt, filterableScalarData, uniform, texture3D,
+} = require('../helpers/nodes');
+
+const { TSL } = THREE;
 
 function isAttribute(config) {
     const usable = config.attribute && config.attribute.data && config.attribute.data.length > 0
@@ -104,13 +109,13 @@ module.exports = {
                 colormap.needsUpdate = true;
 
                 const texture = new THREE.Data3DTexture(
-                    config.attribute.data,
+                    filterableScalarData(config.attribute.data),
                     config.attribute.shape[2],
                     config.attribute.shape[1],
                     config.attribute.shape[0],
                 );
                 texture.format = THREE.RedFormat;
-                texture.type = typedArrayToThree(config.attribute.data.constructor);
+                texture.type = typedArrayToThree(texture.image.data.constructor);
 
                 texture.generateMipmaps = false;
                 texture.minFilter = THREE.LinearFilter;
@@ -119,8 +124,8 @@ module.exports = {
                 texture.wrapS = THREE.ClampToEdgeWrapping;
                 texture.needsUpdate = true;
 
-                // A real MeshStandardMaterial with the volume-texture colouring grafted onto
-                // its chunks - environment lighting and future three upgrades apply untouched.
+                // A real MeshStandardMaterial with the volume-texture colouring as its colour
+                // node - environment lighting and future three upgrades apply untouched.
                 material = new THREE.MeshStandardMaterial({
                     roughness: config.roughness,
                     metalness: config.metalness,
@@ -130,34 +135,26 @@ module.exports = {
                     opacity: config.opacity,
                 });
 
+                const volumeNode = texture3D(texture);
+                const colormapNode = TSL.texture(colormap);
+
                 material.uniforms = {
-                    low: { value: colorRange[0] },
-                    high: { value: colorRange[1] },
-                    volumeTexture: { type: 't', value: texture },
-                    colormap: { type: 't', value: colormap },
+                    low: uniform(colorRange[0]),
+                    high: uniform(colorRange[1]),
+                    volumeTexture: volumeNode,
+                    colormap: colormapNode,
                     // filled in once the spacings are summed, below
-                    kVolumeSize: { value: new THREE.Vector3(1, 1, 1) },
+                    kVolumeSize: uniform(new THREE.Vector3(1, 1, 1)),
                 };
-                // the key replaces three's default (onBeforeCompile.toString()), so every input
-                // that changes the injected shader has to be in it - peeling included
-                material.customProgramCacheKey = () => `k3d-marching-cubes-volume-${peel ? 1 : 0}`;
 
-                material.onBeforeCompile = (shader) => {
-                    Object.assign(shader.uniforms, material.uniforms);
+                // the geometry runs from the origin to the field size, not from -0.5 to 0.5:
+                // adding a half clamped four vertices in five to the texture face
+                const local = TSL.positionGeometry.div(material.uniforms.kVolumeSize);
+                const { low, high } = material.uniforms;
+                const scaled = TSL.clamp(scaleToRange(volumeNode.sample(local).x, low, high), 0.01, 0.99);
+                const texel = colormapAt(colormapNode, scaled);
 
-                    // the geometry runs from the origin to the field size, not from -0.5 to
-                    // 0.5: adding a half clamped four vertices in five to the texture face
-                    shader.vertexShader = `varying vec3 kLocalPosition;\nuniform vec3 kVolumeSize;\n${
-                        shader.vertexShader.replace(
-                            '#include <begin_vertex>',
-                            '#include <begin_vertex>\nkLocalPosition = position / kVolumeSize;',
-                        )}`;
-                    shader.fragmentShader = `${require('./shaders/chunks/marchingCubesColor.fragment.header.glsl')}\n${
-                        shader.fragmentShader.replace(
-                            '#include <map_fragment>',
-                            require('./shaders/chunks/marchingCubesColor.fragment.glsl'),
-                        )}`;
-                };
+                material.colorNode = TSL.vec4(texel.rgb, texel.a);
             }
 
             if (!peel) {
@@ -165,16 +162,7 @@ module.exports = {
                 material.transparent = (config.opacity !== 1.0 || opacityFunction !== null);
             } else {
                 material.blending = THREE.NoBlending;
-                material.userData.k3dPeelDepthOut = true;
-
-                const inject = material.onBeforeCompile;
-
-                material.onBeforeCompile = inject === THREE.Material.prototype.onBeforeCompile
-                    ? K3D.colorOnBeforeCompile
-                    : (shader) => {
-                        inject(shader);
-                        K3D.colorOnBeforeCompile(shader);
-                    };
+                K3D.peelMaterial(material);
             }
 
             if (spacingsX && spacingsY && spacingsZ) {
@@ -343,7 +331,7 @@ module.exports = {
                 && obj.material.uniforms.volumeTexture.value.image.width === changes.attribute.shape[2]
                 && obj.material.uniforms.volumeTexture.value.image.height === changes.attribute.shape[1]
                 && obj.material.uniforms.volumeTexture.value.image.depth === changes.attribute.shape[0]) {
-                obj.material.uniforms.volumeTexture.value.image.data = changes.attribute.data;
+                obj.material.uniforms.volumeTexture.value.image.data = filterableScalarData(changes.attribute.data);
                 obj.material.uniforms.volumeTexture.value.needsUpdate = true;
 
                 resolvedChanges.attribute = null;

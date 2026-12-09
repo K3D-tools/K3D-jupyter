@@ -1,8 +1,9 @@
 // Cinematic mode orchestration: a proxy scene of plain meshes, the environment as the
 // sole light, an interruptible accumulation loop.
 const THREE = require('three');
-const createWebGLBackend = require('./webglBackend');
+const createWebGPUBackend = require('./webgpuBackend');
 const createSceneProxy = require('./sceneProxy');
+const { emptySceneAnchor } = require('./sceneProxy');
 const { getEnvironmentTexture } = require('../../helpers/environment');
 
 // must match Scene.applyRendererMode: both renderer modes orient the environment alike
@@ -37,7 +38,7 @@ function resolveFocusDistance(K3D) {
 }
 
 module.exports = function cinematic(K3D, renderer, hooks) {
-    const backend = createWebGLBackend(renderer);
+    const backend = createWebGPUBackend(renderer);
     const proxy = createSceneProxy(K3D);
     const presentFrame = (hooks && hooks.presentFrame) || null;
     const prepareOverlay = (hooks && hooks.prepareOverlay) || null;
@@ -87,6 +88,20 @@ module.exports = function cinematic(K3D, renderer, hooks) {
     // own loop waits out renderDelay for the same reason, and cross-fades on top of it.
     const SETTLE_MS = 200;
     let settleUntil = 0;
+    // a tenth of the pixels in each direction, as the library's own low-res mode: a 720p frame
+    // traces as 128x72, and the samples a frame grow while the GPU keeps up
+    const PREVIEW_SCALE = 0.1;
+    const PREVIEW_MAX_SAMPLES = 16;
+    // the GPU finished the last preview under this: double the samples; over the other: halve
+    const PREVIEW_FAST_MS = 6;
+    const PREVIEW_SLOW_MS = 14;
+    let previewSamples = 2;
+    let previewFrames = 0;
+
+    if (typeof window !== 'undefined') {
+        // diagnostic handle for the interaction probes
+        window.__k3dPreviewFrames = () => previewFrames;
+    }
 
     // Spend no samples until the interaction stops: a slider sends a change per pixel of the
     // drag and each one abandons the accumulation, so tracing between them only ever presents a
@@ -261,14 +276,9 @@ module.exports = function cinematic(K3D, renderer, hooks) {
         return hud;
     }
 
-    // The counter says how much has been spent; this says whether it was enough. Silent
-    // until the variance buffer is on and its first readback has landed, so a plot nobody
-    // asked to measure reads exactly as it did before.
+    // whole samples every pixel has, or the compile that holds the counter at zero
     function sampleHud(samples, budget) {
-        // A fresh program costs about fifteen seconds on a volume scene, and the sample counter
-        // cannot move until it links - so without this the renderer looks stopped at zero for as
-        // long as the driver takes. Ask the tracer rather than latching a flag, because every new
-        // variant compiles again: opening the aperture is a different program from closing it.
+        // the counter cannot move until the kernels compile: say so rather than look stopped
         if (backend.isReady() && backend.isCompiling()) {
             return 'cinematic: compiling shader…';
         }
@@ -331,6 +341,10 @@ module.exports = function cinematic(K3D, renderer, hooks) {
         const built = buildScene();
         const triangles = triangleCount(built);
 
+        if (triangles === 0) {
+            built.add(emptySceneAnchor());
+        }
+
         sceneDirty = false;
         materialsDirty = false;
         envKey = key;
@@ -343,7 +357,8 @@ module.exports = function cinematic(K3D, renderer, hooks) {
             lastBuild = { triangles, worker: false };
             needsWarmup = true;
 
-            return null;
+            // null when traceable right now; a volume's majorant grid lands a readback later
+            return backend.pending ? backend.pending() : null;
         }
 
         return backend.setSceneAsync(built, camera, (progress) => {
@@ -408,6 +423,9 @@ module.exports = function cinematic(K3D, renderer, hooks) {
             holdSamples();
         }
 
+        // every pixel stops at the budget, so the image does not depend on the schedule
+        backend.setBudget(K3D.parameters.cinematicSamples);
+
         const key = currentEnvKey();
 
         // A build in flight makes the tracer unusable for everyone, not just the caller that
@@ -468,7 +486,12 @@ module.exports = function cinematic(K3D, renderer, hooks) {
     }
 
     // wall clock, not a turn count: the yield below is not throttled, so turns say nothing
-    const STALL_MS = 20000;
+    // a software adapter takes long over one sample of a large frame
+    const STALL_MS = 120000;
+    // kernels take ~25 s to compile on the slowest adapter the suite runs on; a tracer that
+    // has finished no sample after this long is not compiling, its pipelines never ran
+    const NO_SAMPLE_MS = 300000;
+    const COMPILE_POLL_MS = 50;
 
     // Headless yields through the task queue: rAF is throttled on a hidden page and would
     // stall the suite. The interactive path drives itself off rAF instead (see wake()).
@@ -551,11 +574,18 @@ module.exports = function cinematic(K3D, renderer, hooks) {
                     // compile time rather than catch a stall - the volume shader takes ~16 s
                     if (backend.isCompiling()) {
                         idleSince = null;
+
+                        if (performance.now() - started > NO_SAMPLE_MS) {
+                            reject(new Error('the path tracer finished no sample in '
+                                + `${Math.round(NO_SAMPLE_MS / 1000)} s: its kernels never ran `
+                                + `${JSON.stringify(backend.state())}`));
+                            return;
+                        }
                     } else if (idleSince === null) {
                         idleSince = performance.now();
                     } else if (performance.now() - idleSince > STALL_MS) {
                         reject(new Error(`the path tracer stopped advancing at ${samples} `
-                            + `of ${target} samples`));
+                            + `of ${target} samples ${JSON.stringify(backend.state())}`));
                         return;
                     }
                 } else {
@@ -563,7 +593,19 @@ module.exports = function cinematic(K3D, renderer, hooks) {
                     lastSamples = samples;
                 }
 
-                yieldToBrowser(step);
+                // nothing is dispatched while kernels compile: spinning steals the CPU a software GPU compiles on
+                if (backend.kernelsCompiling()) {
+                    setTimeout(step, COMPILE_POLL_MS);
+                    return;
+                }
+
+                const gpu = backend.idle();
+
+                if (gpu !== null) {
+                    gpu.then(() => yieldToBrowser(step));
+                } else {
+                    yieldToBrowser(step);
+                }
             }
 
             step();
@@ -577,9 +619,9 @@ module.exports = function cinematic(K3D, renderer, hooks) {
 
         // an intermediate blend exists only to be looked at
         backend.setBlendEveryTile(present);
-        const warmup = needsWarmup
-            ? renderUntil(1, gen, 0, false, interruptible)
-            : Promise.resolve({ samples: 0 });
+        backend.setBudget(count);
+        // the WebGPU sequence restarts on reset, and nothing is rebuilt by the first sample
+        const warmup = Promise.resolve({ samples: 0 });
 
         // rewind to the canonical RNG state before every accumulation
         return warmup.then((first) => {
@@ -725,18 +767,56 @@ module.exports = function cinematic(K3D, renderer, hooks) {
                         restart();
                     }
 
-                    // a moving camera discards the accumulation every frame, leaving nothing
-                    // traced to show, and a camera that has just stopped is probably still being
-                    // dragged: rasterise until it holds still
                     // the focus helper is a rasterised affordance: while it is up there is
                     // nothing to accumulate, and tracing behind it would only waste the GPU
                     const helper = K3D.getWorld().focusHelper === true;
 
-                    if ((helper || performance.now() < settleUntil) && rasterizePreview !== null) {
+                    if (helper && rasterizePreview !== null) {
                         rasterizePreview();
-                        setHud(helper
-                            ? 'cinematic: focus helper - tracing paused'
-                            : sampleHud(0, budget));
+                        setHud('cinematic: focus helper - tracing paused');
+                        frameHandle = window.requestAnimationFrame(frame);
+
+                        return;
+                    }
+
+                    // a moving camera discards the accumulation every frame, so until it holds
+                    // still the trace runs at a fraction of the resolution: one sample a frame,
+                    // stretched by the compose blit, the light transport already the real one
+                    const moving = performance.now() < settleUntil;
+
+                    if (moving && backend.previewScale() !== PREVIEW_SCALE) {
+                        backend.setPreviewScale(PREVIEW_SCALE);
+                        backend.reset();
+                    } else if (!moving && backend.previewScale() !== 1) {
+                        // not restart(): that would hold the samples for another settle window
+                        backend.setPreviewScale(1);
+                        backend.reset();
+                        needsWarmup = true;
+                        overlayDirty = true;
+                    }
+
+                    if (moving) {
+                        if (overlayDirty && prepareOverlay !== null) {
+                            prepareOverlay(scene, world.width, world.height);
+                            overlayDirty = false;
+                        }
+
+                        const latency = backend.previewLatency();
+
+                        if (latency > 0 && latency < PREVIEW_FAST_MS) {
+                            previewSamples = Math.min(PREVIEW_MAX_SAMPLES, previewSamples * 2);
+                        } else if (latency > PREVIEW_SLOW_MS) {
+                            previewSamples = Math.max(1, Math.floor(previewSamples / 2));
+                        }
+
+                        backend.renderPreview(previewSamples);
+
+                        if (presentFrame !== null) {
+                            presentFrame(backend.targetTexture());
+                        }
+
+                        previewFrames += 1;
+                        setHud('cinematic: preview');
                         frameHandle = window.requestAnimationFrame(frame);
 
                         return;
@@ -769,9 +849,8 @@ module.exports = function cinematic(K3D, renderer, hooks) {
                     }
 
                     if (needsWarmup) {
-                        // rewind after the sample texture rebuild, so an interactive frame
-                        // converges to the same image a screenshot does
-                        backend.renderSample();
+                        // rewind to the canonical sequence, so an interactive frame converges
+                        // to the same image a screenshot does
                         backend.reset();
                         needsWarmup = false;
                     }
@@ -846,13 +925,6 @@ module.exports = function cinematic(K3D, renderer, hooks) {
             return lastBuild;
         },
 
-        // How far from converged the accumulation is, as a relative RMS error of the
-        // mean. Off by default and reached only from here: it costs three float
-        // targets and nothing consumes the number yet, so it is not a plot parameter.
-        setVariance(enabled, required) {
-            backend.setVariance(enabled, required);
-        },
-
         // Re-compose what is already accumulated, without tracing another sample. A finished
         // render presents nothing more on its own, so anything that changes how the accumulation
         // is turned into pixels - the denoiser above all - would otherwise not show until the
@@ -865,10 +937,6 @@ module.exports = function cinematic(K3D, renderer, hooks) {
             presentFrame(backend.targetTexture());
 
             return true;
-        },
-
-        varianceHalves() {
-            return backend.varianceHalves();
         },
 
         hideHud() {

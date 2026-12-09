@@ -126,7 +126,9 @@ module.exports = {
         this.gridScene = new THREE.Scene();
 
         this.axesHelper.scene = new THREE.Scene();
-        this.K3DObjects = new THREE.Group();
+        // the global clipping planes: WebGPURenderer has no renderer.clippingPlanes, and the
+        // grid and the axes stay outside the group, so they are never cut
+        this.K3DObjects = new THREE.ClippingGroup();
 
         installLighting(K3D, self);
 

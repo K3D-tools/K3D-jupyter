@@ -2,11 +2,28 @@ const THREE = require('three');
 const cameraModes = require('../../../core/lib/cameraMode').cameraModes;
 const error = require('../../../core/lib/Error').error;
 const getSSAAChunkedRender = require('../helpers/SSAAChunkedRender');
-const createCinematicPresenter = require('./cinematic/present');
-const createDepthPeel = require('./passes/depthPeel');
-const { depthOnBeforeCompile, colorOnBeforeCompile } = require('./passes/depthPeel');
+const { isWebGPU, installPlain3DTextures, setTargetViewport } = require('../helpers/gpu');
+const { createToneBlit, createPresent } = require('./passes/blit');
 const createAO = require('./passes/ao');
+const createDepthPeel = require('./passes/depthPeel');
+const createCinematicPresenter = require('./cinematic/present');
 const { createAODepthMaterial } = require('./passes/ao');
+
+const { uniform } = THREE.TSL;
+
+function chooseBackend(K3D) {
+    const requested = K3D.parameters.backend || 'auto';
+
+    if (requested === 'webgl2') {
+        return 'webgl2';
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.gpu) {
+        return 'webgl2';
+    }
+
+    return 'webgpu';
+}
 
 /**
  * Renderer initializer for Three.js library
@@ -19,234 +36,240 @@ module.exports = function (K3D) {
     const self = this;
     let renderingPromise = null;
     const canvas = document.createElement('canvas');
-    const context = canvas.getContext('webgl2', {
-        antialias: K3D.parameters.antialias > 0,
-        preserveDrawingBuffer: true,
+    // headless Chrome loses the WebGPU device on the first canvas present without a GPU; every
+    // frame there is read from a target anyway
+    const headless = typeof window !== 'undefined' && typeof window.headlessK3D !== 'undefined';
+    const toneMappingMode = uniform(0, 'int');
+    const cameras = [];
+    const drawingBufferSize = new THREE.Vector2();
+    const cssSize = new THREE.Vector2();
+    // the frame is composed off screen and copied to the canvas: WebGPU has no
+    // preserveDrawingBuffer, and strips rendered in separate tasks must survive presentation
+    let frameTarget = null;
+    // three bakes tone mapping into the output pass only; the whole pipeline composes through
+    // targets, so the curve is a blit of its own
+    let toneTarget = null;
+    const toneBlit = createToneBlit(toneMappingMode);
+    const present = createPresent();
+    const backend = chooseBackend(K3D);
+    // the advanced renderer's ambient occlusion
+    const ao = createAO(K3D, self);
+
+    K3D.createAODepthMaterial = createAODepthMaterial;
+
+    const depthPeel = createDepthPeel(K3D, self, { toneMappingMode, aoState: ao.state });
+
+    // On WebGPU the precision log depth is asked for comes from a reversed float buffer: log depth
+    // writes depth in every fragment shader, which turns early-z off.
+    const reversedDepth = backend === 'webgpu' && K3D.parameters.logarithmicDepthBuffer === true;
+
+    self.renderer = new THREE.WebGPURenderer({
+        canvas,
         alpha: true,
-        stencil: true,
+        // MSAA lives on frameTarget; the canvas only receives a copy
+        antialias: false,
+        logarithmicDepthBuffer: K3D.parameters.logarithmicDepthBuffer && !reversedDepth,
+        reversedDepthBuffer: reversedDepth,
+        forceWebGL: backend === 'webgl2',
         powerPreference: 'high-performance',
     });
-    const planeGeometry = new THREE.PlaneGeometry(2, 2, 1, 1);
-    const toneMappingMode = { value: 0 };
-    const globalPeelUniforms = {
-        uLayer: { value: 0 },
-        uPrevDepthTexture: { value: null },
-        uPrevColorTexture: { value: null },
-        uScreenSize: { value: new THREE.Vector2(1, 1) },
-        // Bridges the ulp disagreement between gl_FragCoord.z of the depth and colour passes -
-        // two different programs. The stored depth itself is exact.
-        uDepthOffset: { value: 0.0000001 },
-    };
-    const depthMaterial = new THREE.MeshDepthMaterial();
-    const cameras = [];
-    const fsCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    // the advanced renderer's ambient occlusion
-    const ao = createAO(K3D, self, {
-        globalPeelUniforms,
-        depthMaterial,
-        fsCamera,
-        planeGeometry,
-    });
 
-    // three bakes renderer.toneMapping into programs only for canvas draws, and the
-    // whole pipeline composes through targets - the curve is a final blit instead
-    let toneTarget = null;
-    const toneBlitMaterial = new THREE.ShaderMaterial({
-        uniforms: {
-            tDiffuse: { value: null },
-            uSize: { value: new THREE.Vector2(1, 1) },
-            uToneMapping: toneMappingMode,
-            uPremultiplied: { value: 1 },
-            toneMappingExposure: { value: 1.0 },
-        },
-        vertexShader: require('./shaders/composite.vertex.glsl'),
-        fragmentShader: require('./shaders/toneBlit.fragment.glsl'),
-        transparent: true,
-        depthTest: false,
-        depthWrite: false,
-        blending: THREE.CustomBlending,
-        blendEquation: THREE.AddEquation,
-        blendSrc: THREE.OneFactor,
-        blendDst: THREE.OneMinusSrcAlphaFactor,
-    });
-
-    const toneBlitScene = new THREE.Scene();
-
-    {
-        const plane = new THREE.Mesh(planeGeometry, toneBlitMaterial);
-
-        plane.frustumCulled = false;
-        toneBlitScene.add(plane);
-    }
-
-    // shared by every Volume material: segment bounds for the peel-interleaved
-    // composition (#277). Black (z == 0) stands in for the near plane on the first
-    // segment; white (z == 1) reads as "no bound" through the peelT sentinel.
-    const peelDummyNear = new THREE.DataTexture(new Float32Array([0.0]), 1, 1, THREE.RedFormat, THREE.FloatType);
-    const peelDummyFar = new THREE.DataTexture(new Float32Array([1.0]), 1, 1, THREE.RedFormat, THREE.FloatType);
-
-    peelDummyNear.needsUpdate = true;
-    peelDummyFar.needsUpdate = true;
-
-    self.k3dVolumePeel = {
-        uPeelSegment: { value: 0 },
-        uPeelNearTexture: { value: peelDummyNear },
-        uPeelFarTexture: { value: peelDummyFar },
-        uPeelSize: { value: new THREE.Vector2(1, 1) },
-        uPeelInvProjection: { value: new THREE.Matrix4() },
-        uPeelInvView: { value: new THREE.Matrix4() },
-    };
-
-    self.renderer = new THREE.WebGLRenderer({
-        alpha: true,
-        precision: 'highp',
-        premultipliedAlpha: true,
-        antialias: K3D.parameters.antialias > 0,
-        logarithmicDepthBuffer: K3D.parameters.logarithmicDepthBuffer,
-        canvas,
-        context,
-    });
-
-    // three r152 turned colour management on and made sRGB the default output. K3D composites its
-    // own render targets, so the encode would land only on part of the pipeline - keep it linear.
+    // K3D composites its own render targets, so the encode would land only on part of the
+    // pipeline - keep it linear
     self.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+    self.renderer.toneMapping = THREE.NoToneMapping;
+    self.renderer.setClearColor(0, 0);
+    self.renderer.autoClear = false;
 
-    if (!context) {
-        if (typeof WebGL2RenderingContext !== 'undefined') {
-            error(
-                'WEBGL Error',
-                'Your browser appears to support WebGL2 but it might '
-                + 'be disabled. Try updating your OS and/or video card driver.',
-                true,
-            );
-        } else {
-            error(
-                'WEBGL Error',
-                "It's look like your browser has no WebGL2 support.",
-                true,
-            );
-        }
-    }
-
-    function handleContextLoss(event) {
-        event.preventDefault();
+    self.renderer.onDeviceLost = function (info) {
         K3D.disable();
-        error('WEBGL Error', 'Context lost.', false);
-    }
-
-    K3D.colorOnBeforeCompile = colorOnBeforeCompile.bind(this, globalPeelUniforms);
-    K3D.createAODepthMaterial = createAODepthMaterial.bind(this, globalPeelUniforms);
-
-    canvas.addEventListener('webglcontextlost', handleContextLoss, false);
-
-    self.renderer.removeContextLossListener = function () {
-        canvas.removeEventListener('webglcontextlost', handleContextLoss);
+        error('GPU Error', `Device lost: ${info && info.message}`, false);
     };
 
-    const gl = self.renderer.getContext();
+    // three asks for the default limits; a volume upload stages through a buffer the size
+    // of the texture, and the default maxBufferSize (256 MB) stops at 400^3 floats
+    const limits = backend === 'webgpu'
+        ? navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).then((adapter) => {
+            if (adapter && self.renderer.backend.parameters) {
+                self.renderer.backend.parameters.requiredLimits = {
+                    maxBufferSize: adapter.limits.maxBufferSize,
+                    maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
+                };
+            }
+        }, () => {})
+        : Promise.resolve();
 
-    // Absent in fingerprinting-hardened browsers (Tor, privacy.resistFingerprinting). This
-    // runs synchronously from the K3D.Core constructor, so it must not be assumed present.
-    const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+    // render() and clear() throw until init() settles; everything that touches the GPU
+    // waits for this
+    self.ready = limits.then(() => self.renderer.init()).then(() => {
+        const gpuBackend = isWebGPU(self.renderer) ? 'webgpu' : 'webgl2';
+        const info = {
+            backend: gpuBackend,
+            vendor: null,
+            renderer: null,
+            unmaskedVendor: null,
+            unmaskedRenderer: null,
+            isFallbackAdapter: null,
+            maxTextureSize: null,
+            maxTexture3DSize: null,
+            features: [],
+        };
 
-    // kept rather than only logged: a container that falls back to software rendering says so
-    // nowhere else, and from Python the console is out of reach
-    K3D.glInfo = {
-        vendor: gl.getParameter(gl.VENDOR),
-        renderer: gl.getParameter(gl.RENDERER),
-        unmaskedVendor: debugInfo ? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) : null,
-        unmaskedRenderer: debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : null,
-        version: gl.getParameter(gl.VERSION),
-        depthBits: gl.getParameter(gl.DEPTH_BITS),
-        stencilBits: gl.getParameter(gl.STENCIL_BITS),
-        maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE),
-        maxTextureImageUnits: gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS),
-    };
+        if (gpuBackend === 'webgpu') {
+            installPlain3DTextures(self.renderer);
 
-    if (debugInfo) {
-        console.log('K3D: (UNMASKED_VENDOR_WEBGL)', K3D.glInfo.unmaskedVendor);
-        console.log('K3D: (UNMASKED_RENDERER_WEBGL)', K3D.glInfo.unmaskedRenderer);
-    }
-    console.log('K3D: (depth bits)', K3D.glInfo.depthBits);
-    console.log('K3D: (stencil bits)', K3D.glInfo.stencilBits);
+            const { device } = self.renderer.backend;
+            const adapterInfo = (self.renderer.backend.adapter && self.renderer.backend.adapter.info)
+                || device.adapterInfo || {};
 
-    const depthPeel = createDepthPeel(K3D, self, {
-        gl,
-        globalPeelUniforms,
-        toneMappingMode,
-        planeGeometry,
-        depthMaterial,
-        peelDummyNear,
-        peelDummyFar,
-        aoState: ao.state,
+            info.vendor = adapterInfo.vendor || null;
+            info.renderer = adapterInfo.architecture || adapterInfo.description || null;
+            info.unmaskedVendor = info.vendor;
+            info.unmaskedRenderer = [adapterInfo.vendor, adapterInfo.architecture, adapterInfo.description]
+                .filter(Boolean).join(' ') || null;
+            info.isFallbackAdapter = Boolean(adapterInfo.isFallbackAdapter);
+            info.maxTextureSize = device.limits.maxTextureDimension2D;
+            info.maxTexture3DSize = device.limits.maxTextureDimension3D;
+            info.features = [...device.features];
+        } else {
+            const { gl } = self.renderer.backend;
+            const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+
+            info.vendor = gl.getParameter(gl.VENDOR);
+            info.renderer = gl.getParameter(gl.RENDERER);
+            info.unmaskedVendor = debugInfo ? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) : null;
+            info.unmaskedRenderer = debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : null;
+            info.maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+            info.maxTexture3DSize = gl.getParameter(gl.MAX_3D_TEXTURE_SIZE);
+        }
+
+        // kept rather than only logged: a container that falls back to software rendering says
+        // so nowhere else, and from Python the console is out of reach
+        K3D.gpuInfo = info;
+        K3D.glInfo = info;
+
+        console.log(`K3D: ${gpuBackend} (${info.unmaskedRenderer || info.renderer})`);
+    }, (e) => {
+        error('GPU Error', `Neither WebGPU nor WebGL2 could start: ${e && e.message}`, true);
+        throw e;
     });
-    const depthPeelRender = depthPeel.render;
+
+    function ensureFrameTarget() {
+        self.renderer.getDrawingBufferSize(drawingBufferSize);
+
+        const width = Math.max(1, drawingBufferSize.x);
+        const height = Math.max(1, drawingBufferSize.y);
+
+        if (frameTarget !== null && frameTarget.width === width && frameTarget.height === height) {
+            return frameTarget;
+        }
+
+        if (frameTarget !== null) {
+            frameTarget.dispose();
+        }
+
+        frameTarget = new THREE.RenderTarget(width, height, {
+            samples: K3D.parameters.antialias > 0 ? 4 : 0,
+            depthBuffer: true,
+            stencilBuffer: true,
+        });
+        // nothing reads this depth back, and the WebGL2 backend resolves after every pass:
+        // a depth+stencil resolve costs ANGLE on D3D11 4 ms per pass at 1280x720
+        frameTarget.resolveDepthBuffer = false;
+        frameTarget.resolveStencilBuffer = false;
+
+        return frameTarget;
+    }
+
+    // K3D's viewports are in CSS pixels from the bottom-left, as WebGL had them
+    function frameViewport(x, y, width, height) {
+        const ratio = self.renderer.getPixelRatio();
+
+        setTargetViewport(
+            frameTarget,
+            Math.round(x * ratio),
+            Math.round(y * ratio),
+            Math.round(width * ratio),
+            Math.round(height * ratio),
+        );
+    }
+
+    function presentFrame() {
+        if (headless || frameTarget === null) {
+            return;
+        }
+
+        self.renderer.setRenderTarget(null);
+        self.renderer.getSize(cssSize);
+        self.renderer.setViewport(0, 0, cssSize.x, cssSize.y);
+        present.source.value = frameTarget.texture;
+        present.quad.render(self.renderer);
+    }
+
+    function applyClippingPlanes() {
+        self.K3DObjects.clippingPlanes = K3D.parameters.clippingPlanes.map(
+            (plane) => new THREE.Plane(new THREE.Vector3().fromArray(plane), plane[3]),
+        );
+    }
 
     function directRender(scene, camera, rt) {
-        if (typeof (rt) === 'undefined') {
-            rt = null;
-        }
+        const destination = rt || frameTarget;
 
         // the tone curve needs the frame in a texture first - render via an
         // intermediate target mirroring the destination, then blit through the curve
         if (toneMappingMode.value !== 0 && scene === self.scene) {
-            const width = rt ? rt.width : K3D.getWorld().width;
-            const height = rt ? rt.height : K3D.getWorld().height;
-            const viewport = new THREE.Vector4();
-
-            self.renderer.getViewport(viewport);
+            const { width, height } = destination;
 
             if (toneTarget === null || toneTarget.width !== width || toneTarget.height !== height) {
                 if (toneTarget !== null) {
                     toneTarget.dispose();
                 }
 
-                toneTarget = new THREE.WebGLRenderTarget(width, height, {
+                toneTarget = new THREE.RenderTarget(width, height, {
                     minFilter: THREE.NearestFilter,
                     magFilter: THREE.NearestFilter,
                     type: THREE.HalfFloatType,
                 });
             }
 
+            toneTarget.viewport.copy(destination.viewport);
             self.renderer.setRenderTarget(toneTarget);
-            self.renderer.setViewport(viewport);
             self.renderer.setClearColor(0, 0);
-            self.renderer.clear();
+            self.renderer.autoClear = true;
             self.renderer.render(scene, camera);
+            self.renderer.autoClear = false;
 
             // AO on the linear image, before the curve
-            ao.applyOverlay(camera, rt);
+            ao.applyOverlay(camera, rt, toneTarget);
 
-            toneBlitMaterial.uniforms.tDiffuse.value = toneTarget.texture;
-            toneBlitMaterial.uniforms.uSize.value.set(width, height);
-            toneBlitMaterial.uniforms.uPremultiplied.value = 1;
+            toneBlit.source.value = toneTarget.texture;
+            toneBlit.premultiplied.value = 1;
 
-            self.renderer.setRenderTarget(rt);
-            self.renderer.setViewport(viewport);
-            self.renderer.render(toneBlitScene, fsCamera);
+            self.renderer.setRenderTarget(destination);
+            toneBlit.quad.render(self.renderer);
 
             return;
         }
 
-        self.renderer.setRenderTarget(rt);
+        self.renderer.setRenderTarget(destination);
         self.renderer.render(scene, camera);
 
         // grid and axes go through directRender too - only the main scene gets AO
         if (scene === self.scene) {
-            ao.applyOverlay(camera, rt);
+            ao.applyOverlay(camera, rt, destination);
         }
     }
 
+    self.directRender = directRender;
+    self.frameTarget = () => frameTarget;
+
     // everything cinematic past the choice of mode: presentation, compose, OIDN, screenshots
     const cinematicPresenter = createCinematicPresenter(K3D, self, {
-        fsCamera,
-        planeGeometry,
-        depthMaterial,
-        globalPeelUniforms,
-        peelDummyNear,
-        toneBlitMaterial,
-        toneBlitScene,
+        toneBlit,
         directRender,
+        ensureFrameTarget,
+        frameViewport,
+        presentFrame,
     });
 
     function render() {
@@ -269,30 +292,31 @@ module.exports = function (K3D) {
                 return;
             }
 
-            const size = new THREE.Vector2();
+            self.renderer.getSize(cssSize);
 
-            self.renderer.getSize(size);
+            const size = cssSize.clone();
+
+            ensureFrameTarget();
 
             K3D.refreshGrid();
 
-            self.renderer.clippingPlanes = [];
-
             self.camera.updateMatrixWorld();
 
-            self.renderer.clear();
-
-            self.renderer.setViewport(0, 0, size.x, size.y);
+            self.renderer.setRenderTarget(frameTarget);
+            frameViewport(0, 0, size.x, size.y);
+            self.renderer.setClearColor(0, 0);
+            // the clear rides in the grid's pass: on WebGPU a clear() is a pass and a submit
+            self.renderer.autoClear = true;
             self.renderer.render(self.gridScene, self.camera);
+            self.renderer.autoClear = false;
 
-            K3D.parameters.clippingPlanes.forEach((plane) => {
-                self.renderer.clippingPlanes.push(new THREE.Plane(new THREE.Vector3().fromArray(plane), plane[3]));
-            });
+            applyClippingPlanes();
 
             K3D.dispatch(K3D.events.BEFORE_RENDER);
 
             ao.compute(size.x, size.y);
 
-            const currentRenderMethod = K3D.parameters.depthPeels > 0 ? depthPeelRender : directRender;
+            const currentRenderMethod = K3D.parameters.depthPeels > 0 ? depthPeel.render : directRender;
 
             let p = Promise.resolve();
             const originalControlsEnabledState = self.controls.enabled;
@@ -329,10 +353,11 @@ module.exports = function (K3D) {
                             // which in volumeSides mode is one quadrant
                             const chunkCamera = viewport < 3 ? cameras[viewport] : self.camera;
 
-                            self.renderer.setViewport(x + c[0], y, c[1], height);
+                            frameViewport(x + c[0], y, c[1], height);
                             chunkCamera.setViewOffset(width, height, c[0], 0, c[1], height);
 
                             currentRenderMethod(self.scene, chunkCamera);
+                            presentFrame();
                         });
 
                         // one macrotask instead of a fixed 50 ms per chunk
@@ -356,7 +381,7 @@ module.exports = function (K3D) {
                             }
                         }
 
-                        self.renderer.setViewport(x, y, width, height);
+                        frameViewport(x, y, width, height);
 
                         if (viewport < 3) {
                             currentRenderMethod(self.scene, cameras[viewport]);
@@ -383,23 +408,21 @@ module.exports = function (K3D) {
             p = p.then(() => {
                 self.controls.enabled = originalControlsEnabledState;
 
-                self.renderer.setViewport(
+                // the compass is an overlay outside K3DObjects, so the clipping planes miss it
+                self.renderer.setRenderTarget(frameTarget);
+                frameViewport(
                     size.x - self.axesHelper.width,
                     0,
                     self.axesHelper.width,
                     self.axesHelper.height,
                 );
-                // the compass is an overlay, not part of the scene: global clipping planes are
-                // still set here and would cut it, which the offscreen path already avoids
-                const scenePlanes = self.renderer.clippingPlanes;
-
-                self.renderer.clippingPlanes = [];
                 self.renderer.render(self.axesHelper.scene, self.axesHelper.camera);
-                self.renderer.clippingPlanes = scenePlanes;
 
-                self.renderer.setViewport(0, 0, size.x, size.y);
+                frameViewport(0, 0, size.x, size.y);
                 self.camera.clearViewOffset();
                 cameras.forEach((camera) => camera.clearViewOffset());
+
+                presentFrame();
 
                 K3D.dispatch(K3D.events.RENDERED);
 
@@ -408,17 +431,9 @@ module.exports = function (K3D) {
         });
     }
 
-    depthMaterial.side = THREE.DoubleSide;
-    depthMaterial.depthPacking = THREE.RGBADepthPacking;
-    depthMaterial.onBeforeCompile = depthOnBeforeCompile.bind(null, globalPeelUniforms);
-    depthMaterial.needsUpdate = true;
-
-    this.renderer.setClearColor(0, 0);
-    this.renderer.autoClear = false;
-
-    // NOT renderer.toneMapping: three bakes it into programs only for canvas draws
-    // (getParameters: currentRenderTarget === null), and screenshots, strips and the
-    // peel pipeline all compose through targets. One uniform, zero recompiles.
+    // NOT renderer.toneMapping: three applies it only in the output pass to the canvas, and
+    // screenshots, strips and the peel pipeline all compose through targets. One uniform,
+    // zero recompiles.
     self.applyToneMapping = function (name) {
         const map = {
             none: 0,
@@ -429,6 +444,10 @@ module.exports = function (K3D) {
         toneMappingMode.value = map[name] || 0;
     };
 
+    function scheduledRender() {
+        return self.ready.then(render);
+    }
+
     // in cinematic the unforced render requests of one tick collapse into a single
     // accumulation; headless drops them entirely - there every frame is forced
     let coalescedRender = null;
@@ -437,11 +456,18 @@ module.exports = function (K3D) {
         K3D.labels = [];
 
         if (K3D.parameters.renderer === 'cinematic' && !force) {
-            if (typeof window !== 'undefined' && typeof window.headlessK3D !== 'undefined') {
+            if (headless) {
                 return Promise.resolve(null);
             }
 
-            // abort now, not when the coalesced render starts: the in-flight accumulation is superseded
+            // the loop restarts itself when the camera moves; aborting it here cancels the
+            // frame it has queued, and pointer events arrive right before that frame, so a
+            // drag at one event a frame would cancel every frame of it
+            if (cinematicPresenter.isRunning()) {
+                return Promise.resolve(null);
+            }
+
+            // abort now, not when the coalesced render starts: the accumulation is superseded
             cinematicPresenter.abort();
 
             if (coalescedRender === null) {
@@ -456,7 +482,7 @@ module.exports = function (K3D) {
             return coalescedRender;
         }
 
-        // a forced render queues behind an accumulation whose result is already obsolete - abandon it
+        // a forced render queues behind an accumulation whose result is already obsolete
         if (force && K3D.parameters.renderer === 'cinematic') {
             cinematicPresenter.abort();
         }
@@ -466,7 +492,7 @@ module.exports = function (K3D) {
         if (renderingPromise === null) {
             // clear the queue only while this link is still its tail: clearing it from an older
             // link lets the next unforced request start a second render beside the one in flight
-            const link = render().then(() => {
+            const link = scheduledRender().then(() => {
                 if (renderingPromise === link) {
                     renderingPromise = null;
                 }
@@ -478,7 +504,7 @@ module.exports = function (K3D) {
         }
 
         if (force) {
-            const link = renderingPromise.then(render).then(() => {
+            const link = renderingPromise.then(scheduledRender).then(() => {
                 if (renderingPromise === link) {
                     renderingPromise = null;
                 }
@@ -490,23 +516,17 @@ module.exports = function (K3D) {
         return renderingPromise;
     };
 
-    this.renderOffScreen = function (width, height) {
-        if (K3D.parameters.renderer === 'cinematic') {
-            return cinematicPresenter.offScreen(width, height);
-        }
-
+    function renderOffScreen(width, height) {
         const chunkHeights = [];
         const chunkCount = Math.max(Math.min(128, K3D.parameters.renderingSteps), 1);
         const aaLevel = Math.max(Math.min(5, K3D.parameters.antialias), 0);
-        const currentRenderMethod = K3D.parameters.depthPeels > 0 ? depthPeelRender : directRender;
+        const currentRenderMethod = K3D.parameters.depthPeels > 0 ? depthPeel.render : directRender;
 
         const s = height / chunkCount;
 
-        const size = new THREE.Vector2();
+        self.renderer.getSize(cssSize);
 
-        self.renderer.getSize(size);
-
-        const scale = Math.max(width / size.x, height / size.y);
+        const scale = Math.max(width / cssSize.x, height / cssSize.y);
 
         for (let i = 0; i < chunkCount; i++) {
             const o1 = Math.round(i * s);
@@ -515,21 +535,18 @@ module.exports = function (K3D) {
         }
 
         // Full height even when chunked: the chunks are selected by scissor, so they share one
-        // target and one projection. It costs no more than this path already paid - the grid
-        // pass allocated a full-height target of its own - and it costs less, because that
-        // second allocation is now the same object.
-        const rt = new THREE.WebGLRenderTarget(width, height, {
+        // target and one projection.
+        const rt = new THREE.RenderTarget(width, height, {
             type: THREE.FloatType,
         });
 
-        const rtAxesHelper = new THREE.WebGLRenderTarget(
-            self.axesHelper.width * scale,
-            self.axesHelper.height * scale,
+        const rtAxesHelper = new THREE.RenderTarget(
+            Math.round(self.axesHelper.width * scale),
+            Math.round(self.axesHelper.height * scale),
             {
                 type: THREE.FloatType,
             },
         );
-        self.renderer.clippingPlanes = [];
 
         return getSSAAChunkedRender(
             self.renderer,
@@ -543,17 +560,17 @@ module.exports = function (K3D) {
             directRender,
         ).then((result) => {
             const axesHelper = new Uint8ClampedArray(width * height * 4);
+            // rows run top-down: the compass sits in the bottom-right corner
+            const top = height - rtAxesHelper.height;
 
             for (let y = 0; y < rtAxesHelper.height; y++) {
-                // fast row-copy
                 axesHelper.set(
-                    result.slice(y * rtAxesHelper.width * 4, (y + 1) * rtAxesHelper.width * 4),
-                    (y * width + width - rtAxesHelper.width) * 4,
+                    result.subarray(y * rtAxesHelper.width * 4, (y + 1) * rtAxesHelper.width * 4),
+                    ((top + y) * width + width - rtAxesHelper.width) * 4,
                 );
             }
 
             // the grid is read out before the scene draws over it
-
             return getSSAAChunkedRender(
                 self.renderer,
                 self.gridScene,
@@ -565,9 +582,7 @@ module.exports = function (K3D) {
                 aaLevel,
                 directRender,
             ).then((grid) => {
-                K3D.parameters.clippingPlanes.forEach((plane) => {
-                    self.renderer.clippingPlanes.push(new THREE.Plane(new THREE.Vector3().fromArray(plane), plane[3]));
-                });
+                applyClippingPlanes();
 
                 ao.compute(width, height);
 
@@ -588,5 +603,22 @@ module.exports = function (K3D) {
                 });
             });
         });
+    }
+
+    this.renderOffScreen = function (width, height) {
+        return self.ready.then(() => (K3D.parameters.renderer === 'cinematic'
+            ? cinematicPresenter.offScreen(width, height)
+            : renderOffScreen(width, height)));
+    };
+
+    this.disposeGPU = function () {
+        [frameTarget, toneTarget].forEach((target) => {
+            if (target) {
+                target.dispose();
+            }
+        });
+        frameTarget = null;
+        toneTarget = null;
+        self.renderer.dispose();
     };
 };

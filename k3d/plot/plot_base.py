@@ -21,6 +21,8 @@ class PlotBase(K3DAnyWidget):
     # readonly (specified at creation)
     antialias = Int(min=0, max=5).tag(sync=True)
     logarithmic_depth_buffer = Bool(True).tag(sync=True)
+    # the GPU API; 'auto' takes WebGPU where the browser has it
+    backend = Unicode("auto").tag(sync=True)
     height = Int().tag(sync=True)
 
     # readonly (not to be modified directly)
@@ -79,6 +81,13 @@ class PlotBase(K3DAnyWidget):
     environment = TraitAny(default_value="neutral").tag(
         sync=True, to_json=environment_to_json, from_json=environment_from_json
     )
+
+    @validate("backend")
+    def _validate_backend(self, proposal):
+        if proposal["value"] not in ("auto", "webgpu", "webgl2"):
+            raise TraitError("backend must be 'auto', 'webgpu' or 'webgl2'")
+
+        return proposal["value"]
 
     @validate("environment")
     def _resolve_environment(self, proposal):
@@ -324,6 +333,7 @@ class PlotBase(K3DAnyWidget):
             self,
             antialias: int = 3,
             logarithmic_depth_buffer: bool = True,
+            backend: str = "auto",
             background_color: int = 0xFFFFFF,
             camera_auto_fit: bool = True,
             grid_auto_fit: bool = True,
@@ -400,6 +410,7 @@ class PlotBase(K3DAnyWidget):
 
         self.antialias = antialias
         self.logarithmic_depth_buffer = logarithmic_depth_buffer
+        self.backend = backend
         self.camera_auto_fit = camera_auto_fit
         self.grid_auto_fit = grid_auto_fit
         self.fps_meter = fps_meter

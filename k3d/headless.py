@@ -2,6 +2,7 @@ import atexit
 import copy
 import hashlib
 import logging
+import os
 import threading
 import time
 from base64 import b64decode
@@ -420,6 +421,9 @@ class k3d_remote:
                 logger.error(f"Error in generate route: {e}")
                 raise
 
+        # the renderer is built before the first sync, so the backend travels in the page URL
+        backend = getattr(k3d_plot, "backend", "auto")
+        query = "" if backend == "auto" else "?backend=" + backend
         deadline = time.monotonic() + startup_timeout
         while not self.browser.execute_script(
                 "return typeof(window.headlessK3D) !== 'undefined'"
@@ -431,7 +435,7 @@ class k3d_remote:
                     % (startup_timeout, _browser_errors(self.browser))
                 )
             time.sleep(1)
-            self.browser.get(url="http://localhost:" + str(self.port) + "/headless.html")
+            self.browser.get(url="http://localhost:" + str(self.port) + "/headless.html" + query)
 
         self.browser.execute_script(f"window.init({width}, {height});")
 
@@ -542,6 +546,17 @@ class k3d_remote:
         return self.browser.execute_script(
             "return typeof K3DInstance !== 'undefined' && K3DInstance "
             "? K3DInstance.glInfo : null;"
+        )
+
+    def get_gpu_info(self):
+        """The backend ('webgpu' or 'webgl2'), the adapter and its limits, or None before the GPU is up.
+
+        WebGPU falls back to the WebGL2 backend of the same renderer without failing, so a run
+        that expected WebGPU checks gpuInfo['backend'] rather than trusting the browser flags.
+        """
+        return self.browser.execute_script(
+            "return typeof K3DInstance !== 'undefined' && K3DInstance "
+            "? (K3DInstance.gpuInfo || null) : null;"
         )
 
     def get_browser_screenshot(self):
@@ -668,8 +683,14 @@ def get_headless_driver(no_headless=False, gpu=False, extra_args=None):
             options.add_argument("--headless")
             options.add_argument("--enable-unsafe-swiftshader")
 
-        # the cinematic denoiser runs on WebGPU, which headless Chrome leaves off
+        # the renderer is WebGPU, which headless Chrome leaves off
         options.add_argument("--enable-unsafe-webgpu")
+        # Tint's bounds check on every buffer and texture access costs 13% of the path tracer's
+        # time on SwiftShader, but without it some kernel reads out of bounds at a budget of one
+        # or two samples and takes the GPU process down (reproduced on a bare mesh, with the medium
+        # hooks off; not located yet). K3D_DAWN_ROBUSTNESS=0 drops the check for measurements
+        if os.environ.get("K3D_DAWN_ROBUSTNESS") == "0":
+            options.add_argument("--enable-dawn-features=disable_robustness")
 
     for arg in extra_args or []:
         options.add_argument(arg)
