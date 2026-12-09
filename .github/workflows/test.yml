@@ -1,11 +1,16 @@
 name : Test
 
 on :
+  # main only: devel is tested by its pull request into main. A push to devel with that pull
+  # request open ran the visual suite twice on one commit - the push ref and the pull request
+  # ref are different concurrency groups - and two 3-hour suites side by side pushed one past
+  # the 6-hour job limit. A devel commit with no pull request open is run by hand.
   push :
-    branches : [ main, devel ]
+    branches : [ main ]
   pull_request :
+  workflow_dispatch :
 
-# A rapid push sequence used to queue 1.5-hour visual jobs behind each other. Only the newest
+# A rapid push sequence used to queue 3-hour visual jobs behind each other. Only the newest
 # commit's answer is worth anything, so the older runs are cancelled rather than waited for.
 concurrency :
   group : ${{ github.workflow }}-${{ github.ref }}
