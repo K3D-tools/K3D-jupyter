@@ -66,34 +66,38 @@ class TF_editor(K3DAnyWidget):
 
     @validate("color_map")
     def _validate_color_map(self, proposal: TypingDict[str, Any]) -> np.ndarray:
-        if proposal["value"].shape == ():
+        if proposal["value"].shape == () or proposal["value"].size == 0:
             return proposal["value"]
 
-        cm_min, cm_max = np.min(proposal["value"][::4]), np.max(proposal["value"][::4])
+        # ravel first: a colormap given as (N, 4) slices by row with [::4], mixing positions
+        # and RGB values and leaving the remaining rows unscaled
+        positions = proposal["value"].ravel()[::4]
+        cm_min, cm_max = np.min(positions), np.max(positions)
 
-        if cm_min == 0.0 and cm_max == 1.0:
+        if (cm_min == 0.0 and cm_max == 1.0) or cm_min == cm_max:
             return proposal["value"]
 
-        # a copy: the trait casts without copying when the dtype already matches, so this
-        # would otherwise rescale the caller's own array behind its back
-        value = np.array(proposal["value"], copy=True)
-        value[::4] = (value[::4] - cm_min) / (cm_max - cm_min)
+        # a C-contiguous copy: the trait casts without copying when the dtype already matches,
+        # and ravel() on a C-contiguous array returns a view so rescaling preserves shape
+        value = np.array(proposal["value"], copy=True, order="C")
+        value.ravel()[::4] = (value.ravel()[::4] - cm_min) / (cm_max - cm_min)
 
         return value
 
     @validate("opacity_function")
     def _validate_opacity_function(self, proposal: TypingDict[str, Any]) -> np.ndarray:
-        if proposal["value"].shape == ():
+        if proposal["value"].shape == () or proposal["value"].size == 0:
             return proposal["value"]
 
-        of_min, of_max = np.min(proposal["value"][::2]), np.max(proposal["value"][::2])
+        positions = proposal["value"].ravel()[::2]
+        of_min, of_max = np.min(positions), np.max(positions)
 
-        if of_min == 0.0 and of_max == 1.0:
+        if (of_min == 0.0 and of_max == 1.0) or of_min == of_max:
             return proposal["value"]
 
         # a copy, for the same reason as the colormap above
-        value = np.array(proposal["value"], copy=True)
-        value[::2] = (value[::2] - of_min) / (of_max - of_min)
+        value = np.array(proposal["value"], copy=True, order="C")
+        value.ravel()[::2] = (value.ravel()[::2] - of_min) / (of_max - of_min)
 
         return value
 
@@ -116,8 +120,9 @@ def transfer_function_editor(
             typles should have value 0.0, the last 1.0; opacity is in the range 0.0 to 1.0.
     """
     if opacity_function is None:
+        values = np.asarray(color_map, dtype=np.float32).ravel()[::4]
         opacity_function = np.array(
-            [np.min(color_map[::4]), 0.0, np.max(color_map[::4]), 1.0], dtype=np.float32
+            [np.min(values), 0.0, np.max(values), 1.0], dtype=np.float32
         )
 
     return TF_editor(height, color_map, opacity_function)
