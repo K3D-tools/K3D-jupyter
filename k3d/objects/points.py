@@ -99,9 +99,12 @@ class Points(DrawableWithCallback):
     )
 
     def __init__(self, **kwargs):
-        resolve_color(kwargs, ("colors", "attribute"))
+        sources = ("colors", "attribute")
+        left_out = [resolve_color(kwargs, sources)]
 
         super().__init__(**kwargs)
+
+        self._follow_color_sources(left_out, sources)
 
         self.set_trait("type", "Points")
 

@@ -11,7 +11,7 @@ from ..helpers import check_attribute_color_range, image_format, pack_colors
 from ..objects import STL, Line, Lines, Mesh, Surface
 from ..objects.base import has_data
 from ..transform import process_transform_arguments
-from .common import _default_color, default_colormap, factory_color
+from .common import _default_color, default_colormap
 
 # only LineMesh builds a lit material; thick and simple draw unlit tubes and lines, so these
 # two traits reach the browser and nothing reads them
@@ -495,8 +495,6 @@ def mesh(
 
     if texture is not None and texture_file_format is None:
         texture_file_format = image_format(texture)
-
-    color = factory_color(color, colors, attribute, triangles_attribute, texture)
 
     if color_map is None:
         color_map = default_colormap

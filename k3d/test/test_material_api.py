@@ -52,6 +52,35 @@ def test_an_object_built_directly_gets_white_next_to_a_source():
     assert Mesh(vertices=TRIANGLE[0], indices=TRIANGLE[1], colors=[1, 2, 3]).color == 0xFFFFFF
 
 
+def test_a_colour_left_out_follows_a_source_set_later():
+    # an object made empty and filled afterwards (#576): the default blue would tint the colormap
+    points = k3d.points([], color_range=(400, 700))
+    assert points.color == _default_color
+
+    points.positions = [[-1, -1, -1], [0, 0, 0], [1, 1, 1]]
+    points.attribute = [400, 550, 700]
+    assert points.color == 0xFFFFFF
+
+    points.attribute = []
+    assert points.color == _default_color
+
+    mesh = k3d.mesh(*TRIANGLE)
+    mesh.attribute = [0, 1, 2]
+    assert mesh.color == 0xFFFFFF
+
+
+def test_a_colour_given_stays_when_a_source_comes_later():
+    given = k3d.points([[0, 0, 0]], color=0x00FF00)
+    given.attribute = [0.5]
+    assert given.color == 0x00FF00
+
+    # chosen after the object was made, it is the user's just the same
+    vectors = k3d.vectors([0, 0, 0], [1, 1, 1])
+    vectors.head_color = 0x808080
+    vectors.colors = [0xFF0000, 0x00FF00]
+    assert (vectors.origin_color, vectors.head_color) == (0xFFFFFF, 0x808080)
+
+
 @pytest.mark.parametrize("colors, packed, alpha", [
     (np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]), [0xFF0000, 0x00FF00, 0x0000FF], None),
     (np.array([[255, 128, 0, 255], [0, 0, 0, 0], [1, 2, 3, 51]], np.uint8),

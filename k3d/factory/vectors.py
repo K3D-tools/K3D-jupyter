@@ -8,7 +8,7 @@ import numpy as np
 
 from ..objects import VectorField, Vectors
 from ..transform import process_transform_arguments
-from .common import _default_color, factory_color
+from .common import _default_color
 
 # Type aliases for better readability
 ArrayLike = Union[TypingList, np.ndarray, Tuple]
@@ -173,7 +173,6 @@ def vectors(
     """
     if colors is None:
         colors = []
-    color = factory_color(color, colors)
     if labels is None:
         labels = []
 

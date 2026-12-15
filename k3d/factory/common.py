@@ -1,10 +1,10 @@
 """Common constants and utilities for factory functions."""
 
 from ..colormaps import matplotlib_color_maps
-from ..objects.base import has_data
+from ..objects.base import DEFAULT_COLOR
 
 # Default colors and constants
-_default_color = 0x0000FF  # blue
+_default_color = DEFAULT_COLOR  # blue
 nice_colors = (
     0xE6194B,
     0x3CB44B,
@@ -31,11 +31,3 @@ nice_colors = (
 )
 
 default_colormap = matplotlib_color_maps.Inferno
-
-
-def factory_color(color, *sources):
-    """A colour left out: None next to another source (the object makes it white), else the default."""
-    if color is not None:
-        return color
-
-    return None if any(has_data(source) for source in sources) else _default_color
