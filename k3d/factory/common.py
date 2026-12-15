@@ -3,6 +3,9 @@
 from ..colormaps import matplotlib_color_maps
 from ..objects.base import DEFAULT_COLOR
 
+# _default_color is read by the other factory modules and re-exported by k3d itself
+__all__ = ["_default_color", "default_colormap", "nice_colors"]
+
 # Default colors and constants
 _default_color = DEFAULT_COLOR  # blue
 nice_colors = (
