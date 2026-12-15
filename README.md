@@ -6,6 +6,7 @@
 [![CodeQL](https://github.com/K3D-tools/K3D-jupyter/workflows/CodeQL/badge.svg)](https://github.com/K3D-tools/K3D-jupyter/actions)
 [![GitHub Sponsor](https://img.shields.io/github/sponsors/K3D-tools?label=Sponsor&logo=GitHub)](https://github.com/sponsors/K3D-tools)
 [![Mentioned in Awesome VTK](https://awesome.re/mentioned-badge.svg)](https://github.com/tkoyama010/awesome-vtk)
+[![ascl:2610.001](https://img.shields.io/badge/ascl-2610.001-blue.svg?colorB=262255)](https://ascl.net/2610.001)
 
 <div>
 
@@ -130,7 +131,8 @@ K3D-jupyter follows the Python Software Foundation Code of Conduct in everything
 K3D is MIT-licensed and stays that way - nothing is held back for paying users.
 If it saves you time, you can help keep it maintained:
 
-- **Cite it** - the metadata is in [CITATION.cff](CITATION.cff)
+- **Cite it** - the metadata is in [CITATION.cff](CITATION.cff); K3D is also listed in the
+  Astrophysics Source Code Library as [ascl:2610.001](https://ascl.net/2610.001)
 - **Sponsor it** - [GitHub Sponsors](https://github.com/sponsors/K3D-tools), any amount
 - **Support plans, sponsored features and integration help** for labs and companies,
   with an invoice - [k3d-jupyter.org/support.html](https://k3d-jupyter.org/support.html)

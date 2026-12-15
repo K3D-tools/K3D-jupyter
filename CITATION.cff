@@ -3,9 +3,9 @@ title: K3D-jupyter
 message: If you use this software, please cite it using the metadata from this file.
 type: software
 abstract: >-
-  WebGL 3D plotting for Jupyter. K3D renders meshes, isosurfaces, volumes, voxels, point
-  clouds, lines and VTK objects from plain NumPy arrays, and carries a path-traced
-  cinematic renderer for publication-quality stills.
+  WebGPU 3D plotting for Jupyter, with WebGL2 where the browser has no WebGPU. K3D renders
+  meshes, isosurfaces, volumes, voxels, point clouds, lines and VTK objects from plain NumPy
+  arrays, and carries a path-traced cinematic renderer for publication-quality stills.
 authors:
   - given-names: Artur
     family-names: Trzęsiok
@@ -20,6 +20,7 @@ repository-code: https://github.com/K3D-tools/K3D-jupyter
 url: https://k3d-jupyter.org
 keywords:
   - 3D visualization
+  - WebGPU
   - WebGL
   - Jupyter
   - volume rendering
@@ -30,6 +31,9 @@ identifiers:
   - type: doi
     value: 10.5281/zenodo.3247652
     description: Concept DOI for all versions
+  - type: url
+    value: https://ascl.net/2610.001
+    description: Astrophysics Source Code Library entry, ascl:2610.001
 # newest published version, not the working tree - bump on release
-version: 3.1.2
-date-released: "2026-10-02"
+version: 3.2.0
+date-released: "2026-10-05"
