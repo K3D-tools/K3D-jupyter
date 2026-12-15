@@ -245,7 +245,8 @@ def to_json(
             ret[str(key)] = to_json(key, value, property, compression_level)
 
         return ret
-    if isinstance(input, np.ndarray) and input.dtype is np.dtype(object):
+    # no typed array for it in the browser: booleans, strings and objects travel as a list
+    if isinstance(input, np.ndarray) and input.dtype.kind not in "uif":
         return to_json(name, input.tolist(), obj, compression_level)
     if isinstance(input, list):
         property = obj[name]

@@ -159,7 +159,9 @@ class Drawable(K3DModelWidget):
     id = Int().tag(sync=True)
     name = Unicode(default_value=None, allow_none=True).tag(sync=True)
     group = Unicode(default_value=None, allow_none=True).tag(sync=True)
-    custom_data = Dict(default_value=None, allow_none=True).tag(sync=True)
+    custom_data = Dict(default_value=None, allow_none=True).tag(
+        sync=True, **array_serialization_wrap("custom_data")
+    )
     visible = TimeSeries(Bool(True)).tag(sync=True)
     compression_level = Int().tag(sync=True)
 
