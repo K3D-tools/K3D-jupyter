@@ -1,7 +1,7 @@
 {
   "name": "k3d",
   "version": "3.3.0",
-  "description": "WebGL 3D plotting for Jupyter: meshes, isosurfaces, volumes, voxels and point clouds",
+  "description": "WebGPU 3D plotting for Jupyter: meshes, isosurfaces, volumes, voxels and point clouds",
   "author": "k3d team",
   "license": "MIT",
   "homepage": "https://k3d-jupyter.org",
@@ -24,6 +24,7 @@
     "jupyterlab",
     "anywidget",
     "3d",
+    "webgpu",
     "webgl",
     "visualization",
     "volume-rendering",

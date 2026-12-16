@@ -12,7 +12,7 @@ readme = "README.md"
 requires-python = ">=3.9"
 # Static: hatch-nodejs-version supplies only `version`, and package.json's homepage is a
 # git clone URL. Declared dynamic with no hook is what left these null on PyPI.
-description = "WebGL 3D plotting for Jupyter: meshes, isosurfaces, volumes, voxels and point clouds"
+description = "WebGPU 3D plotting for Jupyter: meshes, isosurfaces, volumes, voxels and point clouds"
 # SPDX expression, not [project.license].file: the file form puts the whole MIT text in the
 # License metadata field, which PyPI renders verbatim instead of as a licence chip
 license = "MIT"
@@ -22,6 +22,7 @@ keywords = [
     "JupyterLab",
     "anywidget",
     "3d",
+    "webgpu",
     "webgl",
     "visualization",
     "volume-rendering",
