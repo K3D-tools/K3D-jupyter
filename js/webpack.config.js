@@ -32,6 +32,11 @@ const rules = [
         parser: { exportsPresence: false },
     },
     {
+        // pow() with a negative base, undefined in WGSL: NaN on some backends, black glass
+        test: /node_modules[\\/]three-gpu-pathtracer[\\/]src[\\/]webgpu[\\/]nodes[\\/](utils|material)\.wgsl\.js$/,
+        use: path.resolve(__dirname, 'tools/wgsl_pow_loader.js'),
+    },
+    {
         test: /\.css$/,
         use: [
             'style-loader',
