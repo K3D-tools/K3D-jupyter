@@ -46,8 +46,8 @@ text representation of the object. Either the page has no widget support at all,
 cannot open a comm. This is not a rendering failure - the JavaScript was never asked to draw.
 
 **The plot area appears but stays empty.** Check the browser console for errors from
-``widget.mjs`` (WebGL context, GPU blacklist) and verify WebGL2 works at all, e.g. on
-https://get.webgl.org/webgl2/.
+``widget.mjs`` (GPU context, GPU blacklist) and verify that WebGPU or at least WebGL2 works
+at all, e.g. on https://webgpureport.org/ and https://get.webgl.org/webgl2/.
 
 ------------------------------
 Kernels other than ipykernel

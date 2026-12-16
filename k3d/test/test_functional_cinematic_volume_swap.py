@@ -17,8 +17,8 @@ import k3d
 from .plot_compare import prepare
 
 GRID = """
-var u = window.__k3dTracer._pathTracer.material.uniforms;
-var grid = u.volumeMajorant.value;
+var m = window.__k3dMedium;
+var grid = m.majorantGrid.value;
 var d = grid && grid.image ? grid.image.data : null;
 var empty = 0;
 var sum = 0;
@@ -30,7 +30,7 @@ if (d) {
 }
 
 return {
-    traced: u.volumeTexture.value ? u.volumeTexture.value.id : null,
+    traced: m.volume.value ? m.volume.value.id : null,
     cells: d ? d.length : 0,
     empty: empty,
     mean: d && d.length ? sum / d.length : 0

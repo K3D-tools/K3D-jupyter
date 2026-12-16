@@ -203,6 +203,11 @@ module.exports = {
                 });
 
                 obj.remove(idsMap[id]);
+
+                if (obj.outlineBatches) {
+                    obj.outlineBatches.remove(idsMap[id]);
+                }
+
                 obj.voxelsChunks = obj.voxelsChunks.filter((v) => v.id !== id);
 
                 idsMap[id].children.forEach((mesh) => {

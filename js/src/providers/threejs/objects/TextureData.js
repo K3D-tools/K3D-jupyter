@@ -4,6 +4,11 @@ const colorMapHelper = require('../../../core/lib/helpers/colorMap');
 const { areAllChangesResolve } = require('../helpers/Fn');
 const { commonUpdate } = require('../helpers/Fn');
 const { typedArrayToThree } = require('../helpers/Fn');
+const {
+    scaleToRange, colormapAt, filterableScalarData, uniform,
+} = require('../helpers/nodes');
+
+const { TSL } = THREE;
 
 /**
  * Loader strategy to handle Texture object
@@ -34,17 +39,17 @@ module.exports = {
             }
 
             const texture = new THREE.DataTexture(
-                config.attribute.data,
+                filterableScalarData(config.attribute.data),
                 config.attribute.shape[1],
                 config.attribute.shape[0],
                 THREE.RedFormat,
-                typedArrayToThree(config.attribute.data.constructor),
+                typedArrayToThree(filterableScalarData(config.attribute.data).constructor),
             );
 
             if (config.interpolation) {
                 texture.minFilter = THREE.LinearFilter;
                 texture.magFilter = THREE.LinearFilter;
-                texture.anisotropy = K3D.getWorld().renderer.capabilities.getMaxAnisotropy();
+                texture.anisotropy = K3D.getWorld().renderer.getMaxAnisotropy();
             } else {
                 texture.minFilter = THREE.NearestFilter;
                 texture.magFilter = THREE.NearestFilter;
@@ -67,19 +72,25 @@ module.exports = {
             colormap.needsUpdate = true;
 
             const uniforms = {
-                low: { value: colorRange[0] },
-                high: { value: colorRange[1] },
-                map: { type: 't', value: texture },
-                colormap: { type: 't', value: colormap },
+                low: uniform(colorRange[0]),
+                high: uniform(colorRange[1]),
+                map: TSL.texture(texture),
+                colormap: TSL.texture(colormap),
             };
 
-            const material = new THREE.ShaderMaterial({
-                uniforms,
-                vertexShader: require('./shaders/Texture.vertex.glsl'),
-                fragmentShader: require('./shaders/Texture.fragment.glsl'),
-                side: THREE.DoubleSide,
-                clipping: true,
-            });
+            const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
+
+            // one pass even when transparent, as the ShaderMaterial of 3.2 drew it
+            material.forceSinglePass = true;
+
+            material.uniforms = uniforms;
+            material.colorNode = colormapAt(
+                uniforms.colormap,
+                scaleToRange(uniforms.map.sample(TSL.uv()).x, uniforms.low, uniforms.high),
+            );
+            // the shader discarded at color.a <= 0.01, which is what alphaTest does here
+            material.alphaTest = 0.01;
+            material.userData.k3dCustomShader = true;
 
             if (K3D.parameters.depthPeels === 0) {
                 // Texture has no opacity trait, so this is undefined and every texture was
@@ -90,7 +101,7 @@ module.exports = {
                 material.transparent = (opacity !== 1.0 || hasOpacityFunction);
             } else {
                 material.blending = THREE.NoBlending;
-                material.onBeforeCompile = K3D.colorOnBeforeCompile;
+                K3D.peelMaterial(material);
                 material.userData.k3dPeelDepthOut = true;
             }
 
@@ -162,10 +173,11 @@ module.exports = {
         }
 
         if (typeof (changes.attribute) !== 'undefined' && !changes.attribute.timeSeries) {
-            if (obj.material.uniforms.map.value.image.data.constructor === changes.attribute.data.constructor
+            if (obj.material.uniforms.map.value.image.data.constructor
+                    === filterableScalarData(changes.attribute.data).constructor
                 && obj.material.uniforms.map.value.image.width === changes.attribute.shape[1]
                 && obj.material.uniforms.map.value.image.height === changes.attribute.shape[0]) {
-                obj.material.uniforms.map.value.image.data = changes.attribute.data;
+                obj.material.uniforms.map.value.image.data = filterableScalarData(changes.attribute.data);
                 obj.material.uniforms.map.value.needsUpdate = true;
 
                 resolvedChanges.attribute = null;

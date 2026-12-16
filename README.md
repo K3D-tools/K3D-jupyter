@@ -6,12 +6,13 @@
 [![CodeQL](https://github.com/K3D-tools/K3D-jupyter/workflows/CodeQL/badge.svg)](https://github.com/K3D-tools/K3D-jupyter/actions)
 [![GitHub Sponsor](https://img.shields.io/github/sponsors/K3D-tools?label=Sponsor&logo=GitHub)](https://github.com/sponsors/K3D-tools)
 [![Mentioned in Awesome VTK](https://awesome.re/mentioned-badge.svg)](https://github.com/tkoyama010/awesome-vtk)
+[![ascl:2610.001](https://img.shields.io/badge/ascl-2610.001-blue.svg?colorB=262255)](https://ascl.net/2610.001)
 
 <div>
 
 <img src="https://k3d-jupyter.org/_static/logo.png" width="25%" align="right">
 
-K3D lets you create 3D plots backed by WebGL with high-level API (surfaces, isosurfaces, voxels,
+K3D lets you create 3D plots backed by WebGPU (WebGL2 where the browser has no WebGPU) with high-level API (surfaces, isosurfaces, voxels,
 mesh, point clouds, vtk objects, volume renderer, colormaps, etc). The primary aim of K3D-jupyter is
 to be easy to use as a standalone package like matplotlib, but also to allow interoperation with
 existing libraries as VTK. K3D can be run as:
@@ -23,8 +24,8 @@ existing libraries as VTK. K3D can be run as:
 
 Since 3.0.0 a plot also chooses how it is lit, through `plot.renderer`: `simple` (the
 default rasteriser), `advanced` (image-based lighting with ambient occlusion) or `cinematic`
-(progressive path tracing). **`cinematic` is experimental** — it needs WebGL2 with renderable
-float textures, does not cover every object (`volume_slice` is not drawn, `mip` stays
+(progressive path tracing). **`cinematic` is experimental** — it needs WebGPU, does not cover
+every object (`volume_slice` is not drawn, `mip` stays
 outside the light simulation, only the first `volume` is path traced), and its API and
 output may still change; `simple` and `advanced` are the stable choices. See
 [Renderers](https://k3d-jupyter.org/user/renderers.html).
@@ -130,7 +131,8 @@ K3D-jupyter follows the Python Software Foundation Code of Conduct in everything
 K3D is MIT-licensed and stays that way - nothing is held back for paying users.
 If it saves you time, you can help keep it maintained:
 
-- **Cite it** - the metadata is in [CITATION.cff](CITATION.cff)
+- **Cite it** - the metadata is in [CITATION.cff](CITATION.cff); K3D is also listed in the
+  Astrophysics Source Code Library as [ascl:2610.001](https://ascl.net/2610.001)
 - **Sponsor it** - [GitHub Sponsors](https://github.com/sponsors/K3D-tools), any amount
 - **Support plans, sponsored features and integration help** for labs and companies,
   with an invoice - [k3d-jupyter.org/support.html](https://k3d-jupyter.org/support.html)

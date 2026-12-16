@@ -37,10 +37,13 @@
 
     require(['k3d'], function (lib) {
       try {
+        // ?backend=webgl2 runs the suite on the WebGL2 fallback of the same renderer
+        var backend = new URLSearchParams(location.search).get('backend') || 'auto';
+
         K3DInstance = new lib.K3D(
           lib.ThreeJsProvider,
           document.getElementById('canvasTarget'),
-          {}
+          {backend: backend}
         );
       } catch (e) {
         console.error(e);
@@ -78,7 +81,10 @@
         req.open('POST', '/', true);
         req.responseType = 'arraybuffer';
 
-        req.onload = function () {
+        // the GPU starts asynchronously; a sync before it is up would render nothing
+        req.onload = function () { K3DInstance.ready.then(onload, function (e) { console.error(e); }); };
+
+        function onload() {
 
           if (req.status == 200) {
 
@@ -203,7 +209,7 @@
           } else {
             console.error('k3dRefresh', req.response);
           }
-        };
+        }
 
         req.send(null);
       }

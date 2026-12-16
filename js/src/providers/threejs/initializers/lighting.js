@@ -1,5 +1,6 @@
 const THREE = require('three');
 const environmentHelper = require('../helpers/environment');
+const { createLightNodes } = require('../helpers/lightingNodes');
 
 /**
  * Lighting of the three renderer modes: the simple renderer's light kit, and for advanced and
@@ -69,7 +70,22 @@ module.exports = function installLighting(K3D, self) {
 
     self.scene.add(ambientLight);
 
+    // the same lights as uniforms, for the materials that light themselves
+    self.k3dLightNodes = createLightNodes(self);
+
+    function refreshLightNodes() {
+        self.k3dLightNodes.refresh(
+            [ambientLight],
+            [self.keyLight, self.headLight, self.fillLight, self.backLight],
+        );
+    }
+
     self.recalculateLights = function (value) {
+        recalculateLights(value);
+        refreshLightNodes();
+    };
+
+    function recalculateLights(value) {
         if (K3D.parameters.renderer === 'advanced' || K3D.parameters.renderer === 'cinematic') {
             // The environment is the only light: the maps are normalised to the mean
             // delivery of the whole simple rig, so switching modes changes the light
@@ -158,7 +174,7 @@ module.exports = function installLighting(K3D, self) {
         self.headLight.visible = value > 0.0;
         self.fillLight.visible = value > 0.0;
         self.backLight.visible = value > 0.0;
-    };
+    }
 
     let pmrem = null;
     let environmentSource = null;
@@ -182,6 +198,16 @@ module.exports = function installLighting(K3D, self) {
     self.applyRendererMode = function (K3D) {
         // both PBR modes build the environment - cinematic marches volumes with it;
         // only advanced binds it to the raster materials
+        // PMREM needs an initialised backend: a plot born in advanced comes back once the GPU is up
+        if (!self.renderer._initialized) {
+            self.ready.then(() => {
+                self.applyRendererMode(K3D);
+                K3D.render();
+            });
+
+            return;
+        }
+
         if (K3D.parameters.renderer === 'advanced' || K3D.parameters.renderer === 'cinematic') {
             if (environmentSource !== K3D.parameters.environment || self.scene.environment === null) {
                 if (pmrem === null) {
@@ -200,9 +226,11 @@ module.exports = function installLighting(K3D, self) {
             }
 
             const rotation = environmentRotation(K3D);
+            // the angles WebGLRenderer negated, conjugated by the y flip r186 sampled PMREMs with and r187 dropped
+            const raster = new THREE.Euler(rotation.x, -rotation.y, rotation.z, rotation.order);
 
-            self.scene.environmentRotation.copy(rotation);
-            self.scene.backgroundRotation.copy(rotation);
+            self.scene.environmentRotation.copy(raster);
+            self.scene.backgroundRotation.copy(raster);
             self.scene.background = null;
         } else {
             self.scene.environment = null;

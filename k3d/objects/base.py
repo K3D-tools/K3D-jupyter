@@ -17,8 +17,9 @@ SHININESS_REMOVED = (
 )
 
 
-# what a colour left out turns into when another colour source is given: they multiply
+# a colour left out: white next to another colour source, which it multiplies, else the default
 NEUTRAL_COLOR = 0xFFFFFF
+DEFAULT_COLOR = 0x0000FF
 
 
 def has_data(value):
@@ -30,15 +31,19 @@ def has_data(value):
     return np.size(value) > 0
 
 
+def automatic_color(sources):
+    """The colour nobody chose: white next to a colour source, which it multiplies."""
+    return NEUTRAL_COLOR if any(has_data(source) for source in sources) else DEFAULT_COLOR
+
+
 def resolve_color(kwargs, sources, name="color"):
-    """A colour left out becomes white next to another colour source, which it multiplies."""
+    """Fill in a colour left out; returns its name for _follow_color_sources, else None."""
     if kwargs.get(name, None) is not None:
-        return
+        return None
 
-    kwargs.pop(name, None)
+    kwargs[name] = automatic_color(kwargs.get(source) for source in sources)
 
-    if any(has_data(kwargs.get(source)) for source in sources):
-        kwargs[name] = NEUTRAL_COLOR
+    return name
 
 
 class TimeSeries(Union):
@@ -154,7 +159,9 @@ class Drawable(K3DModelWidget):
     id = Int().tag(sync=True)
     name = Unicode(default_value=None, allow_none=True).tag(sync=True)
     group = Unicode(default_value=None, allow_none=True).tag(sync=True)
-    custom_data = Dict(default_value=None, allow_none=True).tag(sync=True)
+    custom_data = Dict(default_value=None, allow_none=True).tag(
+        sync=True, **array_serialization_wrap("custom_data")
+    )
     visible = TimeSeries(Bool(True)).tag(sync=True)
     compression_level = Int().tag(sync=True)
 
@@ -176,6 +183,31 @@ class Drawable(K3DModelWidget):
         self.id = id(self)
 
         super().__init__(**kwargs)
+
+    def _follow_color_sources(self, names, sources):
+        """Colours left out keep following the sources: one set later turns them white."""
+        self._automatic_colors = {name for name in names if name is not None}
+        self._color_sources = tuple(sources)
+        self._updating_automatic_colors = False
+
+        if self._automatic_colors:
+            self.observe(self._color_chosen, names=sorted(self._automatic_colors))
+            self.observe(self._color_source_changed, names=list(sources))
+
+    def _color_chosen(self, change):
+        # set by the user, it is theirs from then on
+        if not self._updating_automatic_colors:
+            self._automatic_colors.discard(change["name"])
+
+    def _color_source_changed(self, change):
+        color = automatic_color(getattr(self, source) for source in self._color_sources)
+
+        self._updating_automatic_colors = True
+        try:
+            for name in self._automatic_colors:
+                setattr(self, name, color)
+        finally:
+            self._updating_automatic_colors = False
 
     def __iter__(self):
         return (self,).__iter__()

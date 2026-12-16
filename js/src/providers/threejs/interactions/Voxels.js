@@ -20,6 +20,10 @@ module.exports = function (object, mesh, rollOverMesh, K3D) {
                 previous.dispose();
             }
         }
+
+        if (object.outlineBatches) {
+            object.outlineBatches.set(obj, newMesh.outlines);
+        }
     }
 
     function getVoxelCoordinate(intersect, outside) {

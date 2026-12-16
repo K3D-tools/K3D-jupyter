@@ -79,8 +79,7 @@ function getScreenshot(K3D, scale, onlyCanvas) {
                 console.log(`K3D: Screenshot [canvas]: ${(new Date().getTime() - t) / 1000}`, 's');
                 t = new Date().getTime();
 
-                finalCanvasCtx.scale(1, -1);
-
+                // the arrays run top-down, like the canvas
                 arrays.forEach((array) => {
                     const imageData = new ImageData(array, finalCanvas.width, finalCanvas.height);
                     const canvas = document.createElement('canvas');
@@ -90,11 +89,10 @@ function getScreenshot(K3D, scale, onlyCanvas) {
                     canvas.height = imageData.height;
                     ctx.putImageData(imageData, 0, 0);
 
-                    finalCanvasCtx.drawImage(canvas, 0, 0, finalCanvas.width, -finalCanvas.height);
+                    finalCanvasCtx.drawImage(canvas, 0, 0, finalCanvas.width, finalCanvas.height);
                 });
 
                 if (result) {
-                    finalCanvasCtx.scale(1, -1);
                     finalCanvasCtx.drawImage(htmlElementCanvas, 0, 0);
                 }
 

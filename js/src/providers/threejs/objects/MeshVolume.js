@@ -6,6 +6,11 @@ const { areAllChangesResolve } = require('../helpers/Fn');
 const { commonUpdate } = require('../helpers/Fn');
 const { getSide } = require('../helpers/Fn');
 const { guardIndices } = require('../helpers/Fn');
+const {
+    scaleToRange, colormapAt, filterableScalarData, uniform,
+} = require('../helpers/nodes');
+
+const { TSL } = THREE;
 
 /**
  * Loader strategy to handle Mesh object
@@ -46,13 +51,13 @@ module.exports = {
         geometry.setIndex(new THREE.BufferAttribute(indices, 1));
 
         const texture = new THREE.Data3DTexture(
-            config.volume.data,
+            filterableScalarData(config.volume.data),
             config.volume.shape[2],
             config.volume.shape[1],
             config.volume.shape[0],
         );
         texture.format = THREE.RedFormat;
-        texture.type = typedArrayToThree(config.volume.data.constructor);
+        texture.type = typedArrayToThree(texture.image.data.constructor);
 
         texture.generateMipmaps = false;
         texture.minFilter = THREE.LinearFilter;
@@ -61,44 +66,39 @@ module.exports = {
         texture.wrapS = THREE.ClampToEdgeWrapping;
         texture.needsUpdate = true;
 
-        const material = new THREE.ShaderMaterial({
-            uniforms: {
-                opacity: { value: config.opacity },
-                low: { value: colorRange[0] },
-                high: { value: colorRange[1] },
-                volumeTexture: { type: 't', value: texture },
-                colormap: { type: 't', value: colormap },
-                b1: {
-                    type: 'v3',
-                    value: new THREE.Vector3(
-                        config.volume_bounds.data[0],
-                        config.volume_bounds.data[2],
-                        config.volume_bounds.data[4],
-                    ),
-                },
-                b2: {
-                    type: 'v3',
-                    value: new THREE.Vector3(
-                        config.volume_bounds.data[1],
-                        config.volume_bounds.data[3],
-                        config.volume_bounds.data[5],
-                    ),
-                },
-            },
-            side: getSide(config),
-            vertexShader: require('./shaders/MeshVolume.vertex.glsl'),
-            fragmentShader: require('./shaders/MeshVolume.fragment.glsl'),
-            lights: false,
-            clipping: true,
-        });
+        const uniforms = {
+            opacity: uniform(config.opacity),
+            low: uniform(colorRange[0]),
+            high: uniform(colorRange[1]),
+            volumeTexture: TSL.texture3D(texture),
+            colormap: TSL.texture(colormap),
+            b1: uniform(new THREE.Vector3(
+                config.volume_bounds.data[0],
+                config.volume_bounds.data[2],
+                config.volume_bounds.data[4],
+            )),
+            b2: uniform(new THREE.Vector3(
+                config.volume_bounds.data[1],
+                config.volume_bounds.data[3],
+                config.volume_bounds.data[5],
+            )),
+        };
+        const material = new THREE.MeshBasicNodeMaterial({ side: getSide(config) });
+        // the volume is placed by its bounds in world space, not by the mesh
+        const coord = TSL.positionWorld.sub(uniforms.b1).div(uniforms.b2.sub(uniforms.b1));
+        const value = scaleToRange(uniforms.volumeTexture.sample(coord).x, uniforms.low, uniforms.high);
+        const scaled = TSL.max(TSL.min(value, 0.99), 0.01);
+
+        material.uniforms = uniforms;
+        material.colorNode = colormapAt(uniforms.colormap, scaled);
+        material.opacityNode = uniforms.opacity;
+        material.userData.k3dCustomShader = true;
 
         if (K3D.parameters.depthPeels === 0) {
             material.depthWrite = (config.opacity === 1.0 && opacityFunction === null);
             material.transparent = (config.opacity !== 1.0 || opacityFunction !== null);
         } else {
-            material.blending = THREE.NoBlending;
-            material.onBeforeCompile = K3D.colorOnBeforeCompile;
-            material.userData.k3dPeelDepthOut = true;
+            K3D.peelMaterial(material);
         }
 
         if (config.flat_shading === false) {
@@ -118,16 +118,16 @@ module.exports = {
         object.updateMatrixWorld();
 
         object.onRemove = function () {
-            const { uniforms } = object.material;
+            const materialUniforms = object.material.uniforms;
 
-            if (uniforms.volumeTexture && uniforms.volumeTexture.value) {
-                uniforms.volumeTexture.value.dispose();
-                uniforms.volumeTexture.value = undefined;
+            if (materialUniforms.volumeTexture && materialUniforms.volumeTexture.value) {
+                materialUniforms.volumeTexture.value.dispose();
+                materialUniforms.volumeTexture.value = undefined;
             }
 
-            if (uniforms.colormap && uniforms.colormap.value) {
-                uniforms.colormap.value.dispose();
-                uniforms.colormap.value = undefined;
+            if (materialUniforms.colormap && materialUniforms.colormap.value) {
+                materialUniforms.colormap.value.dispose();
+                materialUniforms.colormap.value = undefined;
             }
         };
 
@@ -162,7 +162,7 @@ module.exports = {
                 && obj.material.uniforms.volumeTexture.value.image.width === changes.volume.shape[2]
                 && obj.material.uniforms.volumeTexture.value.image.height === changes.volume.shape[1]
                 && obj.material.uniforms.volumeTexture.value.image.depth === changes.volume.shape[0]) {
-                obj.material.uniforms.volumeTexture.value.image.data = changes.volume.data;
+                obj.material.uniforms.volumeTexture.value.image.data = filterableScalarData(changes.volume.data);
                 obj.material.uniforms.volumeTexture.value.needsUpdate = true;
 
                 resolvedChanges.volume = null;

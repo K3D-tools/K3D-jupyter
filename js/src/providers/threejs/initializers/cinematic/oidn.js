@@ -1,10 +1,10 @@
-// Open Image Denoise over a converged accumulation, through oidn-web.
+// Open Image Denoise over a converged accumulation, through oidn-webgpu.
 //
 // The network runs on WebGPU; the tracer stays on WebGL. The two share nothing on the GPU, so
 // the traced image crosses through the CPU: read back once, denoised in tiles, uploaded once.
 // That is one round trip per converged frame, never per sample.
 // the bundled build: lib/ is ESM with extensionless imports webpack refuses in a module package
-const { initUNetFromBuffer } = require('oidn-web/dist/oidn.js');
+const { initUNetFromBuffer } = require('oidn-webgpu/dist/oidn.js');
 const oidnWeightsSource = require('../../../../core/lib/oidnWeightsSource');
 
 // Fixed, not adaptive: the padding below has to know the tile the library will cut.
@@ -22,10 +22,8 @@ function alignUp(value) {
     return Math.ceil(value / ALIGN) * ALIGN;
 }
 
-// oidn-web 0.4.0 reads a square source tile of tile + 2 * overlap without clipping it to the
-// image, so any image narrower than that in either direction is read past its end and comes
-// back NaN - every pixel, since the exposure is averaged over the tile. Padding up to the tile
-// the library will cut keeps every read inside the image.
+// oidn-web 0.4.0 read past the end of an image smaller than its tile and returned NaN everywhere;
+// oidn-webgpu 0.6.2 still extends aligned tiles past the right/bottom edge, so the padding stays
 function paddedSize(width, height, receptiveField) {
     if (width <= TILE && height <= TILE) {
         const square = Math.max(alignUp(width), alignUp(height));

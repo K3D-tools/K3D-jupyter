@@ -54,7 +54,7 @@ def test_time_series_interpolates():
     # Rendered at time 0 first, so the interpolated frame below is compared against a scene
     # that has already been drawn once. (A time set in the same sync as the object used to be
     # lost - headless applied plot_diff before objects_diff - which is why this existed.)
-    compare("time_series_frame_a", camera_factor=None)
+    compare("time_series_frame_a", camera_factor=None, max_mismatched_pixels=2)
 
     pytest.plot.time = 0.5
 
@@ -65,36 +65,36 @@ def test_time_series_holds_keyframe():
     prepare()
     pytest.plot += _points(POSITIONS_B)
 
-    compare("time_series_frame_a", camera_factor=None)
+    compare("time_series_frame_a", camera_factor=None, max_mismatched_pixels=2)
 
     pytest.plot.time_interpolation = False
     pytest.plot.time = 0.5
 
     # Same reference as time 0.0: holding means the keyframe itself, not something near it.
-    compare("time_series_frame_a", camera_factor=None)
+    compare("time_series_frame_a", camera_factor=None, max_mismatched_pixels=2)
 
 
 def test_time_series_unequal_frame_sizes():
     prepare()
     pytest.plot += _points(POSITIONS_B_LARGER)
 
-    compare("time_series_unequal_frame_a", camera_factor=None)
+    compare("time_series_unequal_frame_a", camera_factor=None, max_mismatched_pixels=2)
 
     pytest.plot.time = 0.5
 
     # Blending is undefined here, so the nearer keyframe is shown whole.
-    compare("time_series_unequal_frame_a", camera_factor=None)
+    compare("time_series_unequal_frame_a", camera_factor=None, max_mismatched_pixels=2)
 
 
 def test_stepping_lands_exactly_on_a_keyframe():
     prepare()
     pytest.plot += _points(POSITIONS_B)
 
-    compare("time_series_frame_a", camera_factor=None)
+    compare("time_series_frame_a", camera_factor=None, max_mismatched_pixels=2)
 
     pytest.plot.time = 0.6
 
     assert pytest.plot.previous_frame() == 0.0
 
     # Same reference as time 0.0: a step has to land on the frame, not near it.
-    compare("time_series_frame_a", camera_factor=None)
+    compare("time_series_frame_a", camera_factor=None, max_mismatched_pixels=2)

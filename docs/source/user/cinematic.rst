@@ -27,16 +27,23 @@ The path tracer is `three-gpu-pathtracer <https://github.com/gkjohnson/three-gpu
 by Garrett Johnson, on his `three-mesh-bvh <https://github.com/gkjohnson/three-mesh-bvh>`_; K3D
 hands it a scene and adds volumes, its own sampling loop and the controls below. The denoiser is
 Intel's `Open Image Denoise <https://www.openimagedenoise.org>`_, run in the browser by
-`oidn-web <https://github.com/pissang/oidn-web>`_. Our thanks to all of them.
+`oidn-webgpu <https://github.com/pissang/oidn-webgpu>`_. Our thanks to all of them.
+
+.. versionchanged:: 3.3.0
+    The tracer is three-gpu-pathtracer's ``WebGPUPathTracer`` and needs WebGPU; 3.2.0 traced
+    through WebGL. Frames with a dark ``background_color`` come out brighter, because paths
+    that escape to the backdrop no longer lose their light, and partially transparent surfaces
+    now block their share of shadow rays, so what lies under them is darker.
 
 The image is progressive: one sample per animation frame, with a counter in the
 corner, until it reaches ``cinematic_samples`` - a hard ceiling, after which the
 loop stops and an idle plot costs nothing. Any change to the camera, the scene or
 the lighting abandons the accumulation and starts it again from sample zero, so
 what you see always describes the current state. While you drag the camera the
-frame is rasterised instead (the same picture ``advanced`` would draw, minus the
-occlusion pass), so the view follows the mouse; path tracing resumes the moment
-the camera settles. Screenshots always render the full budget, so an exported
+tracer keeps tracing, at a tenth of the width and height and with as many samples a
+frame (up to 16) as keep it fluid, so the moving view already has the real light
+transport; 200 ms after the camera stops the full-resolution accumulation starts.
+Screenshots always render the full budget, so an exported
 image is as clean as the budget allows regardless of what the interactive view
 had reached.
 
@@ -194,7 +201,7 @@ below what an eye can see long before the noise is gone.
     plot.cinematic_denoise = 1.0   # 0 is off
 
 ``cinematic_denoise`` runs `Open Image Denoise <https://www.openimagedenoise.org>`_, the
-denoiser Blender's Cycles uses, through `oidn-web <https://github.com/pissang/oidn-web>`_: a
+denoiser Blender's Cycles uses, through `oidn-webgpu <https://github.com/pissang/oidn-webgpu>`_: a
 neural network trained on path-traced images, which reads far more of the neighbourhood than a
 filter can. 0 is off - the only value that leaves the image exactly as it was traced - 1 shows
 the denoised image, and between them the two are mixed. The mix is not a strength: the network has
@@ -206,8 +213,8 @@ image is shown as traced, and a moved camera starts both over. On surfaces it is
 albedo and the normals of what the camera sees first, which is how it keeps the edges and the
 textures; inside a volume there is no first surface, and it works from the colour alone.
 
-It needs WebGPU, which current Chrome and Edge have. Where there is none the image is shown
-undenoised and the browser console says why. The network weights, 3.5 MB, ship with K3D and are
+Like the tracer itself it needs WebGPU. Where there is none the image is shown undenoised and
+the browser console says why. The network weights, 3.5 MB, ship with K3D and are
 read the first time a plot asks for them.
 
 **What it does to a volume.** Measured on the CT heart of the gallery, 800 x 800, against the
@@ -440,11 +447,12 @@ have their own page: :ref:`volumes`.
 Requirements and failure
 ------------------------
 
-``cinematic`` needs WebGL2 with renderable float textures. When the browser
-cannot provide them, switching to it **fails loudly**: an error overlay names
-the reason and the ``renderer`` trait reverts to its previous value. There is no
-silent fallback to another renderer - a plot that says ``cinematic`` is always
-path traced.
+``cinematic`` needs WebGPU, which current Chrome and Edge have. In a browser
+without it the rasterisers still draw, through the WebGL2 fallback of the same
+frontend, but switching to ``cinematic`` **fails loudly**: an error overlay
+names the reason and the ``renderer`` trait reverts to its previous value. There
+is no silent fallback to another renderer - a plot that says ``cinematic`` is
+always path traced.
 
 Cost scales with resolution, sample budget and bounce count. On a software
 renderer (CI, remote sessions without a GPU) a converged frame takes seconds to

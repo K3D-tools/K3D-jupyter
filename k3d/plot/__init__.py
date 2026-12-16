@@ -21,9 +21,15 @@ class Plot(
 
     Attributes:
         antialias: `int`:
-            Enable antialiasing in WebGL renderer, changes have no effect after displaying.
+            Antialiasing, changes have no effect after displaying: 0 is off, higher values
+            draw the view with 4x MSAA and supersample raster screenshots with 2**antialias samples
+            (capped at 5).
         logarithmic_depth_buffer: `bool`.
-            Enables logarithmic_depth_buffer in WebGL renderer.
+            Depth precision over large depth ranges: a reversed float32 depth buffer on
+            WebGPU, a logarithmic one on the WebGL2 backend.
+        backend: `str`.
+            The GPU API: 'auto' (WebGPU where the browser has it, WebGL2 otherwise),
+            'webgpu' or 'webgl2'. Changes have no effect after displaying.
         height: `int`:
             Height of the Widget in pixels, changes have no effect after displaying.
         background_color: `int`.

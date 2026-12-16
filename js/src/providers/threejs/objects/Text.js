@@ -256,7 +256,8 @@ function toScreenPosition(obj, index, viewport, camera) {
     return {
         x: Math.round(vector.x),
         y: Math.round(vector.y),
-        z: vector.z,
+        // nearer is smaller, as the on_top stacking expects, under a reversed projection too
+        z: camera.reversedDepth === true ? 1 - vector.z : vector.z,
     };
 }
 

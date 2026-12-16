@@ -52,7 +52,7 @@ module.exports = {
         } else {
             material.transparent = false;
             material.blending = THREE.NoBlending;
-            material.onBeforeCompile = K3D.colorOnBeforeCompile;
+            K3D.peelMaterial(material);
             material.userData.k3dPeelDepthOut = true;
         }
 

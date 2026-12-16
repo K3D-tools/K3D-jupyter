@@ -406,7 +406,9 @@ function K3D(provider, targetDOMNode, parameters) {
             // Voxels, vectors and labels nest their meshes in a group, which carries no geometry
             // or material of its own, so disposing only the top level released nothing for them.
             object.traverse((node) => {
-                if (node.geometry) {
+                // every Sprite draws one geometry three keeps for all of them: disposed, the
+                // WebGPU backend destroys its buffers under the sprites still on screen
+                if (node.geometry && !node.isSprite) {
                     node.geometry.dispose();
                 }
 
@@ -501,6 +503,8 @@ function K3D(provider, targetDOMNode, parameters) {
             gridColor: 0xe6e6e6,
             labelColor: 0x444444,
             antialias: 1,
+            // 'auto' takes WebGPU where the browser has it, else the WebGL2 backend of the same renderer
+            backend: 'auto',
             logarithmicDepthBuffer: true,
             screenshotScale: 5.0,
             renderingSteps: 1,
@@ -2024,13 +2028,16 @@ function K3D(provider, targetDOMNode, parameters) {
             this.resizeObserver.disconnect();
         }
 
-        world.renderer.removeContextLossListener();
-        world.renderer.forceContextLoss();
+        // the device may be shared with other plots: the renderer frees its own resources only
+        world.disposeGPU();
     };
 
     world.targetDOMNode.appendChild(world.overlayDOMNode);
 
     this.Provider.Initializers.Renderer.call(world, this);
+
+    // settles once the GPU is up: WebGPURenderer initialises asynchronously
+    this.ready = world.ready;
     this.Provider.Initializers.Setup.call(world, this);
     this.Provider.Initializers.Camera.call(world, this);
     this.Provider.Initializers.Canvas.call(world, this);

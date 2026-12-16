@@ -1,4 +1,7 @@
 const THREE = require('three');
+const { scaleToRange, colormapAt, uniform } = require('../helpers/nodes');
+
+const { TSL } = THREE;
 const colorMapHelper = require('../../../core/lib/helpers/colorMap');
 const interactionsHelper = require('../helpers/Interactions');
 const pointsCallback = require('../interactions/PointsCallback');
@@ -121,9 +124,9 @@ module.exports = {
             colormap.needsUpdate = true;
 
             uniforms = {
-                low: { value: colorRange[0] },
-                high: { value: colorRange[1] },
-                colormap: { type: 't', value: colormap },
+                low: uniform(colorRange[0]),
+                high: uniform(colorRange[1]),
+                colormap: TSL.texture(colormap),
             };
             geometry.setAttribute(
                 'attributes',
@@ -168,45 +171,44 @@ module.exports = {
             material.color = color.clone();
         }
 
-        material.defines = {
-            K3D_PER_POINT_OPACITY: (opacities !== null ? 1 : 0),
-            K3D_COLOR_MAP: useColorMap,
-        };
         material.uniforms = uniforms;
 
-        // the key replaces three's default (onBeforeCompile.toString()), so every input that
-        // changes the injected shader has to be in it - peeling included
+        // the colormap and the per-point opacity, per instance, on top of three's own colour chain
+        let pointColor = null;
+        let pointOpacity = null;
+
+        if (useColorMap === 1) {
+            const texel = TSL.varying(colormapAt(
+                uniforms.colormap,
+                scaleToRange(TSL.attribute('attributes', 'float'), uniforms.low, uniforms.high),
+            ));
+
+            pointColor = texel.rgb;
+            pointOpacity = texel.a;
+        }
+
+        if (opacities !== null) {
+            const perPoint = TSL.attribute('opacities', 'float');
+
+            pointOpacity = pointOpacity ? pointOpacity.mul(perPoint) : perPoint;
+        }
+
+        if (pointColor) {
+            material.colorNode = TSL.vec4(TSL.materialColor.rgb.mul(pointColor), 1.0);
+        }
+
+        if (pointOpacity) {
+            material.opacityNode = TSL.materialOpacity.mul(pointOpacity);
+        }
+
         const peel = K3D.parameters.depthPeels !== 0;
-        const cacheKey = `k3d-points-mesh-${useColorMap}-${opacities !== null ? 1 : 0}-${peel ? 1 : 0}`;
-
-        material.customProgramCacheKey = () => cacheKey;
-
-        const inject = (shader) => {
-            Object.assign(shader.uniforms, material.uniforms);
-
-            shader.vertexShader = `${require('./shaders/chunks/pointsColor.vertex.header.glsl')}\n${
-                shader.vertexShader.replace(
-                    '#include <color_vertex>',
-                    `#include <color_vertex>\n${require('./shaders/chunks/pointsColor.vertex.glsl')}`,
-                )}`;
-            shader.fragmentShader = `${require('./shaders/chunks/pointsColor.fragment.header.glsl')}\n${
-                shader.fragmentShader.replace(
-                    '#include <color_fragment>',
-                    `#include <color_fragment>\n${require('./shaders/chunks/pointsColor.fragment.glsl')}`,
-                )}`;
-        };
 
         if (!peel) {
-            material.onBeforeCompile = inject;
             material.depthWrite = (config.opacity === 1.0 && opacities === null);
             material.transparent = (config.opacity !== 1.0 || opacities !== null);
         } else {
-            material.onBeforeCompile = (shader) => {
-                inject(shader);
-                K3D.colorOnBeforeCompile(shader);
-            };
+            K3D.peelMaterial(material);
             material.blending = THREE.NoBlending;
-            material.userData.k3dPeelDepthOut = true;
         }
 
         const object = new THREE.InstancedMesh(geometry, material, positions.length / 3);

@@ -9,7 +9,7 @@ import numpy as np
 from ..helpers import check_attribute_color_range
 from ..objects import Mesh
 from ..transform import process_transform_arguments
-from .common import default_colormap, factory_color
+from .common import default_colormap
 
 # Type aliases for better readability
 ArrayLike = Union[TypingList, np.ndarray, Tuple]
@@ -188,8 +188,6 @@ def vtk_poly_data(
         color_range = cell_color_attribute[1:3]
     elif len(volume) > 0:
         color_range = check_attribute_color_range(volume, color_range)
-
-    color = factory_color(color, attribute, triangles_attribute)
 
     vertices = nps.vtk_to_numpy(poly_data.GetPoints().GetData())
     indices = nps.vtk_to_numpy(poly_data.GetPolys().GetData()).reshape(-1, 4)[:, 1:4]

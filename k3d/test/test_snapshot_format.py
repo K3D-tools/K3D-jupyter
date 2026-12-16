@@ -76,6 +76,12 @@ const poll = setInterval(() => {
 """
 
 
+CLEAR_PAGE = (
+    "Object.keys(K3DInstance.getWorld().ObjectsListJson)"
+    "    .forEach((id) => K3DInstance.removeObject(id));"
+)
+
+
 def _ext_codes(raw):
     """Every extension code in a snapshot, mapped to the payload sizes carried under it."""
     data = msgpack.unpackb(zlib.decompress(raw), strict_map_key=False)
@@ -146,6 +152,8 @@ def test_current_build_reads_a_msgpack_lite_snapshot():
         payload = base64.b64encode(f.read()).decode()
 
     objects = pytest.headless.browser.execute_async_script(SET_SNAPSHOT, payload)
+    # loaded in the page, so the plot holds none of them and prepare() would leave all three
+    pytest.headless.browser.execute_script(CLEAR_PAGE)
     assert not isinstance(objects, dict), objects
 
     by_type = {o["type"]: o for o in objects}

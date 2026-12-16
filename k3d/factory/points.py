@@ -9,7 +9,7 @@ import numpy as np
 from ..helpers import check_attribute_color_range
 from ..objects import Points
 from ..transform import process_transform_arguments
-from .common import default_colormap, factory_color
+from .common import default_colormap
 
 # Type aliases for better readability
 ArrayLike = Union[TypingList, np.ndarray, Tuple]
@@ -143,7 +143,6 @@ def points(
         np.array(attribute, np.float32) if type(attribute) is not dict else attribute
     )
     color_range = check_attribute_color_range(attribute, color_range)
-    color = factory_color(color, colors, attribute)
 
     return process_transform_arguments(
         Points(

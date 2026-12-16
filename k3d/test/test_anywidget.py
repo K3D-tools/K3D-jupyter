@@ -1,4 +1,7 @@
+import json
+
 import numpy as np
+from ipywidgets.widgets.widget import _remove_buffers
 
 import k3d
 from k3d.objects.base import VoxelChunk
@@ -98,6 +101,22 @@ def test_synced_props_ride_in_the_initial_state():
 
     assert "vertices" in state["_synced_props"]
     assert "id" in state["_synced_props"]
+
+
+def test_arrays_in_custom_data_leave_as_buffers():
+    # the comm message is JSON, which has no NaN (#577)
+    values = np.array([[0.1, 0.2], [0.3, np.nan]])
+    obj = k3d.mesh(VERTICES, INDICES, custom_data={"values": values, "mask": values > 0.15})
+
+    state, paths, buffers = _remove_buffers(obj.get_state("custom_data"))
+
+    json.dumps(state, allow_nan=False)
+    assert paths == [["custom_data", "values", "data"]]
+    np.testing.assert_array_equal(
+        np.frombuffer(buffers[0], np.float32).reshape(2, 2), values.astype(np.float32)
+    )
+    assert state["custom_data"]["mask"] == [[False, True], [True, False]]
+    assert obj.custom_data["values"] is values
 
 
 def test_snapshot_source_served_over_comm():

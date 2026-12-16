@@ -166,10 +166,12 @@ class Vectors(Drawable):
     )
 
     def __init__(self, **kwargs):
-        resolve_color(kwargs, ("colors",), "origin_color")
-        resolve_color(kwargs, ("colors",), "head_color")
+        sources = ("colors",)
+        left_out = [resolve_color(kwargs, sources, name) for name in ("origin_color", "head_color")]
 
         super().__init__(**kwargs)
+
+        self._follow_color_sources(left_out, sources)
 
         self.set_trait("type", "Vectors")
 

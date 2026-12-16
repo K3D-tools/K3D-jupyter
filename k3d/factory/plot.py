@@ -17,6 +17,7 @@ def plot(
         height: int = 512,
         antialias: int = 3,
         logarithmic_depth_buffer: bool = True,
+        backend: str = "auto",
         background_color: int = 0xFFFFFF,
         camera_auto_fit: bool = True,
         grid_auto_fit: bool = True,
@@ -89,10 +90,16 @@ def plot(
     height : int, optional
         Height of the Widget in pixels, changes have no effect after displaying. Default is 512.
     antialias : int, optional
-        Enable antialiasing in WebGL renderer, changes have no effect after displaying. Default is
-        3.
+        Antialiasing, changes have no effect after displaying. 0 turns it off; any higher value
+        draws the interactive view with 4x MSAA. Raster screenshots are supersampled with
+        2**antialias jittered samples, capped at 5 (32 samples). Default is 3.
     logarithmic_depth_buffer : bool, optional
-        Enables logarithmic_depth_buffer in WebGL renderer. Default is True.
+        Depth precision over large depth ranges. On WebGPU it is a reversed float32 depth buffer,
+        on the WebGL2 backend a logarithmic depth buffer. Default is True.
+    backend : str, optional
+        The GPU API, changes have no effect after displaying: `'webgpu'`, `'webgl2'` or `'auto'`,
+        which takes WebGPU where the browser has it and WebGL2 otherwise. The renderer and its
+        materials are the same on both; `'cinematic'` needs WebGPU. Default is `'auto'`.
     background_color : int, optional
         Packed RGB color of the plot background (0xff0000 is red, 0xff is blue), -1 is for
         transparent. Default is 16777215.
@@ -318,6 +325,7 @@ def plot(
     return Plot(
         antialias=antialias,
         logarithmic_depth_buffer=logarithmic_depth_buffer,
+        backend=backend,
         background_color=background_color,
         lighting=lighting,
         time=time,

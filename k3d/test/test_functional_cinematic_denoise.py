@@ -10,7 +10,7 @@ accumulation behind it stayed the same - same seed, same budget, same scene.
 
 The screenshots are small on purpose: the suite's WebGPU is SwiftShader, on the CPU, where the
 network costs seconds per 300 pixels square. 320 x 180 is also not square, which is the shape
-oidn-web 0.4.0 reads past the end of unless the image is padded first.
+oidn-web 0.4.0 read past the end of unless the image was padded first (oidn.js still pads).
 """
 from io import BytesIO
 
