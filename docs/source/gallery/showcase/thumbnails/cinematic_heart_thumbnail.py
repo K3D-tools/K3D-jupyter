@@ -38,7 +38,11 @@ def generate():
     plt_volume = k3d.volume(img.astype(np.float16),
                             alpha_coef=250,
                             samples=256,
-                            light_scale=2.25,
+                            # 3.3.0's tracer no longer loses the light of paths that escape to
+                            # the dark backdrop; 2.25 was set against that loss and burns the
+                            # tissue to yellow now. 1.4 gives back the 3.2.0 exposure (mean level
+                            # 64 against 66, 2% of pixels clipped against 3%).
+                            light_scale=1.4,
                             color_range=[300, 900],
                             color_map=color_map,
                             compression_level=5)
