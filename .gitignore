@@ -55,3 +55,6 @@ k3d/labextension/
 build.cmd
 # binary snapshots dropped into the dev page for manual testing
 js/*.k3d
+
+# the cache and frames of examples/snowflake_film.ipynb
+examples/snowflake_film/
