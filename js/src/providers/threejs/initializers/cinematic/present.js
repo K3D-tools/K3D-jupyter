@@ -237,6 +237,22 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
         blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     }));
 
+    // the lens views of the denoiser's albedo and normals, averaged on the GPU: one view at a
+    // time added in with weight 1/views, then quantised to bytes in one copy and read back once.
+    // Summing them in JS cost a readback and a pass over every pixel per view - 256 of each at
+    // 128 views, gigabytes of typed arrays at 8K, enough to take the page down.
+    const auxNodes = { source: texture(placeholder), weight: uniform(1.0) };
+    const auxAccumulateQuad = new THREE.QuadMesh(quadMaterial(
+        auxNodes.source.sample(screenUV).mul(auxNodes.weight),
+        {
+            blendSrc: THREE.OneFactor,
+            blendDst: THREE.OneFactor,
+            blendSrcAlpha: THREE.OneFactor,
+            blendDstAlpha: THREE.OneFactor,
+        },
+    ));
+    const auxCopyQuad = new THREE.QuadMesh(quadMaterial(auxNodes.source.sample(screenUV), null));
+
     function ensureCinematicVolumeTargets(width, height) {
         if (cinematicVolume.depth !== null
             && cinematicVolume.depth.width === width
@@ -496,6 +512,13 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
             minFilter: THREE.NearestFilter,
             magFilter: THREE.NearestFilter,
         });
+        // half floats: always blendable, unlike 32-bit, and a 1/128 step stays well inside them
+        const sum = views.length > 1 ? new THREE.RenderTarget(width, height, {
+            minFilter: THREE.NearestFilter,
+            magFilter: THREE.NearestFilter,
+            type: THREE.HalfFloatType,
+            depthBuffer: false,
+        }) : null;
         const out = [];
 
         self.renderer.getClearColor(previousClear);
@@ -508,6 +531,10 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
             lastProxyScene.background = background;
             self.renderer.setClearColor(previousClear, previousAlpha);
             target.dispose();
+
+            if (sum !== null) {
+                sum.dispose();
+            }
         }
 
         let chain = Promise.resolve();
@@ -521,37 +548,36 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
 
                     return swapped;
                 });
-                const sum = views.length > 1 ? new Float32Array(width * height * 4) : null;
-                let last = null;
-                let views$ = Promise.resolve();
+
+                if (sum !== null) {
+                    self.renderer.setRenderTarget(sum);
+                    self.renderer.setClearColor(0x000000, 0);
+                    self.renderer.clear();
+                }
 
                 views.forEach((view) => {
-                    views$ = views$.then(() => {
-                        self.renderer.setRenderTarget(target);
-                        self.renderer.setClearColor(pass.clear, 1);
-                        self.renderer.clear();
-                        self.renderer.render(lastProxyScene, view);
+                    self.renderer.setRenderTarget(target);
+                    self.renderer.setClearColor(pass.clear, 1);
+                    self.renderer.clear();
+                    self.renderer.render(lastProxyScene, view);
 
-                        return readTarget(self.renderer, target);
-                    }).then((pixels) => {
-                        last = pixels;
-
-                        if (sum !== null) {
-                            for (let i = 0; i < pixels.length; i++) {
-                                sum[i] += pixels[i];
-                            }
-                        }
-                    });
+                    if (sum !== null) {
+                        auxNodes.source.value = target.texture;
+                        auxNodes.weight.value = 1.0 / views.length;
+                        self.renderer.setRenderTarget(sum);
+                        auxAccumulateQuad.render(self.renderer);
+                    }
                 });
 
-                return views$.then(() => {
-                    if (sum === null) {
-                        out.push(new Uint8ClampedArray(last.buffer, last.byteOffset, last.length));
-                    } else {
-                        // Uint8ClampedArray rounds on assignment
-                        out.push(Uint8ClampedArray.from(sum, (value) => value / views.length));
-                    }
+                if (sum !== null) {
+                    // the bytes OIDN takes: the GPU rounds the mean to the nearest level
+                    auxNodes.source.value = sum.texture;
+                    self.renderer.setRenderTarget(target);
+                    auxCopyQuad.render(self.renderer);
+                }
 
+                return readTarget(self.renderer, target).then((pixels) => {
+                    out.push(new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.length));
                     materials.forEach((material) => material.dispose());
                 });
             });
