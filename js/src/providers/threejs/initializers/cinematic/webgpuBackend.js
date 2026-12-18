@@ -36,6 +36,40 @@ module.exports = function createWebGPUBackend(renderer) {
     let medium = null;
     // work the scene handover left in flight (the medium's majorant grid), or null
     let pending = null;
+    let tracedScene = null;
+
+    // The tracer clamps each path's summed RGB at 3 x clampIndirect (10) against fireflies. A dispersive
+    // path carries its wavelength's colour weight, up to ~10 at 450 nm and ~2.3 at 555 nm, so the clamp
+    // cut the blue and red samples of bright paths and left the green: a gem lit by a studio HDR came out
+    // green. With dispersion in the scene the limit grows by that largest weight, clamping the same
+    // fireflies as without it.
+    const CLAMP_INDIRECT = 10;
+    const DISPERSION_MAX_WEIGHT = 10;
+    // The clamp is set for scenes lit by the environment, whose radiance is about one. A plot's own
+    // light (k3d.light) is often hundreds: a small softbox seen through glass is a path far over the
+    // limit, scaled down to it, and with dispersion scaled down most in the blue and red, which turned
+    // the glass green again. The limit grows with the brightest light, so it still takes the
+    // fireflies and leaves the lights whole.
+    function clampForDispersion(scene) {
+        let dispersive = false;
+        let brightest = 1.0;
+
+        scene.traverse((node) => {
+            const materials = Array.isArray(node.material) ? node.material : [node.material];
+
+            dispersive = dispersive || materials.some((m) => m && m.dispersion > 0 && m.transmission > 0);
+
+            if (node.isLight && !node.isAmbientLight && node.visible) {
+                brightest = Math.max(brightest, node.intensity * Math.max(node.color.r, node.color.g, node.color.b));
+            }
+        });
+
+        const limit = (dispersive ? CLAMP_INDIRECT * DISPERSION_MAX_WEIGHT : CLAMP_INDIRECT) * brightest;
+
+        if (tracer.clampIndirect !== limit) {
+            tracer.clampIndirect = limit;
+        }
+    }
     // bumped by everything that discards the accumulation
     let epoch = 0;
     let counts = { min: 0, max: 0, avg: 0 };
@@ -296,6 +330,8 @@ module.exports = function createWebGPUBackend(renderer) {
                     owner = node;
                 }
             });
+            tracedScene = scene;
+            clampForDispersion(scene);
 
             // the tracer builds the BVH data asynchronously and renders nothing until it lands
             pending = tracer.setScene(scene, camera).then(() => {
@@ -449,6 +485,9 @@ module.exports = function createWebGPUBackend(renderer) {
         },
 
         updateMaterials() {
+            if (tracedScene) {
+                clampForDispersion(tracedScene);
+            }
             tracer.updateMaterials();
             invalidateCounts();
         },

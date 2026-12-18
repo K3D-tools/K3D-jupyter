@@ -316,6 +316,9 @@ class Mesh(DrawableWithCallback):
             Packed RGB colour light takes on travelling `attenuation_distance` through the volume.
         attenuation_distance: `float`.
             Distance after which light has the `attenuation_color`; 0 means no attenuation.
+        dispersion: `float`.
+            Spread of the index of refraction across wavelengths - the rainbow fire of a gem - as in
+            KHR_materials_dispersion; 0 means none. Seen in the cinematic renderer.
         model_matrix: `array_like`.
             4x4 model transform matrix.
     """
@@ -397,6 +400,7 @@ class Mesh(DrawableWithCallback):
     thickness = TimeSeries(Float(min=0.0, default_value=0.0)).tag(sync=True)
     attenuation_color = TimeSeries(Int(min=0, max=0xFFFFFF, default_value=0xFFFFFF)).tag(sync=True)
     attenuation_distance = TimeSeries(Float(min=0.0, default_value=0.0)).tag(sync=True)
+    dispersion = TimeSeries(Float(min=0.0, default_value=0.0)).tag(sync=True)
     model_matrix = TimeSeries(Array(dtype=np.float32)).tag(
         sync=True, **array_serialization_wrap("model_matrix")
     )

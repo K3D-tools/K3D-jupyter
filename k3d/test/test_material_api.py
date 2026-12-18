@@ -138,6 +138,7 @@ def test_material_parameters_arrive():
         "occlusion_map": PNG_HEAD, "occlusion_strength": 0.75, "alpha_mode": "mask",
         "alpha_cutoff": 0.3, "texture_wrap": "repeat", "transmission": 0.8, "ior": 1.33,
         "thickness": 0.5, "attenuation_color": 0x80C0FF, "attenuation_distance": 2.0,
+        "dispersion": 0.4,
     }
     mesh = k3d.mesh(*TRIANGLE, uvs2=[[0, 0], [1, 0], [0, 1]], **given)
 

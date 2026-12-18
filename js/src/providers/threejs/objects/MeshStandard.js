@@ -376,6 +376,7 @@ function create(config, K3D) {
         material.attenuationColor.set(typeof (config.attenuation_color) !== 'undefined'
             ? config.attenuation_color : 0xffffff);
         material.attenuationDistance = config.attenuation_distance > 0 ? config.attenuation_distance : Infinity;
+        material.dispersion = config.dispersion || 0;
     }
 
     if (K3D.parameters.depthPeels !== 0) {

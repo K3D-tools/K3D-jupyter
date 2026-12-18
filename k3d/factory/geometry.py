@@ -318,6 +318,7 @@ def mesh(
         thickness: float = 0.0,
         attenuation_color: int = 0xFFFFFF,
         attenuation_distance: float = 0.0,
+        dispersion: float = 0.0,
         slice_planes: ArrayLike = None,
         name: Optional[str] = None,
         group: Optional[str] = None,
@@ -429,6 +430,9 @@ def mesh(
         Hex colour light takes on after `attenuation_distance` in the volume, by default white.
     attenuation_distance : float, optional
         Distance after which light has the `attenuation_color`, by default 0 (no attenuation).
+    dispersion : float, optional
+        Spread of the index of refraction across wavelengths - the rainbow fire of a gem - as in
+        KHR_materials_dispersion, by default 0. Seen in the cinematic renderer.
     name : str, optional
         Object name, by default None.
     group : str, optional
@@ -570,6 +574,7 @@ def mesh(
             thickness=thickness,
             attenuation_color=attenuation_color,
             attenuation_distance=attenuation_distance,
+            dispersion=dispersion,
             slice_planes=slice_planes,
             name=name,
             group=group,
