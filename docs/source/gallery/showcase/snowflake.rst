@@ -96,10 +96,12 @@ from `3d-demo-data <https://github.com/gkjohnson/3d-demo-data>`_.
 .. k3d_plot ::
   :filename: plots/snowflake_plot.py
 
-The crystal and its mesh
-------------------------
+The film
+--------
 
-``snowflake_growth.py`` grows the crystal and writes ``snowflake.npz``.
-
-.. literalinclude:: assets/snowflake_growth.py
-   :language: python3
+The flake also grows on video: the crystal forming from its seed, a camera journey over the finished
+flake, and three coloured lights orbiting it in the dark hall. The whole film - the growth recorded
+step by step, the meshing, the scene, the camera moves, an animatic, the path-traced render and the
+edit - is one notebook, `examples/snowflake_film.ipynb
+<https://github.com/K3D-tools/K3D-jupyter/blob/main/examples/snowflake_film.ipynb>`_. It grows the
+crystal and meshes it with ``snowflake_growth.py`` (download above).
