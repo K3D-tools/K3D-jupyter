@@ -386,6 +386,37 @@ def image_format(data: Optional[bytes]) -> Optional[str]:
     return None
 
 
+SCREENSHOT_FORMATS = {"png": "image/png", "webp": "image/webp", "jpeg": "image/jpeg", "jpg": "image/jpeg"}
+
+
+def screenshot_encoding(format: str = "png", quality: Optional[float] = None) -> Tuple[str, Optional[float]]:
+    """The MIME type and quality a screenshot is encoded with, checked before the browser sees them.
+
+    format is "png" (lossless, the default), "webp" or "jpeg" ("jpg" also accepted). quality
+    is 0..1 for the lossy formats, None for the browser's own default (0.8 in Chromium); PNG
+    has no quality setting, so passing one with it is an error rather than silently ignored.
+    """
+    key = str(format).lower()
+
+    if key not in SCREENSHOT_FORMATS:
+        raise ValueError(
+            "screenshot format must be one of png, webp, jpeg, not %r" % (format,)
+        )
+
+    mime = SCREENSHOT_FORMATS[key]
+
+    if quality is not None:
+        if mime == "image/png":
+            raise ValueError("PNG is lossless and takes no quality; use format='webp' or 'jpeg'")
+
+        quality = float(quality)
+
+        if not 0.0 <= quality <= 1.0:
+            raise ValueError("screenshot quality must be within 0..1, not %r" % (quality,))
+
+    return mime, quality
+
+
 def pack_colors(colors: Any) -> Tuple[Any, Optional[np.ndarray]]:
     """Packed 0xRRGGBB and alpha (or None) of (N, 3|4) colours - floats 0..1 or ints 0..255."""
     if isinstance(colors, dict):

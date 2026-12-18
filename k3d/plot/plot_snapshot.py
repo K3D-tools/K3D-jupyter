@@ -6,7 +6,7 @@ from typing import Dict as TypingDict
 import numpy as np
 
 from .._version import __version__ as version
-from ..helpers import environment_to_json
+from ..helpers import environment_to_json, screenshot_encoding
 from ..objects import create_object
 
 # Snapshot key -> trait name. One mapping used for both saving and restoring, so the JS-facing
@@ -99,33 +99,87 @@ def _msgpack_safe(value: Any) -> Any:
 
 
 class PlotSnapshotMixin:
-    def fetch_screenshot(self, only_canvas: bool = False) -> None:
-        """Request creating a PNG screenshot on the JS side and saving it in self.screenshot
+    def fetch_screenshot(
+            self, only_canvas: bool = False, format: Optional[str] = None, quality: Optional[float] = None
+    ) -> None:
+        """Request creating a screenshot on the JS side and saving it in self.screenshot
 
-        The result is a string of a PNG file in base64 encoding.
+        The result is a string of the image file in base64 encoding. format is "png" (the
+        default), "webp" or "jpeg"; quality is 0..1 for WebP and JPEG, or None for the
+        browser's default. Inside a :meth:`yield_screenshots` generator, a format or quality
+        left out here is the one given to the decorator.
+
+        A browser that cannot encode the format sends a PNG instead and says so in its
+        console; :func:`k3d.helpers.image_format` tells which one arrived.
+
         This function requires a round-trip of websocket messages. The result will
-        be available after the current cell finishes execution."""
-        self.send({"msg_type": "fetch_screenshot", "only_canvas": only_canvas})
+        be available after the current cell finishes execution.
+
+        .. versionchanged:: 3.3.1
+           format and quality.
+        """
+        default_format, default_quality = getattr(self, "_screenshot_encoding", ("png", None))
+
+        if format is None:
+            format = default_format
+            if quality is None:
+                quality = default_quality
+
+        mime, quality = screenshot_encoding(format, quality)
+
+        self.send(
+            {"msg_type": "fetch_screenshot", "only_canvas": only_canvas, "mime": mime, "quality": quality}
+        )
 
     def yield_screenshots(
-            self, generator_function: Callable[[], Generator[bytes, None, None]]
-    ) -> Callable[[], None]:
-        """Decorator for a generator function receiving screenshots via yield."""
+            self,
+            generator_function: Optional[Callable[[], Generator[bytes, None, None]]] = None,
+            *,
+            format: str = "png",
+            quality: Optional[float] = None,
+    ) -> Any:
+        """Decorator for a generator function receiving screenshots via yield.
 
-        @wraps(generator_function)
-        def inner() -> None:
-            generator = generator_function()
+        Use it bare, ``@plot.yield_screenshots``, for PNG, or with arguments,
+        ``@plot.yield_screenshots(format="webp", quality=0.95)``, to make every
+        :meth:`fetch_screenshot` the generator calls without its own format use those.
 
-            def send_new_value(change: Any) -> None:
-                try:
-                    generator.send(base64.b64decode(change.new))
-                except StopIteration:
+        .. versionchanged:: 3.3.1
+           format and quality.
+        """
+        # checked now, so a bad pair fails at the decorator rather than at the first frame;
+        # stored as written, for fetch_screenshot to validate again the same way
+        screenshot_encoding(format, quality)
+        chosen = (format, quality)
+
+        def decorate(function: Callable[[], Generator[bytes, None, None]]) -> Callable[[], None]:
+            @wraps(function)
+            def inner() -> None:
+                generator = function()
+
+                def finish() -> None:
                     self.unobserve(send_new_value, "screenshot")
+                    self._screenshot_encoding = ("png", None)
 
-            self.observe(send_new_value, "screenshot")
-            generator.send(None)
+                def send_new_value(change: Any) -> None:
+                    try:
+                        generator.send(base64.b64decode(change.new))
+                    except StopIteration:
+                        finish()
 
-        return inner
+                self._screenshot_encoding = chosen
+                self.observe(send_new_value, "screenshot")
+                try:
+                    generator.send(None)
+                except StopIteration:
+                    finish()
+
+            return inner
+
+        if generator_function is not None:
+            return decorate(generator_function)
+
+        return decorate
 
     def fetch_snapshot(self, compression_level: int = 9) -> None:
         """Request creating a HTML snapshot on the JS side and saving it in self.snapshot

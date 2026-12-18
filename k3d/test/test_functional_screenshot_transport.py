@@ -66,3 +66,30 @@ def test_repeated_screenshots_do_not_bleed_into_each_other():
 
     assert len({bytes(s) for s in shots}) == 1, "a still scene produced different bytes"
     assert all(len(s) == len(shots[0]) for s in shots)
+
+
+@pytest.mark.parametrize("fmt,pil", [("webp", "WEBP"), ("jpeg", "JPEG")])
+def test_lossy_screenshot_is_that_format_and_the_same_picture(fmt, pil):
+    """format= reaches toBlob: the bytes are a real WebP or JPEG of the PNG's picture and size."""
+    _plot()
+
+    png = Image.open(BytesIO(pytest.headless.get_screenshot(True))).convert("RGB")
+    data = pytest.headless.get_screenshot(True, format=fmt, quality=0.95)
+    image = Image.open(BytesIO(data))
+
+    assert image.format == pil
+    assert image.size == png.size
+
+    diff = np.abs(np.asarray(image.convert("RGB"), float) - np.asarray(png, float)).mean()
+
+    assert diff < 3.0, "the %s is not the same picture as the PNG (mean difference %.2f)" % (fmt, diff)
+
+
+def test_webp_quality_reaches_the_encoder():
+    """A lower quality makes a smaller file: the value is passed on, not dropped."""
+    _plot()
+
+    low = pytest.headless.get_screenshot(True, format="webp", quality=0.2)
+    high = pytest.headless.get_screenshot(True, format="webp", quality=0.95)
+
+    assert len(low) < len(high)
