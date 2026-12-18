@@ -11,7 +11,7 @@ from urllib.parse import unquote
 import numpy as np
 
 from ..helpers import image_format
-from ..objects import Group, Lines, Mesh, Points
+from ..objects import Group, Light, Lines, Mesh, Points
 from ..transform import Transform
 
 GLB_MAGIC = b"glTF"
@@ -46,6 +46,7 @@ POINTS, LINES, LINE_LOOP, LINE_STRIP, TRIANGLES, TRIANGLE_STRIP, TRIANGLE_FAN = 
 # extensions read in full, or whose absence costs nothing visible
 SUPPORTED_EXTENSIONS = {
     "KHR_draco_mesh_compression",
+    "KHR_materials_dispersion",
     "KHR_materials_emissive_strength",
     "KHR_materials_ior",
     "KHR_materials_transmission",
@@ -62,8 +63,9 @@ Y_UP_TO_Z_UP = np.array(
     [[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]], dtype=np.float32
 )
 
-READ_MATERIAL_EXTENSIONS = ("KHR_materials_emissive_strength", "KHR_materials_ior",
-                            "KHR_materials_transmission", "KHR_materials_unlit", "KHR_materials_volume")
+READ_MATERIAL_EXTENSIONS = ("KHR_materials_dispersion", "KHR_materials_emissive_strength",
+                            "KHR_materials_ior", "KHR_materials_transmission", "KHR_materials_unlit",
+                            "KHR_materials_volume")
 
 TRANSFORM_ARGUMENTS = ("translation", "rotation", "scaling", "model_matrix", "transform")
 
@@ -505,6 +507,9 @@ class _Builder:
                 reader.warn("transmission textures (the factor is used)")
         if "KHR_materials_ior" in extensions:
             params["ior"] = float(np.clip(extensions["KHR_materials_ior"].get("ior", 1.5), 1.0, 5.0))
+        if "KHR_materials_dispersion" in extensions:
+            dispersion = extensions["KHR_materials_dispersion"].get("dispersion", 0.0)
+            params["dispersion"] = max(float(dispersion), 0.0)
         volume = extensions.get("KHR_materials_volume")
         if volume is not None:
             params["thickness"] = float(volume.get("thicknessFactor", 0.0))
@@ -698,13 +703,62 @@ class _Builder:
         if "camera" in node:
             self.reader.warn("cameras")
         if "KHR_lights_punctual" in node.get("extensions", {}):
-            self.reader.warn("lights (KHR_lights_punctual)")
+            self.light_node(node["extensions"]["KHR_lights_punctual"], index, node_name, transform)
 
         if "mesh" in node:
             self.mesh_node(node, index, node_name, transform)
 
         for child in node.get("children", []):
             self.node(child, transform, path | {index})
+
+    def light_node(self, reference, index, node_name, transform):
+        """A KHR_lights_punctual light as a k3d.light. The node's frame places it: the light sits at
+        its origin and points down its -z. Point and spot intensity is in candela and directional in
+        lux, as in three.js, so it carries over unchanged; the colour is linear like a material
+        factor's."""
+        lights = self.document.get("extensions", {}).get("KHR_lights_punctual", {}).get("lights", [])
+        light_index = reference.get("light")
+
+        if light_index is None or not 0 <= light_index < len(lights):
+            raise ValueError("%s: node %d refers to light %s, which the file does not define"
+                             % (self.reader.label, index, light_index))
+
+        definition = lights[light_index]
+        light_type = definition.get("type")
+
+        if light_type not in ("point", "spot", "directional"):
+            self.reader.warn("lights of type %r" % light_type)
+            return
+
+        params = {
+            "light_type": light_type,
+            "position": np.zeros(3, np.float32),
+            "target": np.array([0, 0, -1], np.float32),
+            "color": int(_pack(_srgb(np.asarray([definition.get("color", [1.0, 1.0, 1.0])],
+                                                np.float32)))[0]),
+            "intensity": float(definition.get("intensity", 1.0)),
+            "distance": float(definition.get("range", 0.0)),
+        }
+
+        if light_type == "spot":
+            spot = definition.get("spot", {})
+            outer = float(spot.get("outerConeAngle", np.pi / 4))
+            inner = float(spot.get("innerConeAngle", 0.0))
+            params["angle"] = float(np.degrees(min(outer, np.pi / 2)))
+            # three.js's GLTFLoader reading of the inner cone
+            params["penumbra"] = float(np.clip(1.0 - inner / outer, 0.0, 1.0)) if outer > 0 else 0.0
+
+        obj = Light(
+            name=definition.get("name") or node_name,
+            group=self.group,
+            custom_data={"gltf_node": index, "gltf_light": light_index},
+            visible=self.visible,
+            **params,
+        )
+        transform.add_drawable(obj)
+        obj.transform = transform
+        obj.model_matrix = transform.model_matrix
+        self.objects.append(obj)
 
     def mesh_node(self, node, index, node_name, transform):
         mesh = self.document["meshes"][node["mesh"]]
@@ -805,7 +859,8 @@ def _size_points(objects):
     if not points:
         return
 
-    boxes = np.array([obj.get_bounding_box() for obj in objects], dtype=np.float64)
+    boxes = np.array([box for box in (obj.get_bounding_box() for obj in objects) if box is not None],
+                     dtype=np.float64)
     low, high = boxes[:, 0::2].min(axis=0), boxes[:, 1::2].max(axis=0)
     diagonal = float(np.linalg.norm(high - low)) or 1.0
 
@@ -878,13 +933,18 @@ def glb(
     :class:`k3d.transform.Transform`: each object's `model_matrix` is its node's, and
     the group's `model_matrix` (or `transform`) moves the whole model.
 
+    Lights (``KHR_lights_punctual``) become :func:`k3d.light` objects in the same group,
+    placed by their nodes.
+
     Draco-compressed geometry is read when DracoPy is installed (``pip install DracoPy``).
     Not shown, with one warning naming what was left out: animations, skins (the
-    vertices are shown as stored), cameras and lights, KTX2 textures, and the other
-    material extensions - clearcoat, sheen, dispersion and the like. Meshopt
+    vertices are shown as stored), cameras, KTX2 textures, and the other
+    material extensions - clearcoat, sheen, iridescence and the like. Meshopt
     compression is refused. Morph targets are applied with their default weights.
 
     .. versionadded:: 3.2.0
+    .. versionchanged:: 3.3.1
+       Lights are read.
 
     Parameters
     ----------

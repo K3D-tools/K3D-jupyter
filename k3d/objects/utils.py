@@ -10,6 +10,7 @@ from traitlets import Bytes
 # Import all object classes
 from .base import VoxelChunk
 from .geometry import STL, Line, Lines, Mesh, Surface
+from .light import Light
 from .points import Points
 from .text import Label, Text, Text2d, TextureText
 from .texture import Texture
@@ -20,6 +21,7 @@ from .volumetric import MIP, MarchingCubes, SparseVoxels, Volume, VolumeSlice, V
 objects_map: TypingDict[str, Any] = {
     "Line": Line,
     "Label": Label,
+    "Light": Light,
     "Lines": Lines,
     "MIP": MIP,
     "MarchingCubes": MarchingCubes,

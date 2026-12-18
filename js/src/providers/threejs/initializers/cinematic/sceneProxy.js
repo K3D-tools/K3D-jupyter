@@ -240,6 +240,14 @@ function buildPassthrough(sourceObj, json) {
 
         const clone = new THREE.Mesh(geometry, material);
 
+        // glass lets light through: a shadow ray stopped at it would leave everything behind it -
+        // fog included - in its full shadow, and the glass dark against a lamp behind it.
+        // Upstream's hidden-from-shadow-rays path passes it and weighs the light the bsdf rays
+        // refract to by the share the surface stops, so nothing is counted twice
+        if (material.transmission > 0) {
+            clone.visibleToShadowRays = false;
+        }
+
         group.add(bakeWorldMatrix(clone, obj));
     });
 
@@ -705,7 +713,7 @@ function buildTextureData(json, sourceMesh) {
     return bakeWorldMatrix(new THREE.Mesh(sourceMesh.geometry, material), sourceMesh);
 }
 
-function buildVolume(sourceObj) {
+function buildVolume(sourceObj, json) {
     const u = sourceObj.material && sourceObj.material.uniforms;
 
     if (!u || !u.volumeTexture || !u.volumeTexture.value || !u.colormap || !u.colormap.value) {
@@ -726,11 +734,20 @@ function buildVolume(sourceObj) {
         lightScale: u.light_scale ? u.light_scale.value : 1.0,
         metalness: u.metalness ? u.metalness.value : 0.0,
         gradientStep: u.gradient_step ? u.gradient_step.value : 0.005,
+        anisotropy: scatteringAnisotropy(json),
     };
     // the raster volume layer skips the object the tracer took over; not JSON-safe, never clone proxies
     mesh.userData.k3dVolumeSource = sourceObj;
 
     return mesh;
+}
+
+// Henyey-Greenstein asymmetry of the medium's scattering: 0 scatters evenly, toward 1 mostly
+// onward, so a beam glows only seen against its light
+function scatteringAnisotropy(json) {
+    const g = json && json.scattering_anisotropy;
+
+    return typeof g === 'number' && Number.isFinite(g) ? Math.min(Math.max(g, -0.95), 0.95) : 0.85;
 }
 
 function isMeshVolume(json) {
@@ -827,8 +844,41 @@ function normalizeMergeAttributes(node) {
     return node;
 }
 
+// A light of the plot (objects/Light.js) as the tracer collects it: a copy at the source's world
+// transform, its spot or directional target placed with it
+function buildLight(sourceObj) {
+    const source = sourceObj.light;
+
+    if (!source || !sourceObj.visible || !source.visible) {
+        return null;
+    }
+
+    const group = new THREE.Group();
+    const light = source.clone();
+
+    group.matrixAutoUpdate = false;
+    group.matrix.copy(sourceObj.matrixWorld);
+    group.add(light);
+
+    if (source.target) {
+        light.target = source.target.clone();
+        group.add(light.target);
+    }
+
+    light.radius = source.radius;
+    light.isCircular = source.isCircular;
+    light.visibleToCameraRays = source.visibleToCameraRays;
+    group.updateMatrixWorld(true);
+
+    return group;
+}
+
 function buildProxyForObject(sourceObj, json, camera) {
     const type = json.type;
+
+    if (type === 'Light') {
+        return buildLight(sourceObj);
+    }
 
     if (type === 'VolumeSlice') {
         // A slice has no surface material to trace and no depth segments to composite
@@ -845,7 +895,7 @@ function buildProxyForObject(sourceObj, json, camera) {
     }
 
     if (type === 'Volume') {
-        return buildVolume(sourceObj);
+        return buildVolume(sourceObj, json);
     }
 
     if (type === 'Points') {
@@ -1062,6 +1112,7 @@ module.exports = function createSceneProxy(K3D) {
                         node.userData.k3dVolume.low = source.low.value;
                         node.userData.k3dVolume.high = source.high.value;
                         node.userData.k3dVolume.alphaCoef = source.alpha_coef.value;
+                        node.userData.k3dVolume.anisotropy = scatteringAnisotropy(json);
 
                         if (source.gradient_step) {
                             node.userData.k3dVolume.gradientStep = source.gradient_step.value;

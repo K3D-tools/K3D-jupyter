@@ -8,6 +8,7 @@ Plot objects
     factory.glb
     factory.gltf
     factory.label
+    factory.light
     factory.line
     factory.lines
     factory.marching_cubes

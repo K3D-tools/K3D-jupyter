@@ -21,6 +21,9 @@ from .base import (
 # Geometric objects
 from .geometry import STL, Line, Lines, Mesh, Surface
 
+# Light sources
+from .light import Light
+
 # Points objects
 from .points import Points
 
@@ -74,6 +77,8 @@ __all__ = [
     # Vector objects
     "VectorField",
     "Vectors",
+    # Light sources
+    "Light",
     # Points objects
     "Points",
     # Texture objects

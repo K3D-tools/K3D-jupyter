@@ -117,7 +117,7 @@ module.exports = function cinematic(K3D, renderer, hooks) {
     const MATERIAL_ONLY = ['roughness', 'metalness', 'light_scale'];
     // and these on a volume only - on points and tubes the same keys are baked into vertex
     // attributes, where changing one is geometry
-    const VOLUME_MATERIAL_ONLY = ['color_range', 'alpha_coef', 'gradient_step'];
+    const VOLUME_MATERIAL_ONLY = ['color_range', 'alpha_coef', 'gradient_step', 'scattering_anisotropy'];
 
     // A headless sync addresses its diff: k3d.headless sends {id, type, ...changed}, so a
     // material edit arrives carrying two keys that are bookkeeping, not content.

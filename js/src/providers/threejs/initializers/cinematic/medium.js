@@ -24,7 +24,8 @@ const MEDIUM_INDEX = 0xFFFFFFFF;
 const MAX_STEPS = 2048;
 // bounds the walk over the majorant grid; a ray crosses at most nx + ny + nz cells
 const MAX_CELLS = 2048;
-// Henyey-Greenstein asymmetry of the gas events, as the WebGL integrator had it
+// Henyey-Greenstein asymmetry of the gas events, as the WebGL integrator had it: the default of
+// the volume's scattering_anisotropy
 const PHASE_G = 0.85;
 // Kroes' hybrid: a collision on the camera path is shaded as a surface with probability
 // 1 - exp(-SURFACE_K * m), m the intensity change per voxel along the gradient
@@ -762,6 +763,7 @@ module.exports = function createMedium(tracer) {
                     params.high.value = volume.high;
                     params.alphaCoef.value = volume.alphaCoef;
                     params.lightScale.value = Math.max(volume.lightScale, 0.0);
+                    params.g.value = volume.anisotropy === undefined ? PHASE_G : volume.anisotropy;
                     params.roughness.value = volume.roughness;
                     params.metalness.value = volume.metalness;
 

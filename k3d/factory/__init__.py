@@ -4,6 +4,7 @@
 from .common import _default_color, default_colormap, nice_colors
 from .geometry import line, lines, mesh, stl, surface
 from .gltf import glb, gltf
+from .light import light
 from .plot import plot
 from .points import points
 from .text import label, text, text2d, texture_text
@@ -38,6 +39,7 @@ __all__ = [
     "texture",
     "vtk_poly_data",
     "glb",
+    "light",
     "gltf",
     "plot",
     # Constants
