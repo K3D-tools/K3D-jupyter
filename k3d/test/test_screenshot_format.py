@@ -82,7 +82,7 @@ def test_bare_yield_screenshots_still_works_and_uses_png(monkeypatch):
 
     @plot.yield_screenshots
     def coroutine():
-        for i in range(2):
+        for _ in range(2):
             plot.fetch_screenshot()
             received.append((yield))
 
