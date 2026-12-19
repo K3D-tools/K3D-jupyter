@@ -33,7 +33,10 @@ const rules = [
     },
     {
         // pow() with a negative base, undefined in WGSL: NaN on some backends, black glass
-        test: /node_modules[\\/]three-gpu-pathtracer[\\/]src[\\/]webgpu[\\/](nodes[\\/](utils|material)\.wgsl|compute[\\/]PathTracerMegaKernel)\.js$/,
+        test: new RegExp([
+            String.raw`node_modules[\\/]three-gpu-pathtracer[\\/]src[\\/]webgpu[\\/]`,
+            String.raw`(nodes[\\/](utils|material)\.wgsl|compute[\\/]PathTracerMegaKernel)\.js$`,
+        ].join('')),
         use: path.resolve(__dirname, 'tools/wgsl_pow_loader.js'),
     },
     {
