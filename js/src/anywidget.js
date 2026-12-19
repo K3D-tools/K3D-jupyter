@@ -540,9 +540,19 @@ function renderPlot({ model, el }) {
             }
 
             if (obj.msg_type === 'fetch_screenshot') {
+                const mime = obj.mime || 'image/png';
+                const quality = obj.quality === null || obj.quality === undefined ? undefined : obj.quality;
+
                 view.K3DInstance.getScreenshot(view.K3DInstance.parameters.screenshotScale, obj.only_canvas)
                     .then((canvas) => {
-                        saveChanges(model, 'screenshot', canvas.toDataURL().split(',')[1]);
+                        const url = canvas.toDataURL(mime, quality);
+
+                        // a browser that cannot encode the format quietly hands back a PNG
+                        if (!url.startsWith(`data:${mime}`)) {
+                            console.warn(`K3D: this browser cannot encode ${mime} screenshots, sending PNG.`);
+                        }
+
+                        saveChanges(model, 'screenshot', url.split(',')[1]);
                     });
             }
 

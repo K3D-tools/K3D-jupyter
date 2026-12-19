@@ -8,7 +8,8 @@ const {
 
 const RECIPROCAL_PI = 0.3183098861837907;
 const EPSILON = 1e-6;
-const MAX_DIR_LIGHTS = 4;
+// the kit's four, and room for the plot's own lights as these shaders take them (lighting.js)
+const MAX_DIR_LIGHTS = 8;
 
 function createLightNodes(world) {
     const directions = [];
@@ -37,8 +38,10 @@ function createLightNodes(world) {
         envOn: shared(uniform(0, 'int')),
     };
 
-    // what three's WebGL light uniforms held: visible directional lights in scene order
-    nodes.refresh = function (ambientLights, directionalLights) {
+    // what three's WebGL light uniforms held: visible directional lights in scene order, then
+    // `extra` - { direction (view space, towards the light), color (irradiance) } - for the
+    // plot's own lights
+    nodes.refresh = function (ambientLights, directionalLights, extra = []) {
         const ambient = nodes.ambient.value.set(0, 0, 0);
 
         ambientLights.forEach((light) => {
@@ -58,6 +61,16 @@ function createLightNodes(world) {
 
             directions[count].copy(light.position).sub(light.target.position).normalize();
             colors[count].set(light.color.r, light.color.g, light.color.b).multiplyScalar(light.intensity);
+            count++;
+        });
+
+        extra.forEach((light) => {
+            if (count >= MAX_DIR_LIGHTS) {
+                return;
+            }
+
+            directions[count].copy(light.direction);
+            colors[count].copy(light.color);
             count++;
         });
 

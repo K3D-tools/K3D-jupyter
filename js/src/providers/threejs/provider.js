@@ -71,6 +71,7 @@ module.exports = {
         Volume: require('./objects/Volume'),
         MIP: require('./objects/MIP'),
         Label: require('./objects/Label'),
+        Light: require('./objects/Light'),
         VolumeSlice: require('./objects/VolumeSlice'),
     },
     /**

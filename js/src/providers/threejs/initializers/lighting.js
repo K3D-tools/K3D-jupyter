@@ -73,10 +73,94 @@ module.exports = function installLighting(K3D, self) {
     // the same lights as uniforms, for the materials that light themselves
     self.k3dLightNodes = createLightNodes(self);
 
+    // The plot's own lights (objects/Light.js) light meshes as three.js lights. The shaders that
+    // light themselves - volumes, MIPs, 3D points - only sum directional lights, so each of them
+    // arrives as one: from the scene's centre towards the light, with its strength there. The
+    // direction is in view space like the kit's, so it follows the camera every frame.
+    let userLightEntries = [];
+    const userCentre = new THREE.Vector3();
+    const userWorld = new THREE.Vector3();
+    const userTarget = new THREE.Vector3();
+    const userNormal = new THREE.Vector3();
+
+    function userLightIrradiance(light) {
+        const color = new THREE.Vector3(light.color.r, light.color.g, light.color.b)
+            .multiplyScalar(light.intensity);
+
+        light.getWorldPosition(userWorld);
+
+        if (light.isDirectionalLight) {
+            light.target.getWorldPosition(userTarget);
+
+            return { from: userWorld.clone().sub(userTarget), color };
+        }
+
+        const toLight = userWorld.clone().sub(userCentre);
+        const dist = Math.max(toLight.length(), 1e-6);
+        let falloff = 1.0 / Math.max(dist ** light.decay, 0.01);
+
+        if (light.distance > 0.0) {
+            falloff *= Math.max(1.0 - (dist / light.distance) ** 4, 0.0) ** 2;
+        }
+
+        if (light.isSpotLight) {
+            light.target.getWorldPosition(userTarget);
+            const axis = userTarget.clone().sub(userWorld).normalize();
+            const cosAngle = axis.dot(toLight.clone().negate().normalize());
+            const cone = Math.cos(light.angle);
+            const inner = Math.cos(light.angle * (1.0 - light.penumbra));
+
+            falloff *= THREE.MathUtils.smoothstep(cosAngle, cone, Math.max(inner, cone + 1e-4));
+        }
+
+        if (light.isRectAreaLight) {
+            // a small emitter seen from far: radiance x area x the cosine it faces the centre with
+            light.getWorldDirection(userNormal);
+            const facing = Math.max(userNormal.negate().dot(toLight.clone().negate().normalize()), 0.0);
+
+            falloff = (light.width * light.height * facing) / (dist * dist);
+        }
+
+        return { from: toLight, color: color.multiplyScalar(falloff) };
+    }
+
+    self.refreshUserLights = function (camera) {
+        const lights = [];
+
+        self.K3DObjects.children.forEach((object) => {
+            if (object.k3dLight && object.visible && object.light.visible) {
+                lights.push(object.light);
+            }
+        });
+
+        if (lights.length === 0 && userLightEntries.length === 0) {
+            return;
+        }
+
+        const box = K3D.getSceneBoundingBox();
+
+        if (box && !box.isEmpty()) {
+            box.getCenter(userCentre);
+        } else {
+            userCentre.set(0, 0, 0);
+        }
+
+        const view = new THREE.Matrix3().setFromMatrix4(camera.matrixWorldInverse);
+
+        userLightEntries = lights.map((light) => {
+            const { from, color } = userLightIrradiance(light);
+
+            return { direction: from.applyMatrix3(view).normalize(), color };
+        });
+
+        refreshLightNodes();
+    };
+
     function refreshLightNodes() {
         self.k3dLightNodes.refresh(
             [ambientLight],
             [self.keyLight, self.headLight, self.fillLight, self.backLight],
+            userLightEntries,
         );
     }
 

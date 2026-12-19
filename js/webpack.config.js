@@ -27,9 +27,27 @@ const rules = [
         type: 'javascript/auto',
     },
     {
+        // getFallbackWorker() fetches `new URL('./generateMeshBVH.bundled.worker.js',
+        // import.meta.url)`. As an asset URL that puts `new URL("./", import.meta.url)` in the
+        // runtime, run on load - and widget.mjs is imported from a blob: URL, against which no
+        // relative URL resolves, so the module threw before a plot could draw (#587). K3D
+        // replaces that method anyway (webgpuBackend.js); the worker chunk itself is the
+        // worker parser's, which this leaves on.
+        test: /node_modules[\\/]three-mesh-bvh[\\/]src[\\/]workers[\\/]GenerateMeshBVHWorker\.js$/,
+        parser: { url: false },
+    },
+    {
         // the tracer probes `THREE.GPUTimer`, which three adds in r188, behind a guard
         test: /node_modules[\\/]three-gpu-pathtracer[\\/]/,
         parser: { exportsPresence: false },
+    },
+    {
+        // pow() with a negative base, undefined in WGSL: NaN on some backends, black glass
+        test: new RegExp([
+            String.raw`node_modules[\\/]three-gpu-pathtracer[\\/]src[\\/]webgpu[\\/]`,
+            String.raw`(nodes[\\/](utils|material)\.wgsl|compute[\\/]PathTracerMegaKernel)\.js$`,
+        ].join('')),
+        use: path.resolve(__dirname, 'tools/wgsl_pow_loader.js'),
     },
     {
         test: /\.css$/,

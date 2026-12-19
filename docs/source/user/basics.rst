@@ -181,6 +181,11 @@ The PNG file is contained in the ``plot.screenshot`` attribute,
 however, its synchronization might be a little bit delayed -- it relies
 on an internal asynchronous traitlets_ mechanism.
 
+``plot.fetch_screenshot(format="webp", quality=0.95)`` asks for a WebP instead, and
+``format="jpeg"`` for a JPEG; ``quality`` (0 to 1) applies to those two only. A generator
+decorated with ``@plot.yield_screenshots(format="webp", quality=0.95)`` gets that format
+for every ``fetch_screenshot()`` it calls without one of its own.
+
 The size of that PNG is the plot's own ``width`` and ``height`` times
 ``plot.screenshot_scale`` (2.0 by default), and nothing else -- not the resolution the
 interactive view happens to be drawing at. That view lowers its own resolution to hold

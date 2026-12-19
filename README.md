@@ -64,6 +64,8 @@ CC-BY.
 
 Click to watch at YouTube:
 
+[![Snow crystal grows (path tracing)](https://i3.ytimg.com/vi/hoWDfD6fnig/maxresdefault.jpg)](https://www.youtube.com/watch?v=hoWDfD6fnig)
+
 [![Volume renderer](https://i3.ytimg.com/vi/zCeQ_ZXy_Ps/maxresdefault.jpg)](https://www.youtube.com/watch?v=zCeQ_ZXy_Ps)
 
 [![Volume renderer](https://i3.ytimg.com/vi/9evYSq3ieVs/maxresdefault.jpg)](https://www.youtube.com/watch?v=9evYSq3ieVs)

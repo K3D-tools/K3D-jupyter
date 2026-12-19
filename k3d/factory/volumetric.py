@@ -45,6 +45,7 @@ def volume(
         roughness: float = 0.25,
         metalness: float = 0.0,
         light_scale: float = 1.0,
+        scattering_anisotropy: float = 0.85,
         shadow: str = "off",
         interpolation: bool = True,
         shadow_delay: int = 500,
@@ -98,6 +99,11 @@ def volume(
         the rest of the scene. Only the cinematic renderer reads it. Every ratio in the image
         survives, self-shadowing included - unlike a brighter environment, which lifts the
         geometry around the volume as well. Default is 1.0.
+    scattering_anisotropy : float, optional
+        Henyey-Greenstein asymmetry of the light the medium scatters, -0.95 to 0.95. 0 scatters
+        evenly in every direction; toward 1 the light carries on mostly the way it was going, so
+        a beam in thin fog glows seen against its lamp and fades seen from the side; below 0 it
+        scatters back. Only the cinematic renderer reads it. Default is 0.85.
     shadow : str, optional
         Type of shadow on volume. Legal values are: 'off' shadow disabled, 'on_demand' update
         shadow map on demand ( self.shadow_map_update() ), 'dynamic' update shadow map
@@ -182,6 +188,7 @@ def volume(
             roughness=roughness,
             metalness=metalness,
             light_scale=light_scale,
+            scattering_anisotropy=scattering_anisotropy,
             interpolation=interpolation,
             shadow=shadow,
             shadow_delay=shadow_delay,

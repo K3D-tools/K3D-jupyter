@@ -286,6 +286,12 @@ class Volume(Drawable):
             touching the rest of the scene. Only the cinematic renderer reads it. Every
             ratio in the image survives, self-shadowing included - unlike a brighter
             environment, which lifts the geometry around the volume as well.
+        scattering_anisotropy: `float`.
+            Henyey-Greenstein asymmetry of the light the medium scatters, -0.95 to 0.95.
+            0 scatters evenly in every direction; toward 1 the light carries on mostly the
+            way it was going, so a beam in thin fog glows seen against its lamp and fades
+            seen from the side; below 0 it scatters back. Only the cinematic renderer
+            reads it.
         shadow: `str`.
             Type of shadow on volume.
 
@@ -337,6 +343,7 @@ class Volume(Drawable):
     roughness = TimeSeries(Float(default_value=0.25, min=0.0, max=1.0)).tag(sync=True)
     metalness = TimeSeries(Float(default_value=0.0, min=0.0, max=1.0)).tag(sync=True)
     light_scale = TimeSeries(Float(default_value=1.0, min=0.0)).tag(sync=True)
+    scattering_anisotropy = Float(default_value=0.85, min=-0.95, max=0.95).tag(sync=True)
     shadow = TimeSeries(Unicode()).tag(sync=True)
     shadow_res = TimeSeries(Int(min=31, max=513, default_value=128)).tag(sync=True)
     shadow_delay = TimeSeries(Float()).tag(sync=True)

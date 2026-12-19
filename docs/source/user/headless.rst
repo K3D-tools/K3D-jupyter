@@ -100,7 +100,12 @@ when you are not driving the camera yourself.
 Outputs
 -------
 
-``get_screenshot(only_canvas=False)`` returns the PNG as ``bytes``. It always renders the
+``get_screenshot(only_canvas=False, format="png", quality=None)`` returns the image as
+``bytes``: a PNG by default, or a WebP or JPEG with ``format="webp"`` or ``"jpeg"``, where
+``quality`` (0 to 1) sets the compression. For the frames of a video, a WebP at
+``quality=0.95`` is a few MB at 4K against 15-25 MB of PNG, and indistinguishable once the
+frames go through a video codec anyway. A browser that cannot encode the format raises
+rather than handing back a PNG under the wrong name. It always renders the
 full sample budget, so a ``cinematic`` frame is as clean as ``cinematic_samples`` allows
 however long that takes. ``only_canvas=True`` gives you the 3D canvas alone, without the
 HTML overlay - labels, the colour-map legend - rasterised on top of it, which is both

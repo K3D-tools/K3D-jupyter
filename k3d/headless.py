@@ -14,7 +14,7 @@ from flask import Flask, request, send_from_directory
 from werkzeug import Response
 from werkzeug.serving import WSGIRequestHandler, make_server
 
-from .helpers import to_json
+from .helpers import screenshot_encoding, to_json
 
 # Nothing here narrates its own success. A notebook calls sync() once per frame of an animation,
 # and a breadcrumb per call buries whatever the cell was asked to show; the same argument that
@@ -568,26 +568,40 @@ class k3d_remote:
         self.browser.execute_script("K3DInstance.refreshGrid()")
         self.browser.execute_script("K3DInstance.dispatch(K3DInstance.events.RENDERED)")
 
-    def get_screenshot(self, only_canvas=False, timeout=None):
-        """The rendered PNG, posted back over this session's own HTTP server.
+    def get_screenshot(self, only_canvas=False, timeout=None, format="png", quality=None):
+        """The rendered image as encoded bytes, posted back over this session's own HTTP server.
+
+        format is "png" (the default), "webp" or "jpeg"; quality is 0..1 for WebP and JPEG, or
+        None for the browser's default. A 4K WebP at quality 0.95 is a few MB against 15-25 MB
+        of PNG, which matters for thousands of video frames.
 
         Not returned from execute_script: every value that crosses that boundary stays in the
         page's heap for the life of the browser, and no CDP call releases it. At 4K that is about
         10 MB a frame, so a few hundred frames reach the tab's heap limit. toBlob keeps the image
         off the JS heap entirely and skips base64 both ways.
+
+        .. versionchanged:: 3.3.1
+           format and quality.
         """
+        mime, quality = screenshot_encoding(format, quality)
+
         self._screenshot = None
         self._screenshot_ready.clear()
 
         status = self.browser.execute_script(
             """
-        var onlyCanvas = arguments[0];
+        var onlyCanvas = arguments[0], mime = arguments[1], quality = arguments[2];
 
         return K3DInstance.getScreenshot(K3DInstance.parameters.screenshotScale, onlyCanvas)
             .then(function (canvas) {
                 return new Promise(function (resolve, reject) {
                     canvas.toBlob(function (blob) {
                         if (!blob) { reject(new Error('canvas produced no blob')); return; }
+                        // a browser that cannot encode the format quietly hands back a PNG
+                        if (blob.type !== mime) {
+                            reject(new Error('this browser cannot encode ' + mime + ' (got ' + blob.type + ')'));
+                            return;
+                        }
 
                         var req = new XMLHttpRequest();
 
@@ -595,11 +609,13 @@ class k3d_remote:
                         req.onload = function () { resolve(req.status); };
                         req.onerror = function () { reject(new Error('screenshot POST failed')); };
                         req.send(blob);
-                    }, 'image/png');
+                    }, mime, quality === null ? undefined : quality);
                 });
             });
         """,
             bool(only_canvas),
+            mime,
+            quality,
         )
 
         if status != 200:

@@ -213,6 +213,11 @@ module.exports = function (K3D) {
     }
 
     function directRender(scene, camera, rt) {
+        // the plot's lights reach the self-lit shaders in view space: once per frame of the scene
+        if (scene === self.scene && self.refreshUserLights) {
+            self.refreshUserLights(camera);
+        }
+
         const destination = rt || frameTarget;
 
         // the tone curve needs the frame in a texture first - render via an

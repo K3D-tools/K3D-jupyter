@@ -24,6 +24,7 @@ Showcase
 .. toctree::
     :hidden:
 
+    showcase/snowflake.rst
     showcase/curl-pearls.rst
     showcase/stanford-dragon.rst
     showcase/cinematic-heart.rst
@@ -40,6 +41,10 @@ Showcase
     showcase/orbits.rst
     showcase/terrain.rst
     showcase/visible-human.rst
+
+.. k3d_plot::
+   :filename: showcase/thumbnails/snowflake_thumbnail.py
+   :screenshot:
 
 .. k3d_plot::
    :filename: showcase/thumbnails/curl_pearls_thumbnail.py
@@ -108,6 +113,10 @@ Showcase
 .. raw:: html
 
     <div class="grid-container">
+
+.. image:: snowflake_thumbnail.png
+   :width: 155
+   :target: showcase/snowflake.html
 
 .. image:: curl_pearls_thumbnail.png
    :width: 155

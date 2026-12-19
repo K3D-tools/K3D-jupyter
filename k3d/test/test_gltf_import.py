@@ -466,6 +466,7 @@ def test_transmission_ior_and_volume():
     material = doc.material(extensions={
         "KHR_materials_transmission": {"transmissionFactor": 0.9},
         "KHR_materials_ior": {"ior": 2.4},
+        "KHR_materials_dispersion": {"dispersion": 0.6},
         "KHR_materials_volume": {"thicknessFactor": 0.2, "attenuationDistance": 3.0,
                                  "attenuationColor": [1.0, 0.2158605, 1.0]},
     })
@@ -475,6 +476,7 @@ def test_transmission_ior_and_volume():
 
     assert mesh.transmission == pytest.approx(0.9)
     assert mesh.ior == pytest.approx(2.4)
+    assert mesh.dispersion == pytest.approx(0.6)
     assert mesh.thickness == pytest.approx(0.2)
     assert mesh.attenuation_distance == pytest.approx(3.0)
     assert mesh.attenuation_color == 0xFF80FF
@@ -642,3 +644,123 @@ def test_every_member_is_an_ordinary_object():
         assert isinstance(obj, Mesh)
         # a snapshot serializes it like any other mesh
         assert list(obj.get_binary()["texture"]["shape"]) == [len(obj.texture)]
+
+
+# -- lights -------------------------------------------------------------------------------
+
+def lit(doc, *lights):
+    doc.json.setdefault("extensionsUsed", []).append("KHR_lights_punctual")
+    doc.json.setdefault("extensions", {})["KHR_lights_punctual"] = {"lights": list(lights)}
+    doc.mesh([doc.triangle()])
+    return doc
+
+
+def lights_of(group):
+    return [obj for obj in group if obj.type == "Light"]
+
+
+def world(light):
+    matrix = np.asarray(light.model_matrix, np.float64).reshape(4, 4)
+    position = matrix @ np.r_[light.position, 1.0]
+    target = matrix @ np.r_[light.target, 1.0]
+    return position[:3], target[:3] - position[:3]
+
+
+def test_punctual_lights_become_k3d_lights():
+    doc = lit(Document(),
+              {"type": "point", "intensity": 7.0, "range": 4.0, "name": "bulb"},
+              {"type": "directional", "intensity": 3.0},
+              {"type": "spot", "intensity": 40.0, "spot": {"innerConeAngle": 0.2, "outerConeAngle": 0.4}})
+    doc.node({"extensions": {"KHR_lights_punctual": {"light": 0}}})
+    doc.node({"extensions": {"KHR_lights_punctual": {"light": 1}}})
+    doc.node({"extensions": {"KHR_lights_punctual": {"light": 2}}})
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        group = read(doc)
+
+    point, directional, spot = lights_of(group)
+
+    assert (point.light_type, point.intensity, point.distance, point.name) == ("point", 7.0, 4.0, "bulb")
+    assert (directional.light_type, directional.intensity) == ("directional", 3.0)
+    assert spot.light_type == "spot"
+    assert spot.angle == pytest.approx(np.degrees(0.4))
+    # three.js's GLTFLoader: penumbra = 1 - inner / outer
+    assert spot.penumbra == pytest.approx(0.5)
+    assert len(group) == 4
+
+
+def test_light_colour_is_linear_like_material_factors():
+    doc = lit(Document(), {"type": "point", "color": [1.0, 0.21404114, 0.0]})
+    doc.node({"extensions": {"KHR_lights_punctual": {"light": 0}}})
+
+    (light,) = lights_of(read(doc))
+
+    assert light.color == 0xFF8000
+
+
+def test_light_follows_its_node_and_the_up_axis():
+    """A light points down its node's -z; glTF is y-up, so a node raised 2 along y and turned to
+    look down its -y shines from z = 2 straight down in K3D."""
+    doc = lit(Document(), {"type": "spot"})
+    doc.node({"translation": [0, 2, 0], "rotation": [-0.70710678, 0, 0, 0.70710678],
+              "extensions": {"KHR_lights_punctual": {"light": 0}}})
+
+    (light,) = lights_of(read(doc))
+    position, aim = world(light)
+
+    np.testing.assert_allclose(position, [0, 0, 2], atol=1e-6)
+    np.testing.assert_allclose(aim / np.linalg.norm(aim), [0, 0, -1], atol=1e-6)
+
+
+def test_unrotated_directional_light_shines_along_k3d_y():
+    doc = lit(Document(), {"type": "directional"})
+    doc.node({"extensions": {"KHR_lights_punctual": {"light": 0}}})
+
+    (light,) = lights_of(read(doc))
+    _, aim = world(light)
+
+    # glTF -z is K3D +y after the y-up to z-up turn
+    np.testing.assert_allclose(aim / np.linalg.norm(aim), [0, 1, 0], atol=1e-6)
+
+
+def test_light_in_a_child_node_takes_the_parent_transform():
+    doc = lit(Document(), {"type": "point"})
+    child = doc.node({"translation": [1, 0, 0], "extensions": {"KHR_lights_punctual": {"light": 0}}},
+                     root=False)
+    doc.node({"translation": [0, 0, 5], "children": [child]})
+
+    (light,) = lights_of(read(doc, up="z"))
+    position, _ = world(light)
+
+    np.testing.assert_allclose(position, [1, 0, 5], atol=1e-6)
+
+
+def test_missing_light_is_an_error():
+    doc = lit(Document(), {"type": "point"})
+    doc.node({"extensions": {"KHR_lights_punctual": {"light": 3}}})
+
+    with pytest.raises(ValueError, match="light 3"):
+        read(doc)
+
+
+def test_unknown_light_type_warns_and_is_skipped():
+    doc = lit(Document(), {"type": "laser"})
+    doc.node({"extensions": {"KHR_lights_punctual": {"light": 0}}})
+
+    with pytest.warns(UserWarning, match="laser"):
+        group = read(doc)
+
+    assert lights_of(group) == []
+
+
+def test_lights_do_not_size_points():
+    """_size_points takes the model's extent from bounding boxes, which a light has none of."""
+    doc = lit(Document(), {"type": "point"})
+    doc.mesh([doc.triangle(mode=0)])
+    doc.node({"translation": [100, 100, 100], "extensions": {"KHR_lights_punctual": {"light": 0}}})
+
+    group = read(doc)
+
+    points = [obj for obj in group if isinstance(obj, Points)]
+    assert points and points[0].point_size < 1.0
