@@ -35,8 +35,8 @@ Documentation: [https://k3d-jupyter.org](https://k3d-jupyter.org)
 
 ## Showcase:
 
-Two frames from the renderers 3.0.0 added, both produced by the code in this repository —
-click either one for how it works.
+Two frames and a film from the renderers 3.0.0 added, all produced by the code in this
+repository — click any of them for how it works.
 
 [![Curl-noise pearls under the advanced renderer](imgs/advanced_curl_pearls.png)](https://k3d-jupyter.org/user/renderers.html)
 
@@ -49,6 +49,13 @@ with the occlusion in the crevices between strands doing the sculpting.
 refract with an index of 2.09 and throw light between their facets, the gold reflects the
 studio around it. 256 samples, denoised with Open Image Denoise. Model: "Sasha" by saber7711,
 CC-BY.
+
+[![A snowflake grows: a path-traced film in K3D](https://i3.ytimg.com/vi/hoWDfD6fnig/maxresdefault.jpg)](https://www.youtube.com/watch?v=hoWDfD6fnig)
+
+`cinematic` on film: a snow crystal grows from its seed in the Gravner-Griffeath model, then the
+camera flies over it, 4140 path-traced frames in 4K at 60 fps. The whole film, from the growth to
+the MP4, is one notebook: [`examples/snowflake_film.ipynb`](examples/snowflake_film.ipynb).
+Click to watch at YouTube.
 
 ![points_cloud](imgs/points_cloud.gif)
 

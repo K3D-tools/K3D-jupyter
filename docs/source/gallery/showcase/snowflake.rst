@@ -99,6 +99,18 @@ from `3d-demo-data <https://github.com/gkjohnson/3d-demo-data>`_.
 The film
 --------
 
+.. raw:: html
+
+    <div style="position: relative; width: 100%; padding-bottom: 56.25%; margin-bottom: 1em;">
+      <iframe src="https://www.youtube-nocookie.com/embed/hoWDfD6fnig"
+              title="A snowflake grows: a path-traced film in K3D"
+              style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0;"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowfullscreen></iframe>
+    </div>
+
+`Watch it on YouTube <https://www.youtube.com/watch?v=hoWDfD6fnig>`_ (4K, 60 fps).
+
 The flake also grows on video: the crystal forming from its seed, a camera journey over the finished
 flake, and three coloured lights orbiting it in the dark hall. The whole film - the growth recorded
 step by step, the meshing, the scene, the camera moves, an animatic, the path-traced render and the
