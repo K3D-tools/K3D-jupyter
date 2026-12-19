@@ -12,6 +12,18 @@ Snowflake
 :download:`snowflake_growth.py <./assets/snowflake_growth.py>`
 `wooden-staircase.glb <https://raw.githubusercontent.com/gkjohnson/3d-demo-data/main/models/bitterli-rendering-resources/wooden-staircase.glb>`_
 
+.. raw:: html
+
+    <div style="position: relative; width: 100%; padding-bottom: 56.25%; margin-bottom: 1em;">
+      <iframe src="https://www.youtube-nocookie.com/embed/hoWDfD6fnig"
+              title="A snowflake grows: a path-traced film in K3D"
+              style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0;"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowfullscreen></iframe>
+    </div>
+
+`Watch it on YouTube <https://www.youtube.com/watch?v=hoWDfD6fnig>`_ (4K, 60 fps).
+
 .. figure:: assets/snowflake_4k.webp
    :width: 100%
    :target: ../../_images/snowflake_4k.webp
@@ -99,21 +111,9 @@ from `3d-demo-data <https://github.com/gkjohnson/3d-demo-data>`_.
 The film
 --------
 
-.. raw:: html
-
-    <div style="position: relative; width: 100%; padding-bottom: 56.25%; margin-bottom: 1em;">
-      <iframe src="https://www.youtube-nocookie.com/embed/hoWDfD6fnig"
-              title="A snowflake grows: a path-traced film in K3D"
-              style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0;"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowfullscreen></iframe>
-    </div>
-
-`Watch it on YouTube <https://www.youtube.com/watch?v=hoWDfD6fnig>`_ (4K, 60 fps).
-
-The flake also grows on video: the crystal forming from its seed, a camera journey over the finished
-flake, and three coloured lights orbiting it in the dark hall. The whole film - the growth recorded
-step by step, the meshing, the scene, the camera moves, an animatic, the path-traced render and the
-edit - is one notebook, `examples/snowflake_film.ipynb
+The flake also grows on video, at the top of this page: the crystal forming from its seed, a
+camera journey over the finished flake, and three coloured lights orbiting it in the dark hall. The
+whole film - the growth recorded step by step, the meshing, the scene, the camera moves, an
+animatic, the path-traced render and the edit - is one notebook, `examples/snowflake_film.ipynb
 <https://github.com/K3D-tools/K3D-jupyter/blob/main/examples/snowflake_film.ipynb>`_. It grows the
 crystal and meshes it with ``snowflake_growth.py`` (download above).
