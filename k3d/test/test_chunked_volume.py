@@ -171,7 +171,8 @@ def test_chunks_survive_a_snapshot():
 def test_volume_slice_takes_a_chunk_source():
     obj = k3d.volume_slice(sphere(), slice_z=5)
 
-    assert obj.volume == []
+    # an empty array, not a list: the colour legend reads a list as one volume per channel
+    assert isinstance(obj.volume, np.ndarray) and obj.volume.size == 0
     assert obj.space_size.tolist() == [14, 12, 10]
     assert 0 < len(obj.chunks) < 36
     # the box the voxels fill: half a voxel past the first and the last centre

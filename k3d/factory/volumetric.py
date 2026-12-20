@@ -483,7 +483,8 @@ def volume_slice(
     chunked = _EMPTY_CHUNKED
 
     if is_chunked(volume):
-        chunked, volume = _chunked_volume(volume, kwargs), []
+        # an empty array, not a list: the browser reads a list as one volume per channel
+        chunked, volume = _chunked_volume(volume, kwargs), np.zeros((0, 0, 0), np.float32)
         color_map = np.array(color_map, np.float32) if type(color_map) is not dict else color_map
         color_range = chunked_color_range(chunked, color_range)
     elif rgb_volume_channels(volume):
