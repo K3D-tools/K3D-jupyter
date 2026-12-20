@@ -36,6 +36,8 @@ NOT_A_PARAMETER = {
 
 # traits a particular factory derives from an argument of its own
 DERIVED_BY_FACTORY = {
+    # read off a chunked scalar_field
+    "marching_cubes": {"chunks", "space_size", "fill_value"},
     "stl": {"binary", "text"},
     "vtk_poly_data": {
         "attribute",

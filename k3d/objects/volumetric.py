@@ -28,6 +28,13 @@ class MarchingCubes(DrawableWithCallback):
     Attributes:
         scalar_field: `array_like`.
             A 3D scalar field of values, indexed as [z, y, x].
+        chunks: `list`.
+            The field as chunks of a mostly empty space instead of scalar_field: dicts
+            {data: 3D array indexed [z, y, x], coord: [x, y, z] of its first voxel}.
+        space_size: `array_like`.
+            Size [x, y, z] in voxels of the space the chunks lie in.
+        fill_value: `float`.
+            Value of the field wherever no chunk is, and in place of every NaN.
         level: `float`.
             Value at the computed isosurface.
         spacings_x: `array_like`.
@@ -70,6 +77,11 @@ class MarchingCubes(DrawableWithCallback):
     scalar_field = Array(dtype=np.float32).tag(
         sync=True, **array_serialization_wrap("scalar_field")
     )
+    chunks = List(default_value=[]).tag(sync=True, **array_serialization_wrap("chunks"))
+    space_size = Array(dtype=np.uint32).tag(
+        sync=True, **array_serialization_wrap("space_size")
+    )
+    fill_value = Float(default_value=0.0).tag(sync=True)
     spacings_x = Array(dtype=np.float32).tag(
         sync=True, **array_serialization_wrap("spacings_x")
     )

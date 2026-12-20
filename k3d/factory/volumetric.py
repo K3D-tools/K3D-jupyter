@@ -7,6 +7,7 @@ from typing import List as TypingList
 
 import numpy as np
 
+from ..chunked import chunked_bounds, chunked_traits, has_bounds, is_chunked
 from ..helpers import check_attribute_color_range, check_unsigned_range, rgb_volume_channels
 from ..objects import MIP, MarchingCubes, SparseVoxels, Volume, VolumeSlice, VoxelChunk, Voxels, VoxelsGroup
 from ..transform import process_transform_arguments
@@ -833,7 +834,9 @@ def marching_cubes(
     ----------
     scalar_field : array_like
         3D array of the scalar field, indexed as [z, y, x]. The surface faces outwards where the
-        field is negative inside it.
+        field is negative inside it. A chunked volume, such as a chunky3d Sparse, is walked chunk
+        by chunk without being made dense; it is placed by its origin and spacing unless bounds
+        are given, and takes no attribute and no spacings.
     level : float
         Value at the computed isosurface.
     color : int, optional
@@ -918,10 +921,24 @@ def marching_cubes(
         np.array(attribute, np.float32) if type(attribute) is not dict else attribute
     )
     color_range = check_attribute_color_range(attribute, color_range)
+    chunked = {"chunks": [], "space_size": [], "fill_value": 0.0}
+
+    if is_chunked(scalar_field):
+        if np.size(attribute) > 0 or any(np.size(s) > 0 for s in (spacings_x, spacings_y, spacings_z)):
+            raise ValueError("a chunked scalar_field takes no attribute and no spacings")
+
+        bounds = chunked_bounds(scalar_field)
+
+        if bounds is not None and not has_bounds(kwargs):
+            kwargs["bounds"] = bounds
+
+        chunked = chunked_traits(scalar_field)
+        scalar_field = np.zeros((0, 0, 0), np.float32)
 
     return process_transform_arguments(
         MarchingCubes(
             scalar_field=scalar_field,
+            **chunked,
             spacings_x=spacings_x,
             spacings_y=spacings_y,
             spacings_z=spacings_z,

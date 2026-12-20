@@ -3,6 +3,8 @@ const BufferGeometryUtils = require('three/examples/jsm/utils/BufferGeometryUtil
 const interactionsHelper = require('../helpers/Interactions');
 const marchingCubesPolygonise = require('../../../core/lib/helpers/marchingCubesPolygonise');
 const yieldingLoop = require('../../../core/lib/helpers/yieldingLoop');
+const { isChunked, createChunkedField } = require('../../../core/lib/helpers/chunkedField');
+const { polygoniseCell, scratchFor, concat } = require('../../../core/lib/helpers/marchingCubesChunked');
 const {
     areAllChangesResolve, getSide, typedArrayToThree,
 } = require('../helpers/Fn');
@@ -51,10 +53,12 @@ module.exports = {
         config.metalness = typeof (config.metalness) !== 'undefined' ? config.metalness : 0.0;
 
         return new Promise((resolve) => {
-            const scalarField = config.scalar_field.data;
-            const width = config.scalar_field.shape[2];
-            const height = config.scalar_field.shape[1];
-            const length = config.scalar_field.shape[0];
+            // a field given as chunks of a mostly empty space is walked chunk by chunk
+            const field = isChunked(config) ? createChunkedField(config) : null;
+            const scalarField = field ? null : config.scalar_field.data;
+            const width = field ? field.size[0] : config.scalar_field.shape[2];
+            const height = field ? field.size[1] : config.scalar_field.shape[1];
+            const length = field ? field.size[2] : config.scalar_field.shape[0];
             const spacingsX = config.spacings_x;
             const spacingsY = config.spacings_y;
             const spacingsZ = config.spacings_z;
@@ -177,81 +181,95 @@ module.exports = {
                 z += stepsZ[i];
             };
 
-            yieldingLoop(
-                length - 1,
-                5,
-                marchLayer,
-                () => {
-                    let sizeX = 1.0;
-                    let sizeY = 1.0;
-                    let
-                        sizeZ = 1.0;
+            const finish = (positions) => {
+                let sizeX = 1.0;
+                let sizeY = 1.0;
+                let
+                    sizeZ = 1.0;
 
-                    const positions = mesh.data.slice(0, mesh.length);
+                geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
 
-                    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+                if (config.flat_shading === false) {
+                    geometry = BufferGeometryUtils.mergeVertices(geometry);
+                    geometry.computeVertexNormals();
+                }
 
-                    if (config.flat_shading === false) {
-                        geometry = BufferGeometryUtils.mergeVertices(geometry);
-                        geometry.computeVertexNormals();
+                if (isSpacings) {
+                    sizeX = spacingsX.data.reduce((p, v) => p + v, 0);
+                    sizeY = spacingsY.data.reduce((p, v) => p + v, 0);
+                    sizeZ = spacingsZ.data.reduce((p, v) => p + v, 0);
+                }
+
+                if (material.uniforms && material.uniforms.kVolumeSize) {
+                    material.uniforms.kVolumeSize.value.set(sizeX, sizeY, sizeZ);
+                }
+
+                geometry.boundingSphere = new THREE.Sphere(
+                    new THREE.Vector3(0.5 * sizeX, 0.5 * sizeY, 0.5 * sizeZ),
+                    new THREE.Vector3(0.5 * sizeX, 0.5 * sizeY, 0.5 * sizeZ).length(),
+                );
+
+                geometry.boundingBox = new THREE.Box3(
+                    new THREE.Vector3(0.0, 0.0, 0.0),
+                    new THREE.Vector3(sizeX, sizeY, sizeZ),
+                );
+
+                object = new THREE.Mesh(geometry, material);
+                object.scale.set(1.0 / sizeX, 1.0 / sizeY, 1.0 / sizeZ);
+                object.initialScale = object.scale.clone();
+
+                interactionsHelper.init(config, object, K3D);
+
+                modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
+
+                object.position.set(-0.5, -0.5, -0.5);
+                object.initialPosition = object.position.clone();
+                object.updateMatrix();
+
+                object.applyMatrix4(modelMatrix);
+                object.updateMatrixWorld();
+
+                object.onRemove = function () {
+                    const uniforms = object.material.uniforms;
+
+                    if (!uniforms) {
+                        return;
                     }
 
-                    if (isSpacings) {
-                        sizeX = spacingsX.data.reduce((p, v) => p + v, 0);
-                        sizeY = spacingsY.data.reduce((p, v) => p + v, 0);
-                        sizeZ = spacingsZ.data.reduce((p, v) => p + v, 0);
+                    if (uniforms.volumeTexture && uniforms.volumeTexture.value) {
+                        uniforms.volumeTexture.value.dispose();
+                        uniforms.volumeTexture.value = undefined;
                     }
 
-                    if (material.uniforms && material.uniforms.kVolumeSize) {
-                        material.uniforms.kVolumeSize.value.set(sizeX, sizeY, sizeZ);
+                    if (uniforms.colormap && uniforms.colormap.value) {
+                        uniforms.colormap.value.dispose();
+                        uniforms.colormap.value = undefined;
                     }
+                };
 
-                    geometry.boundingSphere = new THREE.Sphere(
-                        new THREE.Vector3(0.5 * sizeX, 0.5 * sizeY, 0.5 * sizeZ),
-                        new THREE.Vector3(0.5 * sizeX, 0.5 * sizeY, 0.5 * sizeZ).length(),
-                    );
+                resolve(object);
+            };
 
-                    geometry.boundingBox = new THREE.Box3(
-                        new THREE.Vector3(0.0, 0.0, 0.0),
-                        new THREE.Vector3(sizeX, sizeY, sizeZ),
-                    );
+            if (field) {
+                const cells = field.cells(1);
+                const scratch = scratchFor(field);
+                const parts = [];
 
-                    object = new THREE.Mesh(geometry, material);
-                    object.scale.set(1.0 / sizeX, 1.0 / sizeY, 1.0 / sizeZ);
-                    object.initialScale = object.scale.clone();
+                yieldingLoop(
+                    cells.length,
+                    8,
+                    (n) => {
+                        const part = polygoniseCell(field, cells[n], level, scratch);
 
-                    interactionsHelper.init(config, object, K3D);
-
-                    modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-
-                    object.position.set(-0.5, -0.5, -0.5);
-                    object.initialPosition = object.position.clone();
-                    object.updateMatrix();
-
-                    object.applyMatrix4(modelMatrix);
-                    object.updateMatrixWorld();
-
-                    object.onRemove = function () {
-                        const uniforms = object.material.uniforms;
-
-                        if (!uniforms) {
-                            return;
+                        if (part) {
+                            parts.push(part);
                         }
-
-                        if (uniforms.volumeTexture && uniforms.volumeTexture.value) {
-                            uniforms.volumeTexture.value.dispose();
-                            uniforms.volumeTexture.value = undefined;
-                        }
-
-                        if (uniforms.colormap && uniforms.colormap.value) {
-                            uniforms.colormap.value.dispose();
-                            uniforms.colormap.value = undefined;
-                        }
-                    };
-
-                    resolve(object);
-                },
-            );
+                    },
+                    () => finish(concat(parts)),
+                );
+            } else {
+                yieldingLoop(length - 1, 5, marchLayer, () => finish(mesh.data.slice(0, mesh.length)));
+            }
         });
     },
 

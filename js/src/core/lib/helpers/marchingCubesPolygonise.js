@@ -17,24 +17,43 @@ const vertexList = new Float32Array(12 * 3);
  * @param {TypedArray} stepsX size of every cell along x
  * @param {TypedArray} stepsY size of every cell along y
  * @param {Number} sz size of the layer along z
+ * @param {Number} x0 x coordinate of the first cell
+ * @param {Number} y0 y coordinate of the first row
+ * @param {Number} cellsX cells to walk along x, all of them by default
+ * @param {Number} cellsY rows to walk along y, all of them by default
  */
-module.exports = function (out, field, iso, width, height, i, z, stepsX, stepsY, sz) {
+module.exports = function (
+    out,
+    field,
+    iso,
+    width,
+    height,
+    i,
+    z,
+    stepsX,
+    stepsY,
+    sz,
+    x0 = 0,
+    y0 = 0,
+    cellsX = width - 1,
+    cellsY = height - 1,
+) {
     const slice = width * height;
     let { data } = out;
     let o = out.length;
-    let y = 0;
+    let y = y0;
 
-    for (let j = 0; j < height - 1; j++) {
+    for (let j = 0; j < cellsY; j++) {
         const sy = stepsY[j];
         let ptr = i * slice + j * width;
-        let x = 0;
+        let x = x0;
         // the four corners a cell shares with the next one along x are read once
         let f0 = field[ptr];
         let f3 = field[ptr + slice];
         let f4 = field[ptr + width];
         let f7 = field[ptr + width + slice];
 
-        for (let k = 0; k < width - 1; k++, ptr++) {
+        for (let k = 0; k < cellsX; k++, ptr++) {
             const sx = stepsX[k];
             const f1 = field[ptr + 1];
             const f2 = field[ptr + slice + 1];
