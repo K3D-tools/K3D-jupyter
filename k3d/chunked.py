@@ -32,15 +32,17 @@ def _fill_value(source):
     return fill if np.isfinite(fill) else 0.0
 
 
+# integers a 3D texture is built from as they are; the rest would be misread, so they go as float32
+_INTEGERS = (np.dtype(np.uint8), np.dtype(np.int16), np.dtype(np.int32))
+
+
 def _wire_dtype(dtype, dtypes):
     """The dtype a chunk travels in: its own when the browser reads it, else float32."""
     dtype = np.dtype(dtype)
 
     if dtype.kind == "b":
         return np.dtype(np.uint8)
-    if dtype in dtypes:
-        return dtype
-    if dtype.kind in "ui" and dtype.itemsize <= 4:
+    if dtype in dtypes or dtype in _INTEGERS:
         return dtype
 
     return np.dtype(np.float32)
@@ -95,6 +97,25 @@ def chunked_traits(source, dtypes=(np.float32,)):
         "space_size": np.array(shape[::-1], np.uint32),
         "fill_value": fill,
     }
+
+
+def chunked_color_range(traits, color_range=None):
+    """The range a colormap spans over chunked data: the one given, else what the data holds."""
+    if color_range is not None and len(color_range) == 2:
+        low, high = float(color_range[0]), float(color_range[1])
+    else:
+        low = high = float(traits["fill_value"])
+
+        for chunk in traits["chunks"]:
+            data = chunk["data"]
+
+            if data.dtype.kind == "f":
+                data = data[np.isfinite(data)]
+
+            if data.size > 0:
+                low, high = min(low, float(data.min())), max(high, float(data.max()))
+
+    return [low, high if high != low else low + 1.0]
 
 
 def chunked_bounds(source, cell_centred=False):

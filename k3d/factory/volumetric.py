@@ -7,7 +7,7 @@ from typing import List as TypingList
 
 import numpy as np
 
-from ..chunked import chunked_bounds, chunked_traits, has_bounds, is_chunked
+from ..chunked import chunked_bounds, chunked_color_range, chunked_traits, has_bounds, is_chunked
 from ..helpers import check_attribute_color_range, check_unsigned_range, rgb_volume_channels
 from ..objects import MIP, MarchingCubes, SparseVoxels, Volume, VolumeSlice, VoxelChunk, Voxels, VoxelsGroup
 from ..transform import process_transform_arguments
@@ -18,6 +18,19 @@ ArrayLike = Union[TypingList, np.ndarray, Tuple]
 ColorMap = Union[TypingList[TypingList[float]], TypingDict[str, Any], np.ndarray]
 ColorRange = TypingList[float]
 OpacityFunction = TypingList[float]
+
+
+_EMPTY_CHUNKED = {"chunks": [], "space_size": [], "fill_value": 0.0}
+
+
+def _chunked_volume(source, kwargs, dtypes=(np.float16, np.float32)):
+    """The traits of a chunk source drawn as a volume; places it unless the caller did."""
+    bounds = chunked_bounds(source, cell_centred=True)
+
+    if bounds is not None and not has_bounds(kwargs):
+        kwargs["bounds"] = bounds
+
+    return chunked_traits(source, dtypes)
 
 
 def _warn_rgb_ignores(color_map, color_range):
@@ -374,7 +387,9 @@ def volume_slice(
     Parameters
     ----------
     volume : array_like, optional
-        3D array of `float`, indexed as [z, y, x]. A list of two such arrays is a two-channel
+        3D array of `float`, indexed as [z, y, x]. A chunked volume, such as a chunky3d Sparse,
+        is sliced without being made dense and is placed by its origin and spacing unless bounds
+        are given. A list of two such arrays is a two-channel
         slice, read through a 2D colormap. A 4D array of `uint8` shaped [z, y, x, 3] or
         [z, y, x, 4] is colour per voxel and is drawn as it stands, without a colormap.
         Default is None.
@@ -443,13 +458,19 @@ def volume_slice(
     if active_masks is None:
         active_masks = []
 
-    if color_map is None and not rgb_volume_channels(volume):
+    if color_map is None and (is_chunked(volume) or not rgb_volume_channels(volume)):
         color_map = default_colormap
 
     if color_map_masks is None:
         color_map_masks = nice_colors
 
-    if rgb_volume_channels(volume):
+    chunked = _EMPTY_CHUNKED
+
+    if is_chunked(volume):
+        chunked, volume = _chunked_volume(volume, kwargs), []
+        color_map = np.array(color_map, np.float32) if type(color_map) is not dict else color_map
+        color_range = chunked_color_range(chunked, color_range)
+    elif rgb_volume_channels(volume):
         _warn_rgb_ignores(color_map, color_range)
 
         if len(opacity_function) > 0:
@@ -482,6 +503,7 @@ def volume_slice(
     return process_transform_arguments(
         VolumeSlice(
             volume=volume,
+            **chunked,
             color_map=color_map,
             color_range=color_range,
             opacity_function=opacity_function,
@@ -921,7 +943,7 @@ def marching_cubes(
         np.array(attribute, np.float32) if type(attribute) is not dict else attribute
     )
     color_range = check_attribute_color_range(attribute, color_range)
-    chunked = {"chunks": [], "space_size": [], "fill_value": 0.0}
+    chunked = _EMPTY_CHUNKED
 
     if is_chunked(scalar_field):
         if np.size(attribute) > 0 or any(np.size(s) > 0 for s in (spacings_x, spacings_y, spacings_z)):

@@ -65,8 +65,10 @@ function createChunkedField(config) {
     /**
      * The voxels of one chunk with `lo` more before it and `hi` more after it on every axis,
      * written into `out` (x fastest): what a consumer needs to work on a chunk alone.
+     * `empty` is what stands for no data, in the units of `out`; `isHole` tells a stored value
+     * that means no data (NaN when left out, nothing when null).
      */
-    function block(ix, iy, iz, lo, hi, out) {
+    function block(ix, iy, iz, lo, hi, out, empty, isHole) {
         const nx = chunkSize[0] + lo + hi;
         const ny = chunkSize[1] + lo + hi;
         const nz = chunkSize[2] + lo + hi;
@@ -76,7 +78,8 @@ function createChunkedField(config) {
         const z0 = iz * chunkSize[2] - lo;
         let touched = false;
 
-        out.fill(fill, 0, nx * ny * nz);
+        empty = typeof (empty) === 'undefined' ? fill : empty;
+        out.fill(empty, 0, nx * ny * nz);
 
         for (let cz = iz - (lo > 0 ? 1 : 0); cz <= iz + (hi > 0 ? 1 : 0); cz++) {
             for (let cy = iy - (lo > 0 ? 1 : 0); cy <= iy + (hi > 0 ? 1 : 0); cy++) {
@@ -115,11 +118,17 @@ function createChunkedField(config) {
             }
         }
 
-        if (touched) {
+        if (touched && typeof (isHole) === 'undefined') {
             for (let i = nx * ny * nz - 1; i >= 0; i--) {
                 // eslint-disable-next-line no-self-compare
                 if (out[i] !== out[i]) {
-                    out[i] = fill;
+                    out[i] = empty;
+                }
+            }
+        } else if (touched && isHole) {
+            for (let i = nx * ny * nz - 1; i >= 0; i--) {
+                if (isHole(out[i])) {
+                    out[i] = empty;
                 }
             }
         }
@@ -154,6 +163,25 @@ function createChunkedField(config) {
         return Array.from(found.values());
     }
 
+    /**
+     * The stored value of one voxel, undefined where no chunk is.
+     */
+    function at(x, y, z) {
+        const ix = Math.floor(x / chunkSize[0]);
+        const iy = Math.floor(y / chunkSize[1]);
+        const iz = Math.floor(z / chunkSize[2]);
+        const chunk = inGrid(ix, iy, iz) ? chunks.get(keyOf(ix, iy, iz)) : undefined;
+        const lx = x - ix * chunkSize[0];
+        const ly = y - iy * chunkSize[1];
+        const lz = z - iz * chunkSize[2];
+
+        if (!chunk || lx >= chunk.shape[0] || ly >= chunk.shape[1] || lz >= chunk.shape[2]) {
+            return undefined;
+        }
+
+        return chunk.data[lx + chunk.shape[0] * (ly + chunk.shape[1] * lz)];
+    }
+
     return {
         size,
         chunkSize,
@@ -164,10 +192,25 @@ function createChunkedField(config) {
         set,
         block,
         cells,
+        at,
     };
+}
+
+/**
+ * [z, y, x] of the voxel grid of a volumetric object's json, whichever way the volume arrived.
+ */
+function volumeShape(config) {
+    if (isChunked(config)) {
+        const size = plain(config.space_size);
+
+        return [size[2], size[1], size[0]];
+    }
+
+    return Array.isArray(config.volume) ? config.volume[0].shape : config.volume.shape;
 }
 
 module.exports = {
     isChunked,
     createChunkedField,
+    volumeShape,
 };

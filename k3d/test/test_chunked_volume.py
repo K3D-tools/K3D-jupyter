@@ -79,7 +79,7 @@ def test_a_chunk_that_only_repeats_the_fill_value_stays_home():
 
 @pytest.mark.parametrize("dtype, wire", [
     (np.uint8, np.uint8), (np.bool_, np.uint8), (np.int16, np.int16), (np.float32, np.float32),
-    (np.float64, np.float32), (np.float16, np.float32), (np.int64, np.float32),
+    (np.float64, np.float32), (np.float16, np.float32), (np.int64, np.float32), (np.uint16, np.float32),
 ])
 def test_a_chunk_travels_in_a_dtype_the_browser_reads(dtype, wire):
     source = Source((4, 4, 4), dtype=dtype)
@@ -168,14 +168,52 @@ def test_chunks_survive_a_snapshot():
     np.testing.assert_array_equal(after.chunks[0]["coord"], before.chunks[0]["coord"])
 
 
-def test_the_chunked_walk_gives_the_triangles_of_the_dense_one():
+def test_volume_slice_takes_a_chunk_source():
+    obj = k3d.volume_slice(sphere(), slice_z=5)
+
+    assert obj.volume == []
+    assert obj.space_size.tolist() == [14, 12, 10]
+    assert 0 < len(obj.chunks) < 36
+    # the box the voxels fill: half a voxel past the first and the last centre
+    np.testing.assert_allclose(obj.get_bounding_box(), [0.75, 7.75, 1.875, 4.875, 2.0, 22.0])
+
+
+def test_the_colour_range_of_a_chunked_volume_is_read_off_its_chunks():
+    source = Source((8, 8, 8), fill_value=-1)
+    source.set_chunk((0, 0, 0), 3)
+    source._grid[(1, 1, 1)] = np.full((4, 4, 4), np.nan, np.float32)
+    source._grid[(1, 1, 1)][0, 0, 0] = 7
+
+    assert k3d.volume_slice(source).color_range == [-1.0, 7.0]
+    assert k3d.volume_slice(source, color_range=[0, 2]).color_range == [0.0, 2.0]
+
+
+def test_a_chunked_volume_keeps_float16_and_bytes():
+    for dtype in (np.float16, np.uint8):
+        source = Source((4, 4, 4), dtype=dtype)
+        source.set_chunk((0, 0, 0), 1)
+
+        assert k3d.volume_slice(source).chunks[0]["data"].dtype == dtype
+
+
+def test_a_dense_volume_slice_is_untouched():
+    obj = k3d.volume_slice(np.zeros((4, 4, 4), np.float32))
+
+    assert obj.chunks == []
+    assert obj.space_size.size == 0
+    assert obj.volume.shape == (4, 4, 4)
+
+
+@pytest.mark.parametrize("script, least", [("marching_cubes_chunked.js", 6), ("sparse_atlas.js", 10)])
+def test_the_chunked_field_reads_as_the_dense_one(script, least):
+    # the browser side, run in node: triangles of the chunked walk, samples of the brick atlas
     node = shutil.which("node")
 
     if node is None or not (REPO / "js" / "src").exists():
         pytest.skip("needs node and the js sources")
 
-    script = Path(__file__).parent / "fixtures" / "marching_cubes_chunked.js"
+    script = Path(__file__).parent / "fixtures" / script
     result = subprocess.run([node, str(script), str(REPO / "js")], capture_output=True, text=True, timeout=120)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "FAIL" not in result.stdout and result.stdout.count("OK") >= 6
+    assert "FAIL" not in result.stdout and result.stdout.count("OK") >= least

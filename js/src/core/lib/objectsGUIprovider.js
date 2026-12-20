@@ -1,4 +1,5 @@
 const planeHelper = require('./helpers/planeGUI');
+const { volumeShape } = require('./helpers/chunkedField');
 
 function changeParameter(K3D, json, key, value, timeSeriesReload) {
     const change = {};
@@ -460,7 +461,7 @@ function update(K3D, json, GUI, changes) {
                 break;
             case 'slice_x':
                 if (json.type === 'VolumeSlice') {
-                    const shape = Array.isArray(json.volume) ? json.volume[0].shape : json.volume.shape;
+                    const shape = volumeShape(json);
 
                     addController(K3D.gui_map[json.id], json, param, -1, shape[2] - 1, 1).onChange(
                         changeParameter.bind(this, K3D, json, param),
@@ -469,7 +470,7 @@ function update(K3D, json, GUI, changes) {
                 break;
             case 'slice_y':
                 if (json.type === 'VolumeSlice') {
-                    const shape = Array.isArray(json.volume) ? json.volume[0].shape : json.volume.shape;
+                    const shape = volumeShape(json);
 
                     addController(K3D.gui_map[json.id], json, param, -1, shape[1] - 1, 1).onChange(
                         changeParameter.bind(this, K3D, json, param),
@@ -478,7 +479,7 @@ function update(K3D, json, GUI, changes) {
                 break;
             case 'slice_z':
                 if (json.type === 'VolumeSlice') {
-                    const shape = Array.isArray(json.volume) ? json.volume[0].shape : json.volume.shape;
+                    const shape = volumeShape(json);
 
                     addController(K3D.gui_map[json.id], json, param, -1, shape[0] - 1, 1).onChange(
                         changeParameter.bind(this, K3D, json, param),

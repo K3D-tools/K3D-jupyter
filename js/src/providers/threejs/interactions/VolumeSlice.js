@@ -7,9 +7,12 @@ const { decodeFloat16 } = require('../../../core/lib/helpers/math');
  */
 
 function prepareParam(param) {
-    const texture = param.object.material.uniforms.volumeTexture.value[0];
-    const isFloat16 = texture.type === THREE.HalfFloatType;
-    const volumeData = texture.source.data;
+    const field = param.object.material.uniforms.fields[0];
+    const isFloat16 = field.texture.type === THREE.HalfFloatType;
+    // a chunked volume has no texture of the whole space: its size is the field's
+    const volumeData = field.sparse
+        ? { width: field.size.x, height: field.size.y, depth: field.size.z }
+        : field.texture.source.data;
 
     const local = param.object.worldToLocal(param.point.clone()).addScalar(0.5);
     const coord = local.multiply(
@@ -20,11 +23,14 @@ function prepareParam(param) {
     coord.y = Math.min(Math.max(coord.y, 0), volumeData.height - 1);
     coord.z = Math.min(Math.max(coord.z, 0), volumeData.depth - 1);
 
-    let value = volumeData.data[coord.z * volumeData.width * volumeData.height
-    + coord.y * volumeData.width
-    + coord.x];
+    let value = field.sparse
+        ? field.field.at(coord.x, coord.y, coord.z)
+        : volumeData.data[coord.z * volumeData.width * volumeData.height + coord.y * volumeData.width + coord.x];
 
-    if (isFloat16) {
+    if (field.sparse && typeof (value) === 'undefined') {
+        // no chunk here
+        value = field.field.fill;
+    } else if (isFloat16) {
         value = decodeFloat16(value);
     }
 

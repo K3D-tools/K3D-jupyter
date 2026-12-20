@@ -3,7 +3,7 @@
 import warnings
 
 import numpy as np
-from traitlets import Bool, List, TraitError, Unicode, validate
+from traitlets import Bool, HasTraits, List, TraitError, Unicode, validate
 
 from ..helpers import (
     Array,
@@ -18,7 +18,17 @@ from ..helpers import (
 from .base import Drawable, DrawableWithCallback, DrawableWithVoxelCallback, ListOrArray, ListOrSingle, TimeSeries
 
 
-class MarchingCubes(DrawableWithCallback):
+class ChunkedVolume(HasTraits):
+    """A volume given as chunks of a mostly empty space instead of one dense array."""
+
+    chunks = List(default_value=[]).tag(sync=True, **array_serialization_wrap("chunks"))
+    space_size = Array(dtype=np.uint32).tag(
+        sync=True, **array_serialization_wrap("space_size")
+    )
+    fill_value = Float(default_value=0.0).tag(sync=True)
+
+
+class MarchingCubes(ChunkedVolume, DrawableWithCallback):
     """
     An isosurface in a scalar field obtained through Marching Cubes algorithm.
 
@@ -77,11 +87,6 @@ class MarchingCubes(DrawableWithCallback):
     scalar_field = Array(dtype=np.float32).tag(
         sync=True, **array_serialization_wrap("scalar_field")
     )
-    chunks = List(default_value=[]).tag(sync=True, **array_serialization_wrap("chunks"))
-    space_size = Array(dtype=np.uint32).tag(
-        sync=True, **array_serialization_wrap("space_size")
-    )
-    fill_value = Float(default_value=0.0).tag(sync=True)
     spacings_x = Array(dtype=np.float32).tag(
         sync=True, **array_serialization_wrap("spacings_x")
     )
@@ -158,12 +163,19 @@ def _channels(volumes):
     return volumes
 
 
-class VolumeSlice(DrawableWithCallback):
+class VolumeSlice(ChunkedVolume, DrawableWithCallback):
     """Create a Volume slice drawable.
 
     Arguments:
         volume: `array_like`.
             3D array of `float`, indexed as [z, y, x].
+        chunks: `list`.
+            The volume as chunks of a mostly empty space instead of volume: dicts
+            {data: 3D array indexed [z, y, x], coord: [x, y, z] of its first voxel}.
+        space_size: `array_like`.
+            Size [x, y, z] in voxels of the space the chunks lie in.
+        fill_value: `float`.
+            Value read wherever no chunk is, and in place of every NaN.
         color_map: `list`.
             A list of float quadruplets (attribute value, R, G, B), sorted by attribute value. The first
             quadruplet should have value 0.0, the last 1.0; R, G, B are RGB color components in the range 0.0 to 1.0.

@@ -1,4 +1,5 @@
 const objectsGUIprovider = require('../../../core/lib/objectsGUIprovider');
+const { volumeShape } = require('../../../core/lib/helpers/chunkedField');
 
 module.exports = function (THREE) {
     THREE.VolumeSidesControls = function (object, domElement, K3D) {
@@ -268,7 +269,7 @@ module.exports = function (THREE) {
         }());
 
         this.changeSlice = function (json, change) {
-            const shape = Array.isArray(json.volume) ? json.volume[0].shape : json.volume.shape;
+            const shape = volumeShape(json);
 
             if (_mouseCurrent.x < 0.5 && _mouseCurrent.y < 0.5) {
                 json.slice_z += change;
@@ -389,7 +390,7 @@ module.exports = function (THREE) {
                 z: 0,
             };
             let sliceDistance = json[`slice_${axis}`];
-            const shape = Array.isArray(json.volume) ? json.volume[0].shape : json.volume.shape;
+            const shape = volumeShape(json);
 
             if (!obj) {
                 return {};

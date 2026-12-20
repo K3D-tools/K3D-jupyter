@@ -3,7 +3,8 @@ const interactionsVolumeSlice = require('../interactions/VolumeSlice');
 const interactionsHelper = require('../helpers/Interactions');
 const colorMapHelper = require('../../../core/lib/helpers/colorMap');
 const volumeChannels = require('../helpers/Fn').volumeChannels;
-const buildVolumeTexture = require('../helpers/Fn').volumeTexture;
+const { isChunked, createVolumeFields } = require('../helpers/volumeField');
+const { volumeShape } = require('../../../core/lib/helpers/chunkedField');
 const areAllChangesResolve = require('../helpers/Fn').areAllChangesResolve;
 const commonUpdate = require('../helpers/Fn').commonUpdate;
 const { scaleToRange, uniform } = require('../helpers/nodes');
@@ -98,20 +99,26 @@ function textureUniform(node, placeholder) {
     };
 }
 
+function volumeCount(config) {
+    return isChunked(config) || !Array.isArray(config.volume) ? 1 : config.volume.length;
+}
+
 /**
  * Up to two scalar volumes through a 1D or 2D colormap, or one RGB volume, with label masks.
  */
-function createSliceMaterial(config, opts) {
+function createSliceMaterial(config, opts, K3D) {
     const d = {
         low: [], high: [], volumeTexture: [], volumeSize: [],
     };
+    // dense volumes or the one its chunks describe: the shader below only samples them
+    const fields = createVolumeFields(config, { linear: config.interpolation > 0 }, K3D);
 
-    config.volume.forEach((volume, id) => {
-        d.volumeTexture.push(buildVolumeTexture(volume.data, volume.shape, config.interpolation > 0));
+    fields.forEach((field, id) => {
+        d.volumeTexture.push(field.texture);
         // an RGB slice has no range to window
         d.low.push(typeof (config.color_range[id * 2]) === 'number' ? config.color_range[id * 2] : 0.0);
         d.high.push(typeof (config.color_range[id * 2 + 1]) === 'number' ? config.color_range[id * 2 + 1] : 1.0);
-        d.volumeSize.push(new THREE.Vector3(volume.shape[2], volume.shape[1], volume.shape[0]));
+        d.volumeSize.push(field.size);
     });
 
     const lowNode = TSL.uniformArray(d.low, 'float');
@@ -128,7 +135,7 @@ function createSliceMaterial(config, opts) {
     const cubic = config.interpolation === 2;
 
     const sampleVolume = (i) => {
-        const node = TSL.texture3D(d.volumeTexture[i]);
+        const node = fields[i];
 
         if (!cubic) {
             return node.sample(coord);
@@ -200,6 +207,7 @@ function createSliceMaterial(config, opts) {
         high: { value: d.high },
         volumeTexture: { value: d.volumeTexture },
         volumeSize: { value: d.volumeSize },
+        fields,
         colormap: colormapNode,
         mask: textureUniform(maskNode, emptyMask),
         maskColors: textureUniform(maskColorsNode, emptyStrip),
@@ -236,14 +244,17 @@ module.exports = {
             opacityFunction = config.opacity_function.data;
         }
 
-        const shape = Array.isArray(config.volume) ? config.volume[0].shape : config.volume.shape;
-        config.volume = Array.isArray(config.volume) ? config.volume : [config.volume];
+        const shape = volumeShape(config);
+
+        if (!isChunked(config)) {
+            config.volume = Array.isArray(config.volume) ? config.volume : [config.volume];
+        }
 
         const isRgbVolume = volumeChannels(shape) > 1;
         // the shader ignores it under USE_RGB_VOLUME, but the uniform has to hold a texture
         const canvas = isRgbVolume
             ? colorMapHelper.createCanvasGradient([0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], 1024, 1, null)
-            : colorMapHelper.createCanvasGradient(colorMap, 1024, config.volume.length, opacityFunction);
+            : colorMapHelper.createCanvasGradient(colorMap, 1024, volumeCount(config), opacityFunction);
         const colormap = new THREE.CanvasTexture(
             canvas,
             THREE.UVMapping,
@@ -301,7 +312,7 @@ module.exports = {
 
         const material = createSliceMaterial(config, {
             colormap, mask, maskColors, activeMasks, activeMasksCount, isRgbVolume,
-        });
+        }, K3D);
 
         material.depthWrite = (config.opacity === 1.0 && opacityFunction === null);
         material.transparent = (config.opacity !== 1.0 || opacityFunction !== null);
@@ -329,7 +340,11 @@ module.exports = {
         object.onRemove = function () {
             const materialUniforms = object.material.uniforms;
 
-            ['volumeTexture', 'mask', 'colormap', 'activeMasks', 'maskColors'].forEach((name) => {
+            // a field owns its textures, the indirection of a chunked one included
+            materialUniforms.fields.forEach((field) => field.dispose());
+            materialUniforms.volumeTexture.value = undefined;
+
+            ['mask', 'colormap', 'activeMasks', 'maskColors'].forEach((name) => {
                 const node = materialUniforms[name];
 
                 if (!node || !node.value) {
@@ -356,7 +371,7 @@ module.exports = {
     update(config, changes, obj, K3D) {
         const resolvedChanges = {};
 
-        const shape = Array.isArray(config.volume) ? config.volume[0].shape : config.volume.shape;
+        const shape = volumeShape(config);
 
         if (typeof (changes.color_range) !== 'undefined' && !changes.color_range.timeSeries) {
             if (Array.isArray(obj.material.uniforms.low.value)) {
@@ -402,7 +417,7 @@ module.exports = {
             }
         });
 
-        if (typeof (changes.volume) !== 'undefined' && !changes.volume.timeSeries) {
+        if (typeof (changes.volume) !== 'undefined' && !changes.volume.timeSeries && !isChunked(config)) {
             if (!Array.isArray(changes.volume)) {
                 changes.volume = [changes.volume];
             }
@@ -472,7 +487,7 @@ module.exports = {
             const canvas = colorMapHelper.createCanvasGradient(
                 (changes.color_map && changes.color_map.data) || config.color_map.data,
                 1024,
-                config.volume.length,
+                volumeCount(config),
                 (changes.opacity_function && changes.opacity_function.data) || config.opacity_function.data,
             );
 

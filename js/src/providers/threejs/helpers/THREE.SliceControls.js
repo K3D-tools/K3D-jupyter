@@ -1,5 +1,6 @@
 const objectsGUIprovider = require('../../../core/lib/objectsGUIprovider');
 const alignAxesCamera = require('./alignAxesCamera');
+const { volumeShape } = require('../../../core/lib/helpers/chunkedField');
 
 module.exports = function (THREE) {
     THREE.SliceControls = function (object, domElement, K3D) {
@@ -128,7 +129,7 @@ module.exports = function (THREE) {
         }());
 
         this.changeSlice = function (json, change) {
-            const shape = Array.isArray(json.volume) ? json.volume[0].shape : json.volume.shape;
+            const shape = volumeShape(json);
 
             json[`slice_${axis}`] += change;
             json[`slice_${axis}`] = Math.max(-1, Math.min(json[`slice_${axis}`], shape[axisToShape[axis]] - 1));
@@ -213,7 +214,7 @@ module.exports = function (THREE) {
                 return;
             }
 
-            const shape = Array.isArray(json.volume) ? json.volume[0].shape : json.volume.shape;
+            const shape = volumeShape(json);
 
             sliceDistance = json[`slice_${axis}`];
 
@@ -274,8 +275,7 @@ module.exports = function (THREE) {
             if (axis === 'z') {
                 up = up.negate();
                 ray = ray.negate();
-                sliceDistance = (Array.isArray(json.volume)
-                    ? json.volume[0].shape : json.volume.shape)[0] - 1 - json.slice_z;
+                sliceDistance = volumeShape(json)[0] - 1 - json.slice_z;
             }
 
             const slicePosition = obj.position.clone().sub(ray.multiplyScalar(0.5)).add(

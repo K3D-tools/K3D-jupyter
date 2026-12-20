@@ -38,6 +38,7 @@ NOT_A_PARAMETER = {
 DERIVED_BY_FACTORY = {
     # read off a chunked scalar_field
     "marching_cubes": {"chunks", "space_size", "fill_value"},
+    "volume_slice": {"chunks", "space_size", "fill_value"},
     "stl": {"binary", "text"},
     "vtk_poly_data": {
         "attribute",
