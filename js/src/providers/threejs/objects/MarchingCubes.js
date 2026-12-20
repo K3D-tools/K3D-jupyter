@@ -81,13 +81,8 @@ module.exports = {
                 opacity: config.opacity,
             });
             let geometry = new THREE.BufferGeometry();
-            let positions = [];
             let object;
-            let x;
-            let y;
             let z = 0;
-            let j;
-            let k;
             const polygonise = marchingCubesPolygonise;
             const peel = K3D.parameters.depthPeels !== 0;
 
@@ -170,81 +165,30 @@ module.exports = {
                     && spacingsZ.shape[0] === length - 1;
             }
 
-            const withoutSpacings = function (i) {
-                const sx = 1.0 / (width - 1);
-                const sy = 1.0 / (height - 1);
-                const sz = 1.0 / (length - 1);
+            // the size of every cell along each axis; float64 so an even step is not rounded to float32
+            const steps = (spacings, count) => (isSpacings ? spacings.data : new Float64Array(count).fill(1.0 / count));
+            const stepsX = steps(spacingsX, width - 1);
+            const stepsY = steps(spacingsY, height - 1);
+            const stepsZ = steps(spacingsZ, length - 1);
+            const mesh = { data: new Float32Array(1 << 16), length: 0 };
 
-                y = 0;
-                for (j = 0; j < height - 1; j++) {
-                    x = 0;
-                    for (k = 0; k < width - 1; k++) {
-                        polygonise(
-                            positions,
-                            scalarField,
-                            level,
-                            width,
-                            height,
-                            length,
-                            k,
-                            j,
-                            i,
-                            x,
-                            y,
-                            z,
-                            sx,
-                            sy,
-                            sz,
-                        );
-                        x += sx;
-                    }
-                    y += sy;
-                }
-                z += sz;
-            };
-
-            const withSpacings = function (i) {
-                y = 0;
-                for (j = 0; j < height - 1; j++) {
-                    x = 0;
-                    for (k = 0; k < width - 1; k++) {
-                        polygonise(
-                            positions,
-                            scalarField,
-                            level,
-                            width,
-                            height,
-                            length,
-                            k,
-                            j,
-                            i,
-                            x,
-                            y,
-                            z,
-                            spacingsX.data[k],
-                            spacingsY.data[j],
-                            spacingsZ.data[i],
-                        );
-
-                        x += spacingsX.data[k];
-                    }
-                    y += spacingsY.data[j];
-                }
-
-                z += spacingsZ.data[i];
+            const marchLayer = function (i) {
+                polygonise(mesh, scalarField, level, width, height, i, z, stepsX, stepsY, stepsZ[i]);
+                z += stepsZ[i];
             };
 
             yieldingLoop(
                 length - 1,
                 5,
-                isSpacings ? withSpacings : withoutSpacings,
+                marchLayer,
                 () => {
                     let sizeX = 1.0;
                     let sizeY = 1.0;
                     let
                         sizeZ = 1.0;
 
-                    positions = new Float32Array(positions);
+                    const positions = mesh.data.slice(0, mesh.length);
+
                     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
 
                     if (config.flat_shading === false) {
