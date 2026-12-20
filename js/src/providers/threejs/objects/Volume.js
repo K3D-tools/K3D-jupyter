@@ -3,7 +3,8 @@ const _ = require('../../../lodash');
 const colorMapHelper = require('../../../core/lib/helpers/colorMap');
 const { closestPowOfTwo } = require('../helpers/Fn');
 const { volumeChannels } = require('../helpers/Fn');
-const { volumeTexture } = require('../helpers/Fn');
+const { isChunked, createVolumeFields } = require('../helpers/volumeField');
+const { volumeShape } = require('../../../core/lib/helpers/chunkedField');
 const { areAllChangesResolve } = require('../helpers/Fn');
 const { commonUpdate } = require('../helpers/Fn');
 const { ensure256size } = require('../helpers/Fn');
@@ -46,7 +47,7 @@ module.exports = {
         let lightMapSize = config.shadow_res;
         const colorMap = (config.color_map && config.color_map.data) || null;
         let opacityFunction = (config.opacity_function && config.opacity_function.data) || null;
-        const isRgbVolume = volumeChannels(config.volume.shape) > 1;
+        const isRgbVolume = volumeChannels(volumeShape(config)) > 1;
         // an RGB volume maps nothing, so the gradient is there only to carry the alpha ramp:
         // white at both ends leaves opacity_function as the only thing it encodes
         const rampColorMap = isRgbVolume ? [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] : colorMap;
@@ -79,11 +80,9 @@ module.exports = {
         modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
         modelMatrix.decompose(translation, rotation, scale);
 
-        const texture = volumeTexture(
-            config.volume.data,
-            config.volume.shape,
-            config.interpolation,
-        );
+        // a NaN of a chunked volume is no data: the lowest value falls under the window and is skipped
+        const [field] = createVolumeFields(config, { linear: config.interpolation, hole: 'lowest' }, K3D);
+        const texture = field.texture;
 
         jitterTexture = new THREE.DataTexture(
             new Uint8Array(_.range(64 * 64).map(() => randomMul * Math.random())),
@@ -156,6 +155,7 @@ module.exports = {
             // the march has no use for it; the cinematic tracer reads it off this material
             lightScale: typeof (config.light_scale) !== 'undefined' ? config.light_scale : 1.0,
             volumeTexture: texture,
+            field: field.sparse ? field : null,
             colormap,
             jitterTexture,
             mask,
@@ -164,11 +164,7 @@ module.exports = {
 
         u.lightMapSize = TSL.uniform(new THREE.Vector3(lightMapSize, lightMapSize, lightMapSize));
         u.lightMapRenderTargetSize = TSL.uniform(new THREE.Vector2(lightMapRenderTargetSize, lightMapRenderTargetSize));
-        u.volumeMapSize = TSL.uniform(new THREE.Vector3(
-            config.volume.shape[2],
-            config.volume.shape[1],
-            config.volume.shape[0],
-        ));
+        u.volumeMapSize = TSL.uniform(field.size.clone());
         u.shadowTexture = TSL.texture(textureRTT ? textureRTT.texture : emptyShadow);
 
         const opts = { rgb: isRgbVolume, mask: maskEnabled, shadow: config.shadow !== 'off' };
@@ -297,6 +293,10 @@ module.exports = {
                 object.material.uniforms.volumeTexture.value.dispose();
             }
 
+            if (field.sparse) {
+                field.indirection.dispose();
+            }
+
             if (object.material.uniforms.mask && object.material.uniforms.mask.value) {
                 object.material.uniforms.mask.value.dispose();
                 object.material.uniforms.mask.value = undefined;
@@ -349,7 +349,7 @@ module.exports = {
             resolvedChanges.color_range = null;
         }
 
-        if (typeof (changes.volume) !== 'undefined' && !changes.volume.timeSeries) {
+        if (typeof (changes.volume) !== 'undefined' && !changes.volume.timeSeries && !isChunked(config)) {
             if (obj.material.uniforms.volumeTexture.value.image.data.constructor
                     === filterableScalarData(changes.volume.data).constructor
                 && obj.material.uniforms.volumeTexture.value.image.data.length === changes.volume.data.length

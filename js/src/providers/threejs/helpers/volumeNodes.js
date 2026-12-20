@@ -414,7 +414,7 @@ function createVolumeMarch(K3D, u, clip, opts) {
                 Continue();
             });
 
-            const sampled = u.volume.sample(textcoord).level(0).toVar();
+            const sampled = (u.field ? u.field.sample(textcoord) : u.volume.sample(textcoord).level(0)).toVar();
             const px = (opts.rgb ? dot(sampled.rgb, vec3(...LUMA)) : sampled.x).toVar();
             // an RGB volume has no window: the ramp spans luminance 0..1
             const scaledPx = (opts.rgb ? px : scaleToRange(px, u.low, u.high)).toVar();

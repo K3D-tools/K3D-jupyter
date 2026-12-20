@@ -274,7 +274,7 @@ class VolumeSlice(ChunkedVolume, DrawableWithCallback):
         return get_bounding_box(self.model_matrix)
 
 
-class Volume(Drawable):
+class Volume(ChunkedVolume, Drawable):
     """
     3D volumetric data.
 

@@ -720,6 +720,13 @@ function buildVolume(sourceObj, json) {
         return null;
     }
 
+    if (json.chunks && json.chunks.length > 0) {
+        // the tracer reads one dense texture; the texture of a chunked volume is its brick atlas
+        console.warn('K3D.cinematic: a chunked volume is not rendered in the cinematic renderer yet');
+
+        return null;
+    }
+
     // the owner of the medium events in the unit box Volume.js marches, under the same matrix
     const mesh = createMediumOwner(sourceObj.matrixWorld, 0xffffff);
 

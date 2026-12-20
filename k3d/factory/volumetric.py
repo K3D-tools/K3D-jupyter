@@ -159,6 +159,12 @@ def volume(
     if mask_opacities is None:
         mask_opacities = []
 
+    chunked = _EMPTY_CHUNKED
+
+    if is_chunked(volume):
+        chunked, volume = _chunked_volume(volume, kwargs), np.zeros((0, 0, 0), np.float32)
+        color_range = chunked_color_range(chunked, color_range)
+
     if rgb_volume_channels(volume):
         _warn_rgb_ignores(color_map, color_range)
 
@@ -175,7 +181,7 @@ def volume(
 
         color_range = (
             check_attribute_color_range(volume, color_range)
-            if type(color_range) is not dict
+            if type(color_range) is not dict and len(chunked["chunks"]) == 0
             else color_range
         )
 
@@ -193,6 +199,7 @@ def volume(
     return process_transform_arguments(
         Volume(
             volume=volume,
+            **chunked,
             color_map=color_map,
             opacity_function=opacity_function,
             color_range=color_range,
