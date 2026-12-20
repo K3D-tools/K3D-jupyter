@@ -196,6 +196,23 @@ def test_a_chunked_volume_keeps_float16_and_bytes():
         assert k3d.volume_slice(source).chunks[0]["data"].dtype == dtype
 
 
+def test_mip_takes_a_chunk_source():
+    obj = k3d.mip(sphere())
+
+    assert obj.volume.size == 0
+    assert obj.space_size.tolist() == [14, 12, 10]
+    assert 0 < len(obj.chunks) < 36
+    assert obj.color_range == [0.0, pytest.approx(5.0)]
+    np.testing.assert_allclose(obj.get_bounding_box(), [0.75, 7.75, 1.875, 4.875, 2.0, 22.0])
+
+
+def test_a_dense_mip_is_untouched():
+    obj = k3d.mip(np.arange(64, dtype=np.float32).reshape(4, 4, 4))
+
+    assert obj.chunks == []
+    assert obj.color_range == [0.0, 63.0]
+
+
 def test_a_dense_volume_slice_is_untouched():
     obj = k3d.volume_slice(np.zeros((4, 4, 4), np.float32))
 

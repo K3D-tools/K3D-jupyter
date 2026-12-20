@@ -181,6 +181,8 @@ function createVolumeUniforms(values) {
         roughness: uniform(values.roughness),
         metalness: uniform(values.metalness),
         volume: texture3D(values.volumeTexture),
+        // a chunked volume is sampled through its field; a dense one straight off the texture above
+        field: values.field || null,
         colormap: texture(values.colormap),
         jitter: texture(values.jitterTexture),
         mask: texture3D(values.mask || emptyMask),
@@ -247,7 +249,7 @@ function uniformsContract(u, extra) {
 }
 
 function sampleScalar(u, pos, rgb) {
-    const s = u.volume.sample(pos).level(0);
+    const s = u.field ? u.field.sample(pos) : u.volume.sample(pos).level(0);
 
     return rgb ? dot(s.rgb, vec3(...LUMA)) : s.x;
 }

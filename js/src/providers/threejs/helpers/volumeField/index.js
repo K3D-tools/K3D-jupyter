@@ -13,7 +13,7 @@ function maxSizeOf(K3D) {
  * The fields of a volumetric object: dense volumes each in a texture of its own, or the one
  * volume its chunks describe. Objects sample a field and never ask which kind it is.
  * @param {Object} config the object's json
- * @param {Object} options linear, empty (see sparse.js)
+ * @param {Object} options linear, empty, hole (see sparse.js)
  * @param {Object} K3D
  * @return {Array}
  */
@@ -22,6 +22,7 @@ function createVolumeFields(config, options, K3D) {
         return [sparse(createChunkedField(config), {
             linear: options.linear,
             empty: options.empty,
+            hole: options.hole,
             maxSize: maxSizeOf(K3D),
         })];
     }

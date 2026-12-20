@@ -41,6 +41,17 @@ function storage(Type, value) {
 }
 
 /**
+ * The lowest value a typed array of voxels stores: what a hole becomes when it must never win.
+ */
+function lowest(Type) {
+    if (Type === Float16Array) {
+        return -65504;
+    }
+
+    return Type === Float32Array || Type === Float64Array ? -3.0e38 : 0;
+}
+
+/**
  * Bricks along each axis of a 3D texture holding `count` bricks, as near a cube as fits.
  */
 function layout(count, brick, maxSize) {
@@ -63,7 +74,8 @@ function layout(count, brick, maxSize) {
  * the chunk grid, which brick holds it (x, y, z in bricks; 255 in the fourth byte when there is one).
  * @memberof K3D.Helpers
  * @param {Object} field from createChunkedField
- * @param {Object} options maxSize of a 3D texture axis; empty, the value read where there is no data
+ * @param {Object} options maxSize of a 3D texture axis; empty, the value read where no chunk is
+ * (the field's fill value when left out); hole, what a NaN becomes: 'lowest' or nothing for empty
  * @return {Object}
  */
 function buildAtlas(field, options) {
@@ -80,6 +92,8 @@ function buildAtlas(field, options) {
 
     const empty = options && Number.isFinite(options.empty) ? options.empty : field.fill;
     const stored = storage(Type, empty);
+    const hole = options && options.hole === 'lowest' ? lowest(Type) : empty;
+    const storedHole = storage(Type, hole).value;
     const brick = field.chunkSize.map((s) => s + 2);
     const bricks = layout(field.chunks.size, brick, maxSize);
     const size = [bricks[0] * brick[0], bricks[1] * brick[1], bricks[2] * brick[2]];
@@ -96,7 +110,7 @@ function buildAtlas(field, options) {
         const sz = Math.floor(slot / (bricks[0] * bricks[1]));
         const at = field.keyOf(chunk.ix, chunk.iy, chunk.iz) * 4;
 
-        field.block(chunk.ix, chunk.iy, chunk.iz, 1, 1, scratch, stored.value, stored.isHole);
+        field.block(chunk.ix, chunk.iy, chunk.iz, 1, 1, scratch, stored.value, stored.isHole, storedHole);
 
         for (let z = 0; z < brick[2]; z++) {
             for (let y = 0; y < brick[1]; y++) {
@@ -124,12 +138,14 @@ function buildAtlas(field, options) {
         indirection,
         grid: field.grid,
         empty,
+        hole,
     };
 }
 
 module.exports = {
     buildAtlas,
     layout,
+    lowest,
     storage,
     toHalf,
 };

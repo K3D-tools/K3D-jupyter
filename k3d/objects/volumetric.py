@@ -419,7 +419,7 @@ class Volume(Drawable):
         return get_bounding_box(self.model_matrix)
 
 
-class MIP(Drawable):
+class MIP(ChunkedVolume, Drawable):
     """
     3D volumetric data.
 
@@ -429,6 +429,13 @@ class MIP(Drawable):
     Attributes:
         volume: `array_like`.
             3D array of `float`, indexed as [z, y, x].
+        chunks: `list`.
+            The volume as chunks of a mostly empty space instead of volume: dicts
+            {data: 3D array indexed [z, y, x], coord: [x, y, z] of its first voxel}.
+        space_size: `array_like`.
+            Size [x, y, z] in voxels of the space the chunks lie in.
+        fill_value: `float`.
+            Value read wherever no chunk is. A NaN inside a chunk is no data and never the maximum.
         color_map: `array_like`.
             A list of float quadruplets (attribute value, R, G, B), sorted by attribute value. The first
             quadruplet should have value 0.0, the last 1.0; R, G, B are RGB color components in the range 0.0 to 1.0.

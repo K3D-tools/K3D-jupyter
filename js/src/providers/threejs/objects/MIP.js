@@ -2,7 +2,8 @@ const THREE = require('three');
 const _ = require('../../../lodash');
 const colorMapHelper = require('../../../core/lib/helpers/colorMap');
 const { volumeChannels } = require('../helpers/Fn');
-const { volumeTexture } = require('../helpers/Fn');
+const { isChunked, createVolumeFields } = require('../helpers/volumeField');
+const { volumeShape } = require('../../../core/lib/helpers/chunkedField');
 const { areAllChangesResolve } = require('../helpers/Fn');
 const { commonUpdate } = require('../helpers/Fn');
 const { ensure256size } = require('../helpers/Fn');
@@ -36,7 +37,7 @@ module.exports = {
         let maskEnabled = false;
         let opacityFunction = (config.opacity_function && config.opacity_function.data) || null;
         const colorRange = config.color_range;
-        const isRgbVolume = volumeChannels(config.volume.shape) > 1;
+        const isRgbVolume = volumeChannels(volumeShape(config)) > 1;
         // an RGB volume maps nothing, so the gradient is there only to carry the alpha ramp
         const rampColorMap = isRgbVolume ? [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] : colorMap;
         const { samples } = config;
@@ -51,11 +52,9 @@ module.exports = {
         modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
         modelMatrix.decompose(translation, rotation, scale);
 
-        const texture = volumeTexture(
-            config.volume.data,
-            config.volume.shape,
-            config.interpolation,
-        );
+        // a NaN of a chunked volume is no data: it must never be the maximum
+        const [field] = createVolumeFields(config, { linear: config.interpolation, hole: 'lowest' }, K3D);
+        const texture = field.texture;
 
         jitterTexture = new THREE.DataTexture(
             new Uint8Array(_.range(64 * 64).map(() => randomMul * Math.random())),
@@ -113,6 +112,7 @@ module.exports = {
             roughness: typeof (config.roughness) !== 'undefined' ? config.roughness : 0.25,
             metalness: typeof (config.metalness) !== 'undefined' ? config.metalness : 0.0,
             volumeTexture: texture,
+            field: field.sparse ? field : null,
             colormap,
             jitterTexture,
             mask,
@@ -151,6 +151,10 @@ module.exports = {
                 object.material.uniforms.volumeTexture.value.dispose();
             }
 
+            if (field.sparse) {
+                field.indirection.dispose();
+            }
+
             if (object.material.uniforms.mask && object.material.uniforms.mask.value) {
                 object.material.uniforms.mask.value.dispose();
                 object.material.uniforms.mask.value = undefined;
@@ -186,7 +190,7 @@ module.exports = {
             resolvedChanges.color_range = null;
         }
 
-        if (typeof (changes.volume) !== 'undefined' && !changes.volume.timeSeries) {
+        if (typeof (changes.volume) !== 'undefined' && !changes.volume.timeSeries && !isChunked(config)) {
             const image = obj.material.uniforms.volumeTexture.value.image;
 
             if (image.data.constructor === filterableScalarData(changes.volume.data).constructor

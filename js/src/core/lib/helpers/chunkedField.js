@@ -65,10 +65,11 @@ function createChunkedField(config) {
     /**
      * The voxels of one chunk with `lo` more before it and `hi` more after it on every axis,
      * written into `out` (x fastest): what a consumer needs to work on a chunk alone.
-     * `empty` is what stands for no data, in the units of `out`; `isHole` tells a stored value
-     * that means no data (NaN when left out, nothing when null).
+     * `empty` is what is read where no chunk is, in the units of `out`; `isHole` tells a stored
+     * value that means no data (NaN when left out, nothing when null) and `hole` replaces it
+     * (`empty` when left out).
      */
-    function block(ix, iy, iz, lo, hi, out, empty, isHole) {
+    function block(ix, iy, iz, lo, hi, out, empty, isHole, hole) {
         const nx = chunkSize[0] + lo + hi;
         const ny = chunkSize[1] + lo + hi;
         const nz = chunkSize[2] + lo + hi;
@@ -79,6 +80,7 @@ function createChunkedField(config) {
         let touched = false;
 
         empty = typeof (empty) === 'undefined' ? fill : empty;
+        hole = typeof (hole) === 'undefined' ? empty : hole;
         out.fill(empty, 0, nx * ny * nz);
 
         for (let cz = iz - (lo > 0 ? 1 : 0); cz <= iz + (hi > 0 ? 1 : 0); cz++) {
@@ -122,13 +124,13 @@ function createChunkedField(config) {
             for (let i = nx * ny * nz - 1; i >= 0; i--) {
                 // eslint-disable-next-line no-self-compare
                 if (out[i] !== out[i]) {
-                    out[i] = empty;
+                    out[i] = hole;
                 }
             }
         } else if (touched && isHole) {
             for (let i = nx * ny * nz - 1; i >= 0; i--) {
                 if (isHole(out[i])) {
-                    out[i] = empty;
+                    out[i] = hole;
                 }
             }
         }

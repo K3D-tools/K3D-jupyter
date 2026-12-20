@@ -244,7 +244,9 @@ def mip(
     Parameters
     ----------
     volume : array_like
-        3D array of `float`, indexed as [z, y, x]. A 4D array of `uint8` shaped [z, y, x, 3] or
+        3D array of `float`, indexed as [z, y, x]. A chunked volume, such as a chunky3d Sparse, is
+        projected without being made dense and is placed by its origin and spacing unless bounds
+        are given. A 4D array of `uint8` shaped [z, y, x, 3] or
         [z, y, x, 4] is colour per voxel; the maximum along the ray is then taken over Rec. 709
         luminance and the pixel keeps the colour of the voxel that reached it, so color_map and
         color_range are ignored and opacity_function runs along that luminance.
@@ -302,6 +304,12 @@ def mip(
     if mask_opacities is None:
         mask_opacities = []
 
+    chunked = _EMPTY_CHUNKED
+
+    if is_chunked(volume):
+        chunked, volume = _chunked_volume(volume, kwargs), np.zeros((0, 0, 0), np.float32)
+        color_range = chunked_color_range(chunked, color_range)
+
     if rgb_volume_channels(volume):
         _warn_rgb_ignores(color_map, color_range)
 
@@ -318,7 +326,7 @@ def mip(
 
         color_range = (
             check_attribute_color_range(volume, color_range)
-            if type(color_range) is not dict
+            if type(color_range) is not dict and len(chunked["chunks"]) == 0
             else color_range
         )
 
@@ -338,6 +346,7 @@ def mip(
     return process_transform_arguments(
         MIP(
             volume=volume,
+            **chunked,
             color_map=color_map,
             opacity_function=opacity_function,
             color_range=color_range,

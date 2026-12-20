@@ -9,10 +9,11 @@ const { TSL } = THREE;
  * where its brick lies. Where no chunk is, the field reads `empty`.
  * @param {Object} field from createChunkedField
  * @param {Object} options linear: filter between voxels; maxSize: longest 3D texture axis;
- * empty: the value read where there is no data (the field's fill value when left out)
+ * empty: the value read where no chunk is (the field's fill value when left out);
+ * hole: 'lowest' makes a NaN the lowest value the data type holds, else it reads as empty
  */
 module.exports = function (field, options) {
-    const built = buildAtlas(field, { maxSize: options.maxSize, empty: options.empty });
+    const built = buildAtlas(field, { maxSize: options.maxSize, empty: options.empty, hole: options.hole });
     const atlas = volumeTexture(built.data, [built.size[2], built.size[1], built.size[0]], options.linear);
     const indirection = new THREE.Data3DTexture(built.indirection, built.grid[0], built.grid[1], built.grid[2]);
 
