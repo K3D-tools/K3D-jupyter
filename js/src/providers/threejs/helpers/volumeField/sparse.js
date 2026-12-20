@@ -55,6 +55,19 @@ module.exports = function (field, options) {
 
     return {
         sparse: true,
+        // what a march needs to walk the chunk grid: sizes in voxels, cells, and a cell on [0, 1]^3
+        nodes: {
+            size,
+            grid,
+            cellSize: chunk.div(size),
+            empty,
+        },
+        // the longest walk through the grid, in cells
+        maxCells: built.grid[0] + built.grid[1] + built.grid[2] + 3,
+        // above 0.5 where the cell holds a chunk
+        occupied(cell) {
+            return indirectionNode.sample(cell.add(0.5).div(grid)).level(0).w;
+        },
         shape: [field.size[2], field.size[1], field.size[0]],
         size: new THREE.Vector3(field.size[0], field.size[1], field.size[2]),
         texture: atlas,

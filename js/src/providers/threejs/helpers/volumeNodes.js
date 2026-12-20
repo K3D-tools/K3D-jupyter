@@ -14,6 +14,8 @@ const {
 
 const RECIPROCAL_PI = 0.3183098861837907;
 const MAX_CLIP_PLANES = 8;
+// the most samples a ray through a chunked volume is cut into
+const MAX_CHUNKED_SAMPLES = 8192;
 const LUMA = [0.2126, 0.7152, 0.0722];
 
 function dataTexture(value) {
@@ -326,6 +328,94 @@ function rayOf(u) {
     return { origin, direction, ...intersectBox(origin, direction, aabbMin, aabbMax) };
 }
 
+// samples along a ray as `samples` asks for them
+function askedSampleCount(u, span) {
+    return min(int(length(span).mul(u.samples)), int(u.samples.mul(1.8)));
+}
+
+// samples along a ray: what `samples` asks for, and for a chunked volume no fewer than one a voxel
+function sampleCountOf(u, span) {
+    if (!u.field) {
+        return askedSampleCount(u, span);
+    }
+
+    const asked = length(span).mul(u.samples);
+
+    return min(int(max(asked, length(span.mul(u.field.nodes.size)))), int(MAX_CHUNKED_SAMPLES));
+}
+
+/**
+ * Runs body at samples first + delta * i, i < count, of a chunked volume, cell of the chunk grid
+ * by cell: the samples of a cell without a chunk are left out when skipEmpty holds, and
+ * emptyCell (if given) runs once for it instead. body gets stop(), which ends the whole walk.
+ */
+function marchChunks(field, ray, body, emptyCell) {
+    const { cellSize, grid } = field.nodes;
+    const {
+        textcoord, first, delta, count, skipEmpty,
+    } = ray;
+    const done = TSL.bool(false).toVar();
+    const k = int(0).toVar();
+    const cell = clamp(floor(first.div(cellSize)), vec3(0.0), grid.sub(1.0)).toVar();
+    const still = TSL.abs(delta).lessThan(vec3(1e-12));
+    const up = TSL.step(vec3(0.0), delta).toVar();
+    const way = up.mul(2.0).sub(1.0).toVar();
+    // the sample index at which the ray leaves the cell along each axis, and a cell's worth of it
+    const kNext = select(still, vec3(1e20), cell.add(up).mul(cellSize).sub(first).div(delta)).toVar();
+    const kDelta = select(still, vec3(1e20), cellSize.div(TSL.abs(delta))).toVar();
+
+    Loop({
+        start: 0, end: field.maxCells, type: 'int', condition: '<', name: 'cellStep',
+    }, () => {
+        const kExit = min(kNext.x, min(kNext.y, kNext.z)).toVar();
+        const kEnd = int(clamp(ceil(kExit), 0.0, float(count))).toVar();
+
+        If(kEnd.greaterThan(k), () => {
+            If(field.occupied(cell).greaterThan(0.5).or(skipEmpty.not()), () => {
+                Loop({
+                    start: k, end: kEnd, type: 'int', condition: '<', name: 'sampleIndex',
+                }, ({ sampleIndex }) => {
+                    textcoord.assign(first.add(delta.mul(float(sampleIndex))));
+
+                    body(() => {
+                        done.assign(true);
+                        Break();
+                    });
+                });
+            }).Else(() => {
+                if (emptyCell) {
+                    textcoord.assign(first.add(delta.mul(float(k))));
+                    emptyCell();
+                }
+            });
+
+            k.assign(kEnd);
+        });
+
+        If(done.or(k.greaterThanEqual(count)), () => {
+            Break();
+        });
+
+        If(kNext.x.lessThanEqual(kNext.y).and(kNext.x.lessThanEqual(kNext.z)), () => {
+            cell.x.addAssign(way.x);
+            kNext.x.addAssign(kDelta.x);
+        }).ElseIf(kNext.y.lessThanEqual(kNext.z), () => {
+            cell.y.addAssign(way.y);
+            kNext.y.addAssign(kDelta.y);
+        }).Else(() => {
+            cell.z.addAssign(way.z);
+            kNext.z.addAssign(kDelta.z);
+        });
+
+        If(min(cell.x, min(cell.y, cell.z)).lessThan(0.0)
+            .or(cell.x.greaterThanEqual(grid.x))
+            .or(cell.y.greaterThanEqual(grid.y))
+            .or(cell.z.greaterThanEqual(grid.z)), () => {
+            Break();
+        });
+    });
+}
+
 // WebGL's gl_FragCoord: bottom-up
 function fragCoordGL() {
     return vec2(screenCoordinate.x, screenSize.y.sub(screenCoordinate.y));
@@ -368,7 +458,7 @@ function createVolumeMarch(K3D, u, clip, opts) {
             .add(0.5)
             .sub(gridStart)
             .toVar();
-        const totalCount = max(min(int(length(gridSpan).mul(u.samples)), int(u.samples.mul(1.8))), int(1)).toVar();
+        const totalCount = max(sampleCountOf(u, gridSpan), int(1)).toVar();
         const delta = gridSpan.div(float(totalCount)).toVar();
         const tStep = ray.tmax.sub(tBox).div(float(totalCount)).toVar();
         // no jitter in the AO pass: a per-pixel noisy shell depth reads as micro-cliffs to GTAO
@@ -400,16 +490,17 @@ function createVolumeMarch(K3D, u, clip, opts) {
         const sampleCount = max(kMax.sub(kMin).add(1), int(0)).toVar();
         const textcoord = gridStart.add(delta.mul(float(kMin).sub(jitterOffset))).sub(delta).toVar();
         const step = length(delta).toVar();
+        // the highlight is weighed per sample: a chunked march keeps the weight `samples` gives
+        const lightStep = u.field
+            ? length(gridSpan).div(float(max(askedSampleCount(u, gridSpan), int(1)))).toVar()
+            : step;
         const prevAlpha = float(0.0).toVar();
         const found = TSL.bool(false).toVar();
         const shadow = float(0.0).toVar();
         const sliceCount = opts.shadow ? u.lightMapRenderTargetSize.div(u.lightMapSize.xy) : null;
 
-        Loop({
-            start: 0, end: sampleCount, type: 'int', condition: '<',
-        }, () => {
-            textcoord.addAssign(delta);
-
+        // one sample; stop() ends the march
+        const sampleAt = (stop) => {
             If(clip.isClipped(textcoord.sub(0.5)), () => {
                 Continue();
             });
@@ -463,7 +554,7 @@ function createVolumeMarch(K3D, u, clip, opts) {
                             const f0 = mix(vec3(0.04), baseColor, u.metalness).toVar();
                             const rough = max(u.roughness, 0.0525).toVar();
                             const lit = float(1.0).sub(shadow).toVar();
-                            const specularWeight = scaledPx.mul(0.01).div(step).mul(pxColor.a).mul(lit)
+                            const specularWeight = scaledPx.mul(0.01).div(lightStep).mul(pxColor.a).mul(lit)
                                 .toVar();
                             const viewDir = ray.direction.negate().toVar();
 
@@ -496,7 +587,7 @@ function createVolumeMarch(K3D, u, clip, opts) {
 
                             outDepth.assign(modelViewMatrix.mul(vec4(shellPos.sub(0.5), 1.0)).z);
                             found.assign(true);
-                            Break();
+                            stop();
                         });
 
                         prevAlpha.assign(value.a);
@@ -504,11 +595,29 @@ function createVolumeMarch(K3D, u, clip, opts) {
 
                     If(value.a.greaterThanEqual(0.99), () => {
                         value.a.assign(1.0);
-                        Break();
+                        stop();
                     });
                 });
             });
-        });
+        };
+
+        if (u.field) {
+            // cells without a chunk hold the fill value: skipped unless the window shows it
+            marchChunks(u.field, {
+                textcoord,
+                first: textcoord.add(delta).toVar(),
+                delta,
+                count: sampleCount,
+                skipEmpty: scaleToRange(u.field.nodes.empty, u.low, u.high).lessThanEqual(0.0).toVar(),
+            }, sampleAt);
+        } else {
+            Loop({
+                start: 0, end: sampleCount, type: 'int', condition: '<',
+            }, () => {
+                textcoord.addAssign(delta);
+                sampleAt(() => Break());
+            });
+        }
 
         return aoPass ? vec2(TSL.select(found, 1.0, 0.0), outDepth) : value;
     });
@@ -548,7 +657,7 @@ function createMIPMarch(K3D, u, clip, opts) {
         const span = ray.tmax.sub(max(0.0, ray.tmin));
         const textcoordStart = textcoordEnd.sub(span.mul(ray.direction).div(u.scale)).toVar();
         const delta = textcoordEnd.sub(textcoordStart).toVar();
-        const sampleCount = min(int(length(delta).mul(u.samples)), int(u.samples.mul(1.8))).toVar();
+        const sampleCount = sampleCountOf(u, delta).toVar();
 
         delta.divAssign(float(sampleCount));
 
@@ -590,11 +699,8 @@ function createMIPMarch(K3D, u, clip, opts) {
         const textcoord = textcoordStart.sub(delta).toVar();
         const maxTextcoord = vec3(textcoord).toVar();
 
-        Loop({
-            start: 0, end: sampleCount, type: 'int', condition: '<',
-        }, () => {
-            textcoord.addAssign(delta);
-
+        // one sample; stop() ends the march
+        const sampleAt = (stop) => {
             If(clip.isClipped(textcoord.sub(0.5)), () => {
                 Continue();
             });
@@ -607,9 +713,32 @@ function createMIPMarch(K3D, u, clip, opts) {
             });
 
             If(px.greaterThanEqual(u.high), () => {
-                Break();
+                stop();
             });
-        });
+        };
+
+        if (u.field) {
+            // a cell without a chunk holds the fill value throughout: one candidate for the maximum
+            marchChunks(u.field, {
+                textcoord,
+                first: textcoord.add(delta).toVar(),
+                delta,
+                count: sampleCount,
+                skipEmpty: TSL.bool(true).toVar(),
+            }, sampleAt, () => {
+                If(clip.isClipped(textcoord.sub(0.5)).not().and(u.field.nodes.empty.greaterThan(px)), () => {
+                    px.assign(u.field.nodes.empty);
+                    maxTextcoord.assign(textcoord);
+                });
+            });
+        } else {
+            Loop({
+                start: 0, end: sampleCount, type: 'int', condition: '<',
+            }, () => {
+                textcoord.addAssign(delta);
+                sampleAt(() => Break());
+            });
+        }
 
         const scaledPx = (opts.rgb ? px : scaleToRange(px, u.low, u.high)).toVar();
 
