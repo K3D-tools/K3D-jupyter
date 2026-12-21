@@ -1,4 +1,5 @@
 import inspect
+import json
 import os
 import shutil
 import sys
@@ -23,6 +24,84 @@ def pytest_addoption(parser):
         "--no-browser", action="store_true", default=False,
         help="skip every test that reaches for the browser, instead of starting one",
     )
+    parser.addoption(
+        "--shard", default=None, metavar="K/N",
+        help="run only the K-th of N consecutive slices of the suite",
+    )
+
+
+def _shard(config):
+    """--shard as (index from 0, count), or None when the whole suite runs."""
+    value = config.getoption("--shard")
+
+    if value is None:
+        return None
+
+    try:
+        index, count = (int(part) for part in value.split("/"))
+    except ValueError:
+        raise pytest.UsageError("--shard takes K/N, for example 2/4; got %r" % value) from None
+
+    if not 1 <= index <= count:
+        raise pytest.UsageError("--shard K/N needs 1 <= K <= N; got %r" % value)
+
+    return index - 1, count
+
+
+def _slice_files(files, count):
+    """Cut the files, in the order they run, into `count` consecutive slices of similar duration.
+
+    Consecutive, and whole files: tests lean on what the ones before them left in the browser
+    (see pytest_configure_node), so a slice is a stretch of the serial run that starts from a
+    fresh browser - never a different order. The weights are seconds from a CI run; a stale or
+    missing one costs balance, not correctness.
+    """
+    with open(os.path.join(current_dir, "shard_weights.json")) as source:
+        measured = json.load(source)
+
+    def weight(name):
+        default = 30 if name.startswith(("test_visual_", "test_functional_")) else 1
+        return measured.get(name, default)
+
+    total = sum(weight(name) for name in files)
+    slices, done = {}, 0
+
+    for name in files:
+        # the slice the middle of this file falls in: it never goes down, so slices stay whole
+        slices[name] = min(count - 1, int((done + weight(name) / 2) * count / total))
+        done += weight(name)
+
+    return slices
+
+
+def pytest_collection_modifyitems(config, items):
+    """--shard K/N: keep the K-th slice, deselect the rest."""
+    shard = _shard(config)
+
+    if shard is None:
+        return
+
+    index, count = shard
+
+    def name_of(item):
+        return os.path.basename(str(item.fspath))
+
+    slices = _slice_files(list(dict.fromkeys(name_of(item) for item in items)), count)
+    kept = [item for item in items if slices[name_of(item)] == index]
+    dropped = [item for item in items if slices[name_of(item)] != index]
+
+    config._k3d_shard_files = [name for name, where in slices.items() if where == index]
+    config.hook.pytest_deselected(items=dropped)
+    items[:] = kept
+
+
+def pytest_report_collectionfinish(config):
+    files = getattr(config, "_k3d_shard_files", None)
+
+    if files:
+        return "shard %s: %d files, %s .. %s" % (config.getoption("--shard"), len(files), files[0], files[-1])
+
+    return None
 
 
 def _accepting():
@@ -145,6 +224,9 @@ def pytest_configure(config):
     # rewrite them as fixtures, the first read builds the harness: PEP 562 lookup only fires for
     # names the module does not have, and _build_harness sets both, so it fires exactly once.
     inherited = pytest.__dict__.get("__getattr__")
+
+    # a malformed --shard stops the run here, before anything is collected
+    _shard(config)
 
     def __getattr__(name):
         if name in ("plot", "headless"):
