@@ -91,9 +91,9 @@ function createAODepthMaterial(material, config) {
 }
 
 // a material whose geometry the plain override cannot reproduce: K3D's own TSL materials
-// (ray marchers, billboards, ribbons) and anything still on GLSL
+// (ray marchers, billboards, ribbons)
 function isCustomShader(material) {
-    return Boolean(material && (material.isShaderMaterial || material.isMeshLineMaterial
+    return Boolean(material && (material.isMeshLineMaterial
         || (material.userData && material.userData.k3dCustomShader)));
 }
 

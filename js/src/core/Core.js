@@ -494,7 +494,6 @@ function K3D(provider, targetDOMNode, parameters) {
             cameraMode: cameraModes.trackball,
             manipulateMode: manipulate.manipulateModes.translate,
             voxelPaintColor: 0,
-            snapshotIncludeJs: true,
             menuVisibility: true,
             cameraAutoFit: true,
             gridAutoFit: true,

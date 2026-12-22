@@ -14,7 +14,7 @@ const rules = [
         type: 'asset/inline',
     },
     {
-        test: /\.(glsl|txt)$/,
+        test: /\.txt$/,
         type: 'asset/source',
     },
     {

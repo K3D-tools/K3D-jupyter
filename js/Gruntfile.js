@@ -21,7 +21,6 @@ module.exports = function (grunt) {
             webpack: {
                 files: [
                     'src/**/*.js',
-                    'src/**/*.glsl',
                     'src/**/*.css',
                 ],
                 tasks: ['webpack'],
@@ -44,11 +43,6 @@ module.exports = function (grunt) {
                     port: 9000,
                     base: './',
                 },
-            },
-        },
-        open: {
-            dev: {
-                path: 'http://localhost:9000/development.html',
             },
         },
         clean: {
