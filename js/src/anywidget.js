@@ -181,7 +181,7 @@ function saveChanges(model, key, value) {
         model.set(key, value);
         model.save_changes();
     } catch (e) {
-        console.log(e);
+        console.warn(e);
     } finally {
         model._k3dOwnChange -= 1;
     }
@@ -681,7 +681,7 @@ function renderPlot({ model, el }) {
                 view.K3DInstance.setCamera(model.get('camera'));
             }
         } catch (e) {
-            console.log(e);
+            console.error(e);
             return;
         }
 
@@ -882,7 +882,7 @@ function renderTFEditor({ model, el }) {
                 ownEdit = false;
             }));
         } catch (e) {
-            console.log(e);
+            console.error(e);
             return;
         }
 

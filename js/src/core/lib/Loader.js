@@ -12,7 +12,6 @@ const { error } = require('./Error');
  */
 function loader(K3D, data) {
     let objectProvider;
-    let startTime;
     const objectsPromieses = [];
     let K3DObjectPromise;
 
@@ -28,8 +27,6 @@ function loader(K3D, data) {
                 error('Loader Error', `Unsupported object type ${json.type}`);
                 return;
             }
-
-            startTime = new Date().getTime();
 
             const interpolated = timeSeries.interpolateTimeSeries(
                 json,
@@ -61,12 +58,6 @@ function loader(K3D, data) {
 
                         K3DObject.K3DIdentifier = json.id || (`K3DAutoIncrement_${objectNumber}`);
                         json.id = K3DObject.K3DIdentifier;
-
-                        console.log(
-                            `K3D: Object type "${json.type}" loaded in: `,
-                            (new Date().getTime() - startTime) / 1000,
-                            's',
-                        );
 
                         return { json, obj: K3DObject };
                     })

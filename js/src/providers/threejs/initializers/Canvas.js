@@ -234,8 +234,6 @@ module.exports = function (K3D) {
             }
 
             if (oldQualityFactor !== qualityFactor) {
-                console.log('qualityFactor', qualityFactor);
-
                 changeQuality(qualityFactor);
                 K3D.render();
                 intervals.fill(1000.0 / (1.5 * K3D.parameters.minimumFps));

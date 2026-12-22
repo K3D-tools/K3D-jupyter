@@ -25,7 +25,7 @@ function getSceneBoundingBox(K3D) {
                 } else if (object.boundingBox) {
                     objectBoundingBox = object.boundingBox.clone();
                 } else {
-                    console.log('Object without bbox');
+                    console.warn('K3D: object without a bounding box, left out of the scene bounds');
                     return;
                 }
 

@@ -9,9 +9,6 @@ function getScreenshot(K3D, scale, onlyCanvas) {
         const { clearColor } = K3D.parameters;
         const world = K3D.getWorld();
         let renderPromise;
-        let t;
-
-        t = new Date().getTime();
 
         // the output resolution is the plot's own size times screenshot_scale, and nothing else:
         // the canvas backing store would bring the adaptive quality factor with it, which Canvas.js
@@ -62,9 +59,6 @@ function getScreenshot(K3D, scale, onlyCanvas) {
 
         K3D.heavyOperationAsync = true;
         renderPromise.then((result) => {
-            console.log(`K3D: Screenshot [html]: ${(new Date().getTime() - t) / 1000}`, 's');
-            t = new Date().getTime();
-
             // a renderOffScreen rejection must reject the outer promise, or it never settles
             world.renderOffScreen(finalCanvas.width, finalCanvas.height).catch((e) => {
                 K3D.heavyOperationAsync = false;
@@ -75,9 +69,6 @@ function getScreenshot(K3D, scale, onlyCanvas) {
                 if (arrays === null) {
                     return;
                 }
-
-                console.log(`K3D: Screenshot [canvas]: ${(new Date().getTime() - t) / 1000}`, 's');
-                t = new Date().getTime();
 
                 // the arrays run top-down, like the canvas
                 arrays.forEach((array) => {

@@ -124,8 +124,7 @@ function CreateK3DAndLoadBinarySnapshot(data, targetDOMNode) {
                     ({ ...data.plot, standaloneGUI: true }),
                 );
             } catch (e) {
-                // Log and reject on error
-                console.log(e);
+                console.error(e);
                 return reject(e);
             }
             // Set the snapshot and camera, then resolve
