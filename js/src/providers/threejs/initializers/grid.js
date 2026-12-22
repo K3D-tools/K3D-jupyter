@@ -8,7 +8,6 @@ const { recalculateFrustum } = require('../helpers/Fn');
 
 // The grid, its tick labels and the axes helper, rebuilt from the scene's bounding box - which is
 // also what decides the camera's clipping range.
-let rebuildSceneDataPromises = null;
 
 function generateAxesHelper(K3D, axesHelper) {
     const promises = [];
@@ -139,13 +138,11 @@ function cleanup(grids, gridScene) {
 function rebuildSceneData(K3D, grids, axesHelper, force) {
     const that = this;
 
-    if (rebuildSceneDataPromises) {
-        return Promise.all(rebuildSceneDataPromises).then(() => rebuildSceneData.bind(that)(
-            K3D,
-            grids,
-            axesHelper,
-            force,
-        ));
+    // one rebuild at a time, per plot; a rebuild that failed does not hold up the next
+    if (grids.pending) {
+        const again = () => rebuildSceneData.call(that, K3D, grids, axesHelper, force);
+
+        return Promise.all(grids.pending).then(again, again);
     }
 
     const promises = [];
@@ -446,13 +443,16 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
     // the frustum clips the DOM labels, and it was computed with the previous far plane
     recalculateFrustum(this.camera);
 
-    rebuildSceneDataPromises = promises;
+    grids.pending = promises;
 
     return Promise.all(promises).then((v) => {
-        rebuildSceneDataPromises = null;
+        grids.pending = null;
         // the new labels are hidden until the grid says which of them show
         refreshGrid.call(this, K3D, grids);
         return v;
+    }, (error) => {
+        grids.pending = null;
+        throw error;
     });
 }
 

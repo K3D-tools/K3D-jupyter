@@ -494,28 +494,31 @@ module.exports = function (K3D) {
 
         // an unforced request arriving while a render is in flight is dropped - the caller gets
         // the frame already on its way. A forced one queues behind it instead, never in parallel.
-        if (renderingPromise === null) {
-            // clear the queue only while this link is still its tail: clearing it from an older
-            // link lets the next unforced request start a second render beside the one in flight
-            const link = scheduledRender().then(() => {
+        // clear the queue only while this link is still its tail: clearing it from an older
+        // link lets the next unforced request start a second render beside the one in flight.
+        // A render that threw clears it too, or the plot would never draw again.
+        const queue = (rendered) => {
+            const release = () => {
                 if (renderingPromise === link) {
                     renderingPromise = null;
                 }
+            };
+            const link = rendered.then(release, (failure) => {
+                release();
+                throw failure;
             });
 
             renderingPromise = link;
+        };
+
+        if (renderingPromise === null) {
+            queue(scheduledRender());
 
             return renderingPromise;
         }
 
         if (force) {
-            const link = renderingPromise.then(scheduledRender).then(() => {
-                if (renderingPromise === link) {
-                    renderingPromise = null;
-                }
-            });
-
-            renderingPromise = link;
+            queue(renderingPromise.then(scheduledRender, scheduledRender));
         }
 
         return renderingPromise;
