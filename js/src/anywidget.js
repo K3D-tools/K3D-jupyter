@@ -584,11 +584,18 @@ function renderPlot({ model, el }) {
                 if (view.renderPromises.length === 0) {
                     view.K3DInstance.refreshAfterObjectsChange(false, true);
                 } else {
-                    Promise.all(view.renderPromises).then((values) => {
+                    // allSettled: a failed load would otherwise hold every later render() back
+                    Promise.allSettled(view.renderPromises).then((values) => {
                         view.K3DInstance.refreshAfterObjectsChange(false, true);
 
                         if (values.length === view.renderPromises.length) {
                             view.renderPromises = [];
+                        }
+
+                        const failed = values.find((value) => value.status === 'rejected');
+
+                        if (failed) {
+                            throw failed.reason;
                         }
                     });
                 }
