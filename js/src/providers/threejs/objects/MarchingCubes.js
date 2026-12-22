@@ -5,6 +5,7 @@ const marchingCubesPolygonise = require('../../../core/lib/helpers/marchingCubes
 const yieldingLoop = require('../../../core/lib/helpers/yieldingLoop');
 const { isChunked, createChunkedField } = require('../../../core/lib/helpers/chunkedField');
 const { polygoniseCell, scratchFor, concat } = require('../../../core/lib/helpers/marchingCubesChunked');
+const marchingCubesCompute = require('../helpers/marchingCubesCompute');
 const {
     areAllChangesResolve, getSide, typedArrayToThree,
 } = require('../helpers/Fn');
@@ -15,6 +16,9 @@ const {
 } = require('../helpers/nodes');
 
 const { TSL } = THREE;
+
+// cells from which the GPU is asked first: below, the CPU kernel is done before the answer is back
+const settings = { gpuMinCells: 4e6 };
 
 function isAttribute(config) {
     const usable = config.attribute && config.attribute.data && config.attribute.data.length > 0
@@ -43,6 +47,8 @@ function isAttribute(config) {
  * @return {Object} 3D object ready to render
  */
 module.exports = {
+    settings,
+
     create(config, K3D) {
         config.visible = typeof (config.visible) !== 'undefined' ? config.visible : true;
         config.color = typeof (config.color) !== 'undefined' ? config.color : 255;
@@ -268,7 +274,26 @@ module.exports = {
                     () => finish(concat(parts)),
                 );
             } else {
-                yieldingLoop(length - 1, 5, marchLayer, () => finish(mesh.data.slice(0, mesh.length)));
+                const marchOnCPU = () => {
+                    yieldingLoop(length - 1, 5, marchLayer, () => finish(mesh.data.slice(0, mesh.length)));
+                };
+
+                if ((width - 1) * (height - 1) * (length - 1) < settings.gpuMinCells) {
+                    marchOnCPU();
+                } else {
+                    const world = K3D.getWorld();
+                    const dense = {
+                        data: scalarField, width, height, length, level, stepsX, stepsY, stepsZ,
+                    };
+
+                    // the backend is known only once the renderer is up
+                    world.ready.then(() => (marchingCubesCompute.supports(world.renderer, dense)
+                        ? marchingCubesCompute.polygonise(world.renderer, dense) : null)).catch((failure) => {
+                        console.warn('K3D.marching_cubes: the GPU kernel failed, the CPU one takes over.', failure);
+
+                        return null;
+                    }).then((positions) => (positions === null ? marchOnCPU() : finish(positions)));
+                }
             }
         });
     },
