@@ -500,7 +500,7 @@ module.exports = {
             obj.updateMatrixWorld();
 
             if (obj.transformControls) {
-                obj.transformControls.updateMatrixWorld();
+                obj.transformControls.getHelper().updateMatrixWorld();
             }
 
             resolvedChanges.model_matrix = null;

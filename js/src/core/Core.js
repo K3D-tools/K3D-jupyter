@@ -398,7 +398,7 @@ function K3D(provider, targetDOMNode, parameters) {
             // Deleting an object in manipulate mode would otherwise leave its gizmo in the scene.
             if (object.transformControls) {
                 object.transformControls.detach();
-                world.scene.remove(object.transformControls);
+                world.scene.remove(object.transformControls.getHelper());
                 object.transformControls.dispose();
                 delete object.transformControls;
             }

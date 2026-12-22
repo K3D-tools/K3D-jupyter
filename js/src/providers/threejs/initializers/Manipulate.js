@@ -1,4 +1,5 @@
 const THREE = require('three');
+const { TransformControls } = require('three/examples/jsm/controls/TransformControls.js');
 const { viewModes } = require('../../../core/lib/viewMode');
 
 /**
@@ -13,7 +14,7 @@ module.exports = function (K3D) {
         if (mode === viewModes.manipulate) {
             world.K3DObjects.children.forEach((obj) => {
                 if (!obj.transformControls && world.ObjectsListJson[obj.K3DIdentifier].model_matrix) {
-                    const control = new THREE.TransformControls(world.camera, world.renderer.domElement);
+                    const control = new TransformControls(world.camera, world.renderer.domElement);
 
                     control.addEventListener('change', () => {
                         world.render();
@@ -71,7 +72,8 @@ module.exports = function (K3D) {
                         }
                     });
                     control.setMode(K3D.parameters.manipulateMode);
-                    world.scene.add(control);
+                    // the control is not an object since three r169; its gizmo is
+                    world.scene.add(control.getHelper());
 
                     control.attach(obj);
                     obj.transformControls = control;
@@ -81,7 +83,7 @@ module.exports = function (K3D) {
             world.K3DObjects.children.forEach((obj) => {
                 if (obj.transformControls) {
                     obj.transformControls.detach();
-                    world.scene.remove(obj.transformControls);
+                    world.scene.remove(obj.transformControls.getHelper());
                     obj.transformControls.dispose();
                     delete obj.transformControls;
                 }
