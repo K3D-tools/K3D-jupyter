@@ -11,6 +11,10 @@ class PlotCameraMixin:
         self.send({"msg_type": "reset_camera", "factor": factor})
 
     def get_auto_grid(self) -> np.ndarray:
+        """Bounds of everything in the plot, as [xmin, xmax, ymin, ymax, zmin, zmax].
+
+        When no object has a bounding box, the plot's own `grid` is returned in that order.
+        """
         # a 2D overlay has no box; a scene of only those is as empty as no scene
         boxes = [b for b in (o.get_bounding_box() for o in self.objects) if b is not None]
 

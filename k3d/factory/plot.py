@@ -142,9 +142,8 @@ def plot(
         Rendering pipeline of the plot. Legal values are: 'simple' the classic rasteriser with a
         fixed light rig (default), 'advanced' image-based lighting from the environment map,
         physically based materials and ambient occlusion, 'cinematic' progressive path tracing
-        with global illumination. Requires WebGL2 with renderable float textures; when the browser
-        cannot run it, the switch fails with an error instead of falling back to another renderer.
-        Default is 'simple'.
+        with global illumination. 'cinematic' requires WebGPU; in a browser without it the switch
+        fails with an error instead of falling back to another renderer. Default is 'simple'.
     environment : str or array_like, optional
         The light environment of the advanced renderer. Legal values are: 'neutral' procedural
         achromatic gradient with a soft key light (default), 'studio' procedural gradient with two
@@ -155,7 +154,7 @@ def plot(
     environment_rotation : float, optional
         Rotation of the environment map around the scene's up axis, in radians. Default is 0.0.
     tone_mapping : str, optional
-        Tone curve applied by the advanced renderer. Legal values are: 'none' linear output
+        Tone curve applied to the finished frame, in every renderer. Legal values are: 'none' linear output
         (default), 'agx' AgX filmic curve, 'aces' ACES filmic curve. Default is 'none'.
     ao_radius : float, optional
         Occlusion radius of the advanced renderer's ambient occlusion, as a fraction of the

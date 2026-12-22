@@ -267,6 +267,11 @@ class PlotSnapshotMixin:
     def get_binary_snapshot(
             self, compression_level: int = 9, voxel_chunks: Optional[List[Any]] = None
     ) -> bytes:
+        """Serialise the plot - its objects, its settings and the k3d version - to bytes.
+
+        The result is zlib-compressed msgpack: what `get_snapshot` embeds in the HTML, what a
+        pickled plot stores, and what `load_binary_snapshot` reads back.
+        """
         import zlib
 
         import msgpack
@@ -280,6 +285,10 @@ class PlotSnapshotMixin:
         return zlib.compress(data, compression_level)
 
     def load_binary_snapshot(self, data: bytes) -> tuple:
+        """Apply the bytes of `get_binary_snapshot` to this plot: settings are set, objects added.
+
+        Returns the decoded snapshot and the list of voxel chunks it carried.
+        """
         import zlib
 
         import msgpack
@@ -299,6 +308,7 @@ class PlotSnapshotMixin:
     def get_binary_snapshot_objects(
             self, voxel_chunks: Optional[List[Any]] = None
     ) -> TypingDict[str, List[Any]]:
+        """The plot's objects, and the given voxel chunks, in their binary wire form."""
         if voxel_chunks is None:
             voxel_chunks = []
         snapshot = {"objects": [], "chunkList": []}
