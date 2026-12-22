@@ -9,7 +9,7 @@ const {
 } = require('three-mesh-bvh/src/workers/GenerateMeshBVHWorker.js');
 const bvhWorkerSource = require('../../../../core/lib/bvhWorkerSource');
 const { isWebGPU } = require('../../helpers/gpu');
-const seededRandom = require('./seededRandom');
+const createSeededRandom = require('./seededRandom');
 const createMedium = require('./medium');
 
 // how many tracer rounds between two sample-count readbacks
@@ -34,6 +34,7 @@ function blobWorkerClass(url) {
 module.exports = function createWebGPUBackend(renderer) {
     let tracer = null;
     let medium = null;
+    let seededRandom = null;
     // work the scene handover left in flight (the medium's majorant grid), or null
     let pending = null;
     let tracedScene = null;
@@ -267,6 +268,7 @@ module.exports = function createWebGPUBackend(renderer) {
             // K3D paces the rounds itself (back-pressure below) and composes the image itself
             tracer.adaptiveFrameBudget = false;
             tracer.renderToCanvas = false;
+            seededRandom = createSeededRandom();
             tracer.setRandom(seededRandom.random);
             medium = createMedium(tracer);
 
@@ -640,6 +642,8 @@ module.exports = function createWebGPUBackend(renderer) {
                 medium = null;
                 tracer.dispose();
                 tracer = null;
+                seededRandom.dispose();
+                seededRandom = null;
             }
 
             accumulation.dispose();
