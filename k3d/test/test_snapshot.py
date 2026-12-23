@@ -116,3 +116,13 @@ class TestPlotParams(unittest.TestCase):
 
         self.assertEqual(restored.background_color, 0x123456)
         self.assertEqual(len(restored.objects), 1)
+
+    def test_numeric_camera_animation_keys_round_trip(self):
+        animation = {0.0: CAMERA, 1.0: CAMERA}
+        source = plot(camera_animation=animation)
+
+        restored = plot()
+        restored.load_binary_snapshot(source.get_binary_snapshot())
+
+        self.assertEqual(restored.camera_animation, animation)
+        self.assertEqual(pickle.loads(pickle.dumps(source)).camera_animation, animation)

@@ -293,7 +293,7 @@ class PlotSnapshotMixin:
 
         import msgpack
 
-        data = msgpack.unpackb(zlib.decompress(data))
+        data = msgpack.unpackb(zlib.decompress(data), strict_map_key=False)
         self.voxel_chunks = []
         if "plot" in data:
             self.set_plot_params(data["plot"])
