@@ -635,9 +635,15 @@ def map_colors(
     else:
         attribute = (np.asarray(attribute, dtype=np.float64) - a_min) / span
 
+    # the renderer stretches the stop positions over the color range
+    positions = map_array[:, 0].astype(np.float64)
+    first, last = positions[0], positions[-1]
+    if last != first:
+        positions = (positions - first) / (last - first)
+
     red, green, blue = [
         np.array(
-            255 * np.interp(attribute, xp=map_array[:, 0], fp=map_array[:, i + 1]),
+            255 * np.interp(attribute, xp=positions, fp=map_array[:, i + 1]),
             dtype=np.int32,
         )
         for i in range(3)
