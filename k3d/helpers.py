@@ -520,17 +520,17 @@ def minmax(arr: np.ndarray) -> TypingList[float]:
 
 def check_attribute_color_range(
         attribute: Union[np.ndarray, TypingDict[str, np.ndarray]],
-        color_range: Union[TypingList[float], Tuple[float, ...]] = (),
+        color_range: Union[TypingList[float], Tuple[float, ...], TypingDict[Any, TypingList[float]]] = (),
         channels: bool = False,
-) -> TypingList[float]:
+) -> Union[TypingList[float], TypingDict[Any, TypingList[float]]]:
     """Return color range versus provided attribute.
 
     Parameters
     ----------
     attribute : list or dict (for timeseries)
         Array of numbers.
-    color_range : tuple, optional
-        Two numbers, by default ().
+    color_range : tuple or dict, optional
+        Two numbers, or a time series of them as a dict of keyframes, by default ().
     channels : bool, optional
         Whether a list means one attribute per channel, by default False. Only volume_slice
         takes several channels; everywhere else a list is one attribute written out by hand,
@@ -538,9 +538,16 @@ def check_attribute_color_range(
 
     Returns
     -------
-    tuple
-        Color range.
+    tuple or dict
+        Color range. A time series keeps its keys, and each keyframe is treated like a single
+        color range.
     """
+
+    if isinstance(color_range, dict) and color_range:
+        return {
+            t: check_attribute_color_range(attribute, frame, channels)
+            for t, frame in color_range.items()
+        }
 
     if color_range is None:
         color_range = []
@@ -624,6 +631,9 @@ def map_colors(
     ndarray
         Color mapping.
     """
+    if isinstance(color_range, dict) and color_range:
+        raise ValueError("map_colors needs one color_range, not a time series")
+
     a_min, a_max = check_attribute_color_range(attribute, color_range)
     map_array = np.asarray(color_map)
     map_array = map_array.reshape((map_array.size // 4, 4))
