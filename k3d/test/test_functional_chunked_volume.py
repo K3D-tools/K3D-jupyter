@@ -78,6 +78,20 @@ def test_marching_cubes_of_chunks_is_the_dense_surface(flat_shading):
     assert differing == 0
 
 
+@pytest.mark.parametrize("flat_shading", [True, False])
+@pytest.mark.parametrize("keep_empty", [True, False])
+def test_marching_cubes_of_a_field_with_nothing_in_it_is_an_empty_surface(flat_shading, keep_empty):
+    dense = np.zeros((16, 16, 16), np.float32)
+    differing, _ = _differing(
+        lambda: k3d.marching_cubes(dense, level=0.5, flat_shading=flat_shading),
+        lambda: k3d.marching_cubes(_chunks(dense, keep_empty), level=0.5, flat_shading=flat_shading),
+    )
+
+    assert differing == 0
+    # an object that failed to load draws nothing either, but is not in the scene
+    assert pytest.headless.browser.execute_script("return K3DInstance.getWorld().K3DObjects.children.length") == 1
+
+
 @pytest.mark.parametrize("interpolation", [0, 1])
 def test_a_slice_of_chunks_is_the_dense_slice(interpolation):
     kwargs = {"slice_x": 28, "slice_y": 24, "slice_z": 20, "color_range": [0, 16], "interpolation": interpolation}

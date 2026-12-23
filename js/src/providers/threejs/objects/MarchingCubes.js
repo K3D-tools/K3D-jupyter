@@ -176,7 +176,9 @@ module.exports = {
             }
 
             // the size of every cell along each axis; float64 so an even step is not rounded to float32
-            const steps = (spacings, count) => (isSpacings ? spacings.data : new Float64Array(count).fill(1.0 / count));
+            // no cells at all (count is -1) in a chunked field with nothing in it: an empty surface
+            const steps = (spacings, count) => (isSpacings
+                ? spacings.data : new Float64Array(Math.max(count, 0)).fill(1.0 / count));
             const stepsX = steps(spacingsX, width - 1);
             const stepsY = steps(spacingsY, height - 1);
             const stepsZ = steps(spacingsZ, length - 1);
