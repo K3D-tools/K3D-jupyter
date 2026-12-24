@@ -4,7 +4,7 @@ const THREE = require('three');
 const { mergeGeometries, mergeVertices } = require('three/examples/jsm/utils/BufferGeometryUtils');
 const streamLine = require('../../helpers/Streamline');
 const Fn = require('../../helpers/Fn');
-const buffer = require('../../../../core/lib/helpers/buffer');
+const { uniqueEdges, tubeGeometry } = require('../../helpers/LineData');
 const { createMediumOwner } = require('./medium');
 const colorMapHelper = require('../../../../core/lib/helpers/colorMap');
 const timeSeries = require('../../../../core/lib/timeSeries');
@@ -212,7 +212,8 @@ function buildPassthrough(sourceObj, json) {
     const group = new THREE.Group();
 
     sourceObj.traverse((obj) => {
-        if (!obj.isMesh || !obj.visible || !obj.material || obj.material.color === undefined) {
+        if (!obj.isMesh || !obj.visible || !obj.material || obj.material.color === undefined
+            || obj.geometry.attributes.position.count === 0) {
             return;
         }
 
@@ -258,9 +259,10 @@ function buildPassthrough(sourceObj, json) {
 function pointColors(json, count) {
     const tint = new THREE.Color(json.color !== undefined ? json.color : 0xffffff);
 
-    if (usesColorMap(json)) {
+    const attribute = usesColorMap(json) ? Fn.perItem(json, 'attribute', count, 'points') : null;
+
+    if (attribute !== null) {
         const sample = colorMapSampler(json.color_map.data, opacityFunctionOf(json));
-        const attribute = json.attribute.data;
         const colors = new Float32Array(count * 3);
 
         for (let i = 0; i < count; i++) {
@@ -274,27 +276,32 @@ function pointColors(json, count) {
         return colors;
     }
 
-    if (hasData(json.colors) && json.colors.data.length === count) {
-        return Fn.tintedColors(json.colors.data, tint);
-    }
+    const colors = Fn.perItem(json, 'colors', count, 'points');
 
-    return null;
+    return colors !== null ? Fn.tintedColors(colors, tint) : null;
 }
 
 // the tracer handles no instances and no point primitives: N points become one merged mesh
 function buildPoints(json) {
     const positions = json.positions.data;
-    const count = Math.floor(positions.length / 3);
+    const total = Math.floor(positions.length / 3);
+    // a point without a position has no place in the BVH
+    const drawn = [];
+
+    for (let i = 0; i < total; i++) {
+        if (Number.isFinite(positions[i * 3] + positions[i * 3 + 1] + positions[i * 3 + 2])) {
+            drawn.push(i);
+        }
+    }
+
+    const count = drawn.length;
 
     if (count === 0) {
         return null;
     }
 
-    const shader = (json.shader || '3d').toLowerCase() === '3dspecular'
-        ? '3d' : (json.shader || '3d').toLowerCase();
     const pointSize = typeof json.point_size !== 'undefined' ? json.point_size : 1.0;
-    const sizes = (hasData(json.point_sizes) && json.point_sizes.data.length === count)
-        ? json.point_sizes.data : null;
+    const sizes = Fn.perItem(json, 'point_sizes', total, 'points');
 
     // mesh_detail applies to every shader here - even a 'dot' point is real geometry
     const requested = typeof json.mesh_detail !== 'undefined' ? json.mesh_detail : 2;
@@ -325,18 +332,16 @@ function buildPoints(json) {
     const outPos = new Float32Array(count * vPerSphere * 3);
     const outNorm = new Float32Array(count * vPerSphere * 3);
     const outIndex = new Uint32Array(count * iPerSphere);
-    const colors = pointColors(json, count);
+    const colors = pointColors(json, total);
     const outColor = colors !== null ? new Float32Array(count * vPerSphere * 3) : null;
 
     for (let i = 0; i < count; i++) {
-        // per-point sizes are absolute world diameters for billboards but point_size
-        // multipliers for shader='mesh'; 'dot' has no world size, so point_size stands in
-        const radius = shader === 'mesh'
-            ? 0.5 * pointSize * (sizes !== null ? sizes[i] : 1.0)
-            : 0.5 * (sizes !== null ? sizes[i] : pointSize);
-        const px = positions[i * 3];
-        const py = positions[i * 3 + 1];
-        const pz = positions[i * 3 + 2];
+        const point = drawn[i];
+        // a size is a world diameter in every shader; 'dot' has none, so point_size stands in
+        const radius = 0.5 * (sizes !== null ? sizes[point] : pointSize);
+        const px = positions[point * 3];
+        const py = positions[point * 3 + 1];
+        const pz = positions[point * 3 + 2];
         const vOff = i * vPerSphere * 3;
 
         for (let j = 0; j < vPerSphere; j++) {
@@ -353,9 +358,9 @@ function buildPoints(json) {
             outNorm[vOff + j * 3 + 2] = nz;
 
             if (outColor !== null) {
-                outColor[vOff + j * 3] = colors[i * 3];
-                outColor[vOff + j * 3 + 1] = colors[i * 3 + 1];
-                outColor[vOff + j * 3 + 2] = colors[i * 3 + 2];
+                outColor[vOff + j * 3] = colors[point * 3];
+                outColor[vOff + j * 3 + 1] = colors[point * 3 + 1];
+                outColor[vOff + j * 3 + 2] = colors[point * 3 + 2];
             }
         }
 
@@ -403,7 +408,7 @@ function tubeMaterial(json, geometry) {
         side: THREE.DoubleSide,
     });
 
-    if (usesColorMap(json)) {
+    if (geometry.attributes.uv) {
         // Streamline already wrote the uv attribute - this only sets the map
         Fn.handleColorMap(geometry, json.color_map.data, json.color_range, null, material);
         material.map = normalizeTexture(material.map);
@@ -417,116 +422,15 @@ function tubeMaterial(json, geometry) {
     return material;
 }
 
-// one polyline with NaN row separators, which Streamline splits natively. 'thick' names a
-// full width while Streamline takes a radius (hence width/2); for 'simple', width = radius.
+// 'thick' names a full width while the tube takes a radius (hence width/2); for 'simple',
+// width = radius. NaN rows of a line split it, which Streamline does natively.
 function buildLine(json) {
-    const vertices = json.vertices.data;
-    const count = Math.floor(vertices.length / 3);
-
-    if (count < 2) {
-        return null;
-    }
-
+    const edges = json.type === 'Lines' ? uniqueEdges(json) : null;
     const width = typeof json.width !== 'undefined' ? json.width : 0.01;
     const radius = (json.shader || 'simple') === 'thick' ? width / 2.0 : width;
-    const radialSegments = json.radial_segments || 8;
-    const colorMapped = usesColorMap(json);
-    const verticesColors = (!colorMapped && hasData(json.colors)
-        && json.colors.data.length === count)
-        ? buffer.colorsToFloat32Array(json.colors.data) : null;
+    const geometry = tubeGeometry(json, edges, radius, json.radial_segments || 8, json.type.toLowerCase());
 
-    const geometry = streamLine(
-        vertices,
-        colorMapped ? json.attribute.data : null,
-        radius,
-        radialSegments,
-        new THREE.Color(json.color !== undefined ? json.color : 0xff00),
-        verticesColors,
-        colorMapped ? json.color_range : null,
-    );
-
-    return new THREE.Mesh(geometry, tubeMaterial(json, geometry));
-}
-
-// undirected, deduplicated edges from indices - the same contract LinesSimple/LinesMesh apply
-function uniqueEdges(json) {
-    const vertices = json.vertices.data;
-    const indices = Fn.guardIndices(json.indices.data, vertices, 'lines');
-    const jump = json.indices_type === 'segment' ? 2 : 3;
-    const vertexCount = Math.floor(vertices.length / 3);
-    const seen = new Set();
-    const edges = [];
-
-    function addEdge(a, b) {
-        const key = Math.min(a, b) * vertexCount + Math.max(a, b);
-
-        if (!seen.has(key)) {
-            seen.add(key);
-            edges.push(a, b);
-        }
-    }
-
-    for (let i = 0; i + jump <= indices.length; i += jump) {
-        if (jump === 2) {
-            addEdge(indices[i], indices[i + 1]);
-        } else {
-            addEdge(indices[i], indices[i + 1]);
-            addEdge(indices[i + 1], indices[i + 2]);
-            addEdge(indices[i + 2], indices[i]);
-        }
-    }
-
-    return edges;
-}
-
-function buildLines(json) {
-    const vertices = json.vertices.data;
-    const edges = uniqueEdges(json);
-
-    if (edges.length === 0) {
-        return null;
-    }
-
-    const width = typeof json.width !== 'undefined' ? json.width : 0.01;
-    const radius = (json.shader || 'simple') === 'thick' ? width / 2.0 : width;
-    const radialSegments = json.radial_segments || 8;
-    const colorMapped = usesColorMap(json);
-    const vertexCount = Math.floor(vertices.length / 3);
-    const sourceColors = (!colorMapped && hasData(json.colors)
-        && json.colors.data.length === vertexCount)
-        ? buffer.colorsToFloat32Array(json.colors.data) : null;
-    const color = new THREE.Color(json.color !== undefined ? json.color : 0xff00);
-    const geometries = [];
-
-    for (let e = 0; e < edges.length; e += 2) {
-        const a = edges[e];
-        const b = edges[e + 1];
-        const points = [
-            vertices[a * 3], vertices[a * 3 + 1], vertices[a * 3 + 2],
-            vertices[b * 3], vertices[b * 3 + 1], vertices[b * 3 + 2],
-        ];
-        const attributes = colorMapped
-            ? [json.attribute.data[a], json.attribute.data[b]] : null;
-        const verticesColors = sourceColors !== null
-            ? [
-                sourceColors[a * 3], sourceColors[a * 3 + 1], sourceColors[a * 3 + 2],
-                sourceColors[b * 3], sourceColors[b * 3 + 1], sourceColors[b * 3 + 2],
-            ] : null;
-
-        geometries.push(streamLine(
-            points,
-            attributes,
-            radius,
-            radialSegments,
-            color,
-            verticesColors,
-            colorMapped ? json.color_range : null,
-        ));
-    }
-
-    const geometry = mergeGeometries(geometries);
-
-    return new THREE.Mesh(geometry, tubeMaterial(json, geometry));
+    return geometry.index.count > 0 ? new THREE.Mesh(geometry, tubeMaterial(json, geometry)) : null;
 }
 
 // Shaft endpoints and colors are read back from the live MeshLine geometry, which avoids
@@ -614,11 +518,12 @@ function buildTextureText(sourceObj, camera) {
             metalness: 0.0,
         });
         const quad = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
-        const worldPosition = obj.getWorldPosition(new THREE.Vector3());
+        // the sprite's own reading of its matrix: the lengths of the first two columns
+        const columns = [0, 1].map((i) => new THREE.Vector3().setFromMatrixColumn(obj.matrixWorld, i).length());
 
-        quad.position.copy(worldPosition);
-        quad.scale.copy(obj.scale);
-        quad.lookAt(camera.position);
+        quad.position.setFromMatrixPosition(obj.matrixWorld);
+        quad.scale.set(columns[0], columns[1], 1.0);
+        camera.getWorldQuaternion(quad.quaternion);
         quad.updateMatrix();
         quad.updateMatrixWorld(true);
         quad.matrixAutoUpdate = false;
@@ -912,7 +817,7 @@ function buildProxyForObject(sourceObj, json, camera) {
     }
 
     if ((type === 'Line' || type === 'Lines') && json.shader !== 'mesh') {
-        const mesh = type === 'Line' ? buildLine(json) : buildLines(json);
+        const mesh = buildLine(json);
 
         return mesh !== null ? bakeWorldMatrix(mesh, sourceObj) : null;
     }
