@@ -39,7 +39,7 @@ EDITS = {
     ),
     "opacities": ({}, {"opacities": [0.2, 0.6, 1.0]}),
     "opacity": (MAPPED, {"opacity": 0.5}),
-    "shader_and_color": ({}, {"shader": "other", "color": 0x0000FF}),
+    "shader_and_positions": ({}, {"shader": "other", "positions": -POSITIONS}),
 }
 
 
@@ -50,9 +50,9 @@ def test_a_live_edit_draws_what_fresh_points_do(shader, edit):
     after = dict(after)
 
     if "shader" in after:
-        after["shader"] = {"3d": "flat", "mesh": "3d", "dot": "flat"}[shader]
+        after["shader"] = {"3d": "mesh", "mesh": "3d", "dot": "flat"}[shader]
 
-    if edit == "shader_and_color":
+    if edit == "shader_and_positions":
         # pixels to a world size
         after["point_size"] = 0.3
     elif shader == "dot":

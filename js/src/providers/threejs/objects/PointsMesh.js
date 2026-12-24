@@ -7,13 +7,13 @@ const {
 
 const { TSL } = THREE;
 
-// the sphere has a diameter of 1, so the scale of an instance is the size of its point
+// a size is a diameter, and the geometry already has the one it was built with
 function placeInstances(object, points) {
     const { positions, sizes, size } = points;
     const matrix = new THREE.Matrix4();
 
     for (let i = 0; i < points.count; i++) {
-        const s = sizes ? sizes[i] : size;
+        const s = (sizes ? sizes[i] : size) / object.userData.builtPointSize;
 
         matrix.makeScale(s, s, s).setPosition(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
         object.setMatrixAt(i, matrix);
@@ -41,7 +41,8 @@ module.exports = {
 
         const points = readPoints(config);
         const meshDetail = typeof (config.mesh_detail) !== 'undefined' ? config.mesh_detail : 2;
-        const geometry = new THREE.IcosahedronGeometry(0.5, meshDetail);
+        const builtPointSize = points.size || 1.0;
+        const geometry = new THREE.IcosahedronGeometry(builtPointSize * 0.5, meshDetail);
         const uniforms = colorMapUniforms(points);
 
         setColoring(geometry, points);
@@ -100,7 +101,7 @@ module.exports = {
         const object = new THREE.InstancedMesh(geometry, material, points.count);
         object.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         // the picking scales it by the instance
-        object.userData.builtPointSize = 1.0;
+        object.userData.builtPointSize = builtPointSize;
         object.k3dPoints = points;
 
         placeInstances(object, points);
