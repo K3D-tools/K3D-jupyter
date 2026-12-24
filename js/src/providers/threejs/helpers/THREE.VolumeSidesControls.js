@@ -186,6 +186,9 @@ module.exports = function (THREE) {
                     cameraTrackball.far = _this.object.far;
                     cameraTrackball.near = _this.object.near;
                     cameraTrackball.aspect = _this.object.aspect;
+                    // the renderer sets the depth convention on the camera it draws with only
+                    cameraTrackball.coordinateSystem = _this.object.coordinateSystem;
+                    cameraTrackball._reversedDepth = _this.object.reversedDepth;
                     cameraTrackball.updateProjectionMatrix();
 
                     _this.target.copy(trackBall.target);
