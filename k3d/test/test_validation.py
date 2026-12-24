@@ -117,3 +117,39 @@ def test_voxel_chunk_conversion_does_not_warn(recwarn):
 def test_voxel_chunk_negative_value_is_rejected():
     with pytest.raises(TraitError):
         k3d.voxel_chunk(np.array([[[-1, 2]]], dtype=np.int64), [0, 0, 0])
+
+
+TRIANGLE_STL = """solid part one
+ facet normal 0 0 1
+  outer loop
+   vertex 0 0 0
+   vertex 1 0 0
+   vertex 0 1 0
+  endloop
+ endfacet
+endsolid part one
+"""
+
+
+@pytest.mark.parametrize("text, vertices", [
+    (TRIANGLE_STL, 3),
+    (TRIANGLE_STL.replace("vertex ", "vertex   ").replace("facet normal ", "facet  normal\t"), 3),
+    (TRIANGLE_STL.replace("1 0 0", "1.0E+00   0.0E+00  0.0E+00"), 3),
+    (TRIANGLE_STL + TRIANGLE_STL.replace("part one", ""), 6),
+    (TRIANGLE_STL.replace("\n", "\r\n"), 3),
+], ids=["plain", "aligned", "exponents", "two_solids", "crlf"])
+def test_ascii_stl_as_other_programs_write_it(text, vertices):
+    from k3d.validation.stl import vertices_from_ascii
+
+    assert len(vertices_from_ascii(k3d.stl(text).text)) == vertices
+
+
+@pytest.mark.parametrize("text", [
+    "solid\nendsolid\n",
+    TRIANGLE_STL.replace("   vertex 0 1 0\n", ""),
+    TRIANGLE_STL.replace("vertex 1 0 0", "vertex100"),
+    TRIANGLE_STL + "facet",
+], ids=["no_facets", "two_vertices", "no_space", "trailing"])
+def test_what_is_not_ascii_stl_is_refused(text):
+    with pytest.raises(TraitError):
+        k3d.stl(text)
