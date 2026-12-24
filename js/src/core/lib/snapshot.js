@@ -48,6 +48,11 @@ if (typeof (sourceCode) === 'undefined') {
     }
 }
 
+// a script as it can stand inside <script>, where the HTML parser reads it first
+function inlineScript(code) {
+    return (code || '').replace(/<(?=\/script|!--[\s\S]*<script)/gi, '\\x3C');
+}
+
 function getHTMLSnapshot(K3D, compressionLevel) {
     K3D.heavyOperationSync = true;
 
@@ -78,7 +83,7 @@ function getHTMLSnapshot(K3D, compressionLevel) {
 
     filecontent = filecontent.split('[DATA]').join(data);
     filecontent = filecontent.split('[TIMESTAMP]').join(timestamp);
-    filecontent = filecontent.split('[ADDITIONAL]').join(K3D.parameters.additionalJsCode);
+    filecontent = filecontent.split('[ADDITIONAL]').join(inlineScript(K3D.parameters.additionalJsCode));
 
     return filecontent;
 }
