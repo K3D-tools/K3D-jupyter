@@ -6,6 +6,34 @@ from typing import List as TypingList
 import numpy as np
 
 _epsilon = 1e-6
+_MATRICES = ("parent_matrix", "custom_matrix", "model_matrix")
+
+
+def _as_matrix(value: Any) -> Any:
+    """A 4x4 float32 matrix, or a dict of them for a time series."""
+    if isinstance(value, dict) and value:
+        return {time: _as_matrix(frame) for time, frame in value.items()}
+    if isinstance(value, dict):
+        return np.identity(4, dtype=np.float32)
+    return np.array(value, dtype=np.float32).reshape((4, 4))
+
+
+def _matrix_at(matrix: Any, time: Any) -> np.ndarray:
+    """The matrix at a time, between keyframes blended linearly as the browser does."""
+    if not isinstance(matrix, dict):
+        return matrix
+    if time in matrix:
+        return matrix[time]
+
+    keys = sorted(matrix, key=float)
+    times = [float(key) for key in keys]
+    after = min(max(int(np.searchsorted(times, float(time))), 1), len(keys) - 1)
+    if after == 0:
+        return matrix[keys[0]]
+
+    low, high = times[after - 1], times[after]
+    part = min(max((float(time) - low) / (high - low), 0.0), 1.0)
+    return matrix[keys[after - 1]] * (1.0 - part) + matrix[keys[after]] * part
 
 
 def get_bounds_fit_matrix(
@@ -69,7 +97,7 @@ class Transform:
         scaling : list of float, optional
             Scaling coefficients [sx, sy, sz].
         custom_matrix : np.ndarray, optional
-            4x4 custom transformation matrix.
+            4x4 custom transformation matrix, or a dict of them for a time series.
         parent : Transform, optional
             Parent transform for hierarchy.
         """
@@ -82,8 +110,6 @@ class Transform:
         assert scaling is None or len(scaling) == 3
         self.scaling = scaling
         self.parent = parent
-        if parent is not None:
-            parent._add_child(self)
         self.drawables: TypingList[weakref.ref] = []
         self.children: TypingList[weakref.ref] = []
         self.parent_matrix = (
@@ -103,7 +129,7 @@ class Transform:
         # parameter canonicalization and some validation via reshaping
         if value is None:
             # Forbid None for critical transform fields that should always have valid values
-            if key in ["parent_matrix", "custom_matrix", "model_matrix"]:
+            if key in _MATRICES:
                 raise ValueError(
                     f"Cannot set {key} to None. These fields must have valid matrix values."
                 )
@@ -133,10 +159,16 @@ class Transform:
         elif key == "scaling":
             # Ensure scaling is a 3-element vector
             value = np.array(value, dtype=np.float32).reshape(3)
-        elif key in ["parent_matrix", "custom_matrix", "model_matrix"]:
+        elif key in _MATRICES:
             # Ensure all matrices are 4x4
-            value = np.array(value, dtype=np.float32).reshape((4, 4))
+            value = _as_matrix(value)
+        if key == "parent":
+            self._change_parent(value)
         super().__setattr__(key, value)
+        if is_set and key == "parent":
+            super().__setattr__(
+                "parent_matrix", np.identity(4, dtype=np.float32) if value is None else value.model_matrix
+            )
         if is_set and key != "model_matrix":
             self._recompute_matrix()
             self._notify_dependants()
@@ -212,17 +244,37 @@ class Transform:
         else:
             scaling_matrix = np.identity(4)
 
-        self.model_matrix = reduce(
-            np.dot,
-            [
-                self.parent_matrix,
-                translation_matrix,
-                rotation_matrix,
-                scaling_matrix,
-                fit_matrix,
-                self.custom_matrix,
-            ],
+        local = reduce(np.dot, [translation_matrix, rotation_matrix, scaling_matrix, fit_matrix])
+
+        def matrix_at(time):
+            return reduce(
+                np.dot, [_matrix_at(self.parent_matrix, time), local, _matrix_at(self.custom_matrix, time)]
+            )
+
+        # keyed by time value: "1" of one series and 1.0 of the other are the same moment
+        keys = {
+            float(key): key
+            for matrix in (self.parent_matrix, self.custom_matrix) if isinstance(matrix, dict)
+            for key in matrix
+        }
+
+        self.model_matrix = (
+            {keys[time]: matrix_at(keys[time]) for time in sorted(keys)} if keys else matrix_at(None)
         )
+
+    def _change_parent(self, parent: Optional["Transform"]) -> None:
+        """Move from the children of the current parent to those of the new one."""
+        above = parent
+        while above is not None:
+            if above is self:
+                raise ValueError("A Transform cannot be its own ancestor")
+            above = above.parent
+
+        current = getattr(self, "parent", None)
+        if current is not None:
+            current.children[:] = [ref for ref in current.children if ref() is not self]
+        if parent is not None:
+            parent._add_child(self)
 
     def _add_child(self, transform: "Transform") -> None:
         self.children.append(weakref.ref(transform))
@@ -290,8 +342,8 @@ def process_transform_arguments(drawable: Any, **kwargs: Any) -> Any:
             [gamme, rx, ry, rz] rotation vector (radians).
         scaling : array_like
             [sx, sy, sz] scaling coefficients.
-        model_matrix : ndarray
-            Matrix of numbers.
+        model_matrix : ndarray or dict
+            Matrix of numbers, or a dict of them for a time series.
             Must have four columns.
 
     Returns

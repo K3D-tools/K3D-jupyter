@@ -1,6 +1,7 @@
 import unittest
 
 import numpy as np
+import pytest
 
 import k3d
 
@@ -69,6 +70,66 @@ class TestTransform(unittest.TestCase):
             )
             ).all()
         )
+
+
+def test_a_new_parent_takes_over():
+    a, b = Transform(translation=[1, 0, 0]), Transform(translation=[5, 0, 0])
+    child = Transform(parent=a)
+    points = k3d.points([0, 0, 1])
+    child.add_drawable(points)
+
+    child.parent = b
+    assert points.model_matrix[0, 3] == 5
+    b.translation = [6, 0, 0]
+    assert points.model_matrix[0, 3] == 6
+    a.translation = [9, 0, 0]
+    assert points.model_matrix[0, 3] == 6 and a.children == []
+
+    child.parent = None
+    np.testing.assert_array_equal(points.model_matrix, np.eye(4))
+    b.translation = [7, 0, 0]
+    np.testing.assert_array_equal(points.model_matrix, np.eye(4))
+
+
+def test_a_transform_cannot_be_its_own_ancestor():
+    a = Transform()
+    b = Transform(parent=a)
+
+    with pytest.raises(ValueError, match="ancestor"):
+        a.parent = b
+    assert a.parent is None
+
+
+SERIES = {"0": np.eye(4), "1": np.diag([2, 2, 2, 1.0])}
+
+
+@pytest.mark.parametrize("make", [
+    lambda **kw: k3d.points([0, 0, 1], **kw),
+    lambda **kw: k3d.mesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]], **kw),
+    lambda **kw: k3d.voxels(np.ones((2, 2, 2), np.uint8), **kw),
+    lambda **kw: k3d.text("a", **kw),
+    lambda **kw: k3d.light(**kw),
+], ids=["points", "mesh", "voxels", "text", "light"])
+def test_factories_take_a_model_matrix_series(make):
+    series = make(model_matrix=SERIES, translation=[1, 2, 3]).model_matrix
+
+    assert list(series) == ["0", "1"]
+    for key, matrix in SERIES.items():
+        np.testing.assert_allclose(series[key], make(model_matrix=matrix, translation=[1, 2, 3]).model_matrix)
+
+
+def test_a_series_reaches_the_children():
+    parent = Transform(custom_matrix=SERIES)
+    child = Transform(translation=[1, 0, 0], parent=parent)
+    assert [m[0, 3] for m in child.model_matrix.values()] == [1, 2]
+
+    # a second series brings its own moments, the parent is blended at them
+    child.custom_matrix = {0.5: np.eye(4), 1.0: np.eye(4)}
+    assert {float(t): m[0, 3] for t, m in child.model_matrix.items()} == {0.0: 1.0, 0.5: 1.5, 1.0: 2.0}
+
+    parent.custom_matrix = np.eye(4)
+    child.custom_matrix = np.eye(4)
+    assert child.model_matrix.shape == (4, 4)
 
 
 if __name__ == "__main__":
