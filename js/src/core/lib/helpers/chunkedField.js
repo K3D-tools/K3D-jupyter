@@ -208,7 +208,11 @@ function volumeShape(config) {
         return [size[2], size[1], size[0]];
     }
 
-    return Array.isArray(config.volume) ? config.volume[0].shape : config.volume.shape;
+    // every keyframe of a series lies on the same grid
+    const volume = config.volume.timeSeries
+        ? config.volume[Object.keys(config.volume).find((key) => !Number.isNaN(parseFloat(key)))] : config.volume;
+
+    return Array.isArray(volume) ? volume[0].shape : volume.shape;
 }
 
 module.exports = {

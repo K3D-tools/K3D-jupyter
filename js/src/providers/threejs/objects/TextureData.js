@@ -1,12 +1,15 @@
 const THREE = require('three');
 const interactionsHelper = require('../helpers/Interactions');
-const colorMapHelper = require('../../../core/lib/helpers/colorMap');
 const { areAllChangesResolve } = require('../helpers/Fn');
 const { commonUpdate } = require('../helpers/Fn');
 const { typedArrayToThree } = require('../helpers/Fn');
 const {
     scaleToRange, colormapAt, filterableScalarData, uniform,
 } = require('../helpers/nodes');
+const { isNaNValue } = require('../helpers/volumeNodes');
+const {
+    hasData, isChanged, createColormap, updateColormap, replaceTextureData,
+} = require('../helpers/liveFields');
 
 const { TSL } = THREE;
 
@@ -22,21 +25,10 @@ module.exports = {
         return new Promise((resolve) => {
             const geometry = new THREE.PlaneGeometry(1, 1);
             const modelMatrix = new THREE.Matrix4();
-            const colorMap = (config.color_map && config.color_map.data) || null;
-            let opacityFunction = (config.opacity_function && config.opacity_function.data) || null;
-            const hasOpacityFunction = opacityFunction !== null && opacityFunction.length > 0;
+            const hasOpacityFunction = hasData(config.opacity_function);
             const colorRange = config.color_range;
 
             config.interpolation = typeof (config.interpolation) !== 'undefined' ? config.interpolation : true;
-
-            if (opacityFunction === null || opacityFunction.length === 0) {
-                opacityFunction = [colorMap[0], 1.0, colorMap[colorMap.length - 4], 1.0];
-
-                config.opacity_function = {
-                    data: opacityFunction,
-                    shape: [4],
-                };
-            }
 
             const texture = new THREE.DataTexture(
                 filterableScalarData(config.attribute.data),
@@ -60,16 +52,7 @@ module.exports = {
 
             texture.needsUpdate = true;
 
-            const canvas = colorMapHelper.createCanvasGradient(colorMap, 1024, 1, opacityFunction);
-            const colormap = new THREE.CanvasTexture(
-                canvas,
-                THREE.UVMapping,
-                THREE.ClampToEdgeWrapping,
-                THREE.ClampToEdgeWrapping,
-                THREE.NearestFilter,
-                THREE.NearestFilter,
-            );
-            colormap.needsUpdate = true;
+            const colormap = createColormap(config);
 
             const uniforms = {
                 low: uniform(colorRange[0]),
@@ -84,10 +67,13 @@ module.exports = {
             material.forceSinglePass = true;
 
             material.uniforms = uniforms;
-            material.colorNode = colormapAt(
-                uniforms.colormap,
-                scaleToRange(uniforms.map.sample(TSL.uv()).x, uniforms.low, uniforms.high),
-            );
+            material.colorNode = TSL.Fn(() => {
+                const value = uniforms.map.sample(TSL.uv()).x.toVar();
+                const color = colormapAt(uniforms.colormap, scaleToRange(value, uniforms.low, uniforms.high));
+
+                // a NaN is no data: transparent, so the alpha test drops it
+                return TSL.select(isNaNValue(value), TSL.vec4(0.0), color);
+            })();
             // the shader discarded at color.a <= 0.01, which is what alphaTest does here
             material.alphaTest = 0.01;
             material.userData.k3dCustomShader = true;
@@ -154,34 +140,11 @@ module.exports = {
             resolvedChanges.color_range = null;
         }
 
-        if ((typeof (changes.color_map) !== 'undefined' && !changes.color_map.timeSeries)
-            || (typeof (changes.opacity_function) !== 'undefined' && !changes.opacity_function.timeSeries)) {
-            if (!(changes.opacity_function && obj.material.transparent === false)) {
-                const canvas = colorMapHelper.createCanvasGradient(
-                    (changes.color_map && changes.color_map.data) || config.color_map.data,
-                    1024,
-                    1,
-                    (changes.opacity_function && changes.opacity_function.data) || config.opacity_function.data,
-                );
+        updateColormap(config, changes, resolvedChanges, obj.material.uniforms.colormap.value);
 
-                obj.material.uniforms.colormap.value.image = canvas;
-                obj.material.uniforms.colormap.value.needsUpdate = true;
-
-                resolvedChanges.color_map = null;
-                resolvedChanges.opacity_function = null;
-            }
-        }
-
-        if (typeof (changes.attribute) !== 'undefined' && !changes.attribute.timeSeries) {
-            if (obj.material.uniforms.map.value.image.data.constructor
-                    === filterableScalarData(changes.attribute.data).constructor
-                && obj.material.uniforms.map.value.image.width === changes.attribute.shape[1]
-                && obj.material.uniforms.map.value.image.height === changes.attribute.shape[0]) {
-                obj.material.uniforms.map.value.image.data = filterableScalarData(changes.attribute.data);
-                obj.material.uniforms.map.value.needsUpdate = true;
-
-                resolvedChanges.attribute = null;
-            }
+        if (isChanged(changes, 'attribute')
+            && replaceTextureData(obj.material.uniforms.map.value, changes.attribute)) {
+            resolvedChanges.attribute = null;
         }
 
         commonUpdate(config, changes, resolvedChanges, obj, K3D);

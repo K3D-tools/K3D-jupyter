@@ -1,6 +1,5 @@
 const THREE = require('three');
 const interactionsHelper = require('../helpers/Interactions');
-const colorMapHelper = require('../../../core/lib/helpers/colorMap');
 const { handleColorMap } = require('../helpers/Fn');
 const { areAllChangesResolve } = require('../helpers/Fn');
 const { currentValue } = require('../helpers/Fn');
@@ -11,6 +10,9 @@ const { scaleToColorRange } = require('../helpers/Fn');
 const { baseColor } = require('../helpers/Fn');
 const buffer = require('../../../core/lib/helpers/buffer');
 const { colormapAt, uniform } = require('../helpers/nodes');
+const {
+    hasData, isChanged, createColormap, updateColormap, refreshBounds,
+} = require('../helpers/liveFields');
 const { GlassMaterial } = require('../helpers/glass');
 
 const { TSL } = THREE;
@@ -40,6 +42,16 @@ const IMAGE_MAPS = [
  * @return {Object} 3D object ready to render
  */
 
+// [a, b, c, d] per plane, out of nested lists or of an array sent as {data, shape}
+function slicePlanesOf(value) {
+    if (!hasData(value)) {
+        return Array.isArray(value) ? value : [];
+    }
+
+    return Array.from({ length: Math.floor(value.data.length / 4) }, (v, i) => (
+        Array.from(value.data.slice(i * 4, i * 4 + 4))));
+}
+
 function getSlicePlanesUniform(slicePlanes, modelMatrix) {
     const planes = slicePlanes.slice(0, maximumSlicePlanes).map((p) => {
         const mathPlane = new THREE.Plane(new THREE.Vector3().fromArray(p), p[3]);
@@ -58,10 +70,6 @@ function getSlicePlanesUniform(slicePlanes, modelMatrix) {
     }
 
     return planes;
-}
-
-function hasData(field) {
-    return Boolean(field && field.data && field.data.length > 0);
 }
 
 // blending, depth write and alpha test; the mask threshold scales with opacity, which fades on top
@@ -152,23 +160,15 @@ function loadImageMaps(config) {
 }
 
 // next to image maps the colormap cannot use `map` and `uv`: it gets a sampler and attribute of its own
-function injectColorMap(material, geometry, colorMap, colorRange, values, opacityFunction) {
-    const canvas = colorMapHelper.createCanvasGradient(colorMap, 1024, 1, opacityFunction);
-    const texture = new THREE.CanvasTexture(
-        canvas,
-        THREE.UVMapping,
-        THREE.ClampToEdgeWrapping,
-        THREE.ClampToEdgeWrapping,
-        THREE.NearestFilter,
-        THREE.NearestFilter,
-    );
+function injectColorMap(material, geometry, config, values) {
+    const texture = createColormap(config);
+    const colorRange = config.color_range;
     const scaled = new Float32Array(values.length);
 
     for (let i = 0; i < values.length; i++) {
         scaled[i] = scaleToColorRange(values[i], colorRange[0], colorRange[1]);
     }
 
-    texture.needsUpdate = true;
     geometry.setAttribute('k3dColorMapValue', new THREE.BufferAttribute(scaled, 1));
 
     const colormap = TSL.texture(texture);
@@ -210,10 +210,10 @@ function vertexColors(config, count) {
 
 // The section outline: each triangle that straddles a plane becomes the segment where it crosses
 // it; the others collapse and are discarded. Planes are in the mesh's local space.
-function createSliceMaterial(config, modelMatrix) {
-    const planes = getSlicePlanesUniform(config.slice_planes, modelMatrix);
+function createSliceMaterial(config, slicePlanes, modelMatrix) {
+    const planes = getSlicePlanesUniform(slicePlanes, modelMatrix);
     const planesNode = TSL.uniformArray(planes, 'vec4');
-    const countNode = uniform(Math.min(config.slice_planes.length, maximumSlicePlanes), 'int');
+    const countNode = uniform(Math.min(slicePlanes.length, maximumSlicePlanes), 'int');
     const diffuse = uniform(new THREE.Color(config.color));
     const opacity = uniform(config.opacity);
     const visible = TSL.varyingProperty('float', 'vK3dSliceVisible');
@@ -287,6 +287,22 @@ function createSliceMaterial(config, modelMatrix) {
     };
 
     return material;
+}
+
+// one short of its geometry would lose the whole frame, not just this mesh
+function covers(values, count, trait, what) {
+    if (!values || values.length === 0) {
+        return false;
+    }
+
+    if (values.length < count) {
+        console.warn(`K3D: mesh ${trait} has ${values.length} values for ${count} ${what} `
+            + '- the mesh is shown without it');
+
+        return false;
+    }
+
+    return true;
 }
 
 function create(config, K3D) {
@@ -396,18 +412,17 @@ function create(config, K3D) {
         material.vertexColors = true;
     }
 
-    const vertexColorMapped = attribute && colorRange && colorMap && attribute.length > 0
-        && colorRange.length > 0 && colorMap.length > 0;
-    const triangleColorMapped = !vertexColorMapped
-        && triangleAttribute && colorRange && colorMap && triangleAttribute.length > 0
-        && colorRange.length > 0 && colorMap.length > 0;
+    const mapped = Boolean(colorRange && colorRange.length > 0 && colorMap && colorMap.length > 0);
+    const vertexColorMapped = mapped && covers(attribute, vertexCount, 'attribute', 'vertices');
+    const triangleColorMapped = !vertexColorMapped && mapped
+        && covers(triangleAttribute, Math.floor(indices.length / 3), 'triangles_attribute', 'triangles');
     let colorMapValues = null;
 
     if (vertexColorMapped) {
         colorMapValues = attribute;
     } else if (triangleColorMapped) {
         geometry = geometry.toNonIndexed();
-        colorMapValues = new Float32Array(triangleAttribute.length * 3);
+        colorMapValues = new Float32Array(geometry.attributes.position.count);
 
         for (let i = 0; i < colorMapValues.length; i++) {
             colorMapValues[i] = triangleAttribute[Math.floor(i / 3)];
@@ -416,9 +431,10 @@ function create(config, K3D) {
 
     if (colorMapValues !== null) {
         if (imageMaps) {
-            injectColorMap(material, geometry, colorMap, colorRange, colorMapValues, opacityFunction);
+            injectColorMap(material, geometry, config, colorMapValues);
         } else {
             handleColorMap(geometry, colorMap, colorRange, colorMapValues, material, opacityFunction);
+            material.map.userData.k3dAlpha = hasData(config.opacity_function);
             // handleColorMap whitens the base colour, which now multiplies the map
             material.color.set(config.color);
         }
@@ -450,10 +466,12 @@ function create(config, K3D) {
             geometry.computeVertexNormals();
         }
 
-        if (config.slice_planes && config.slice_planes.length > 0) {
-            if (config.slice_planes.length > maximumSlicePlanes) {
+        const slicePlanes = slicePlanesOf(config.slice_planes);
+
+        if (slicePlanes.length > 0) {
+            if (slicePlanes.length > maximumSlicePlanes) {
                 console.warn(`K3D: slice_planes is limited to ${maximumSlicePlanes} on a `
-                    + `mesh; the remaining ${config.slice_planes.length - maximumSlicePlanes} `
+                    + `mesh; the remaining ${slicePlanes.length - maximumSlicePlanes} `
                     + 'are not applied');
             }
 
@@ -465,8 +483,7 @@ function create(config, K3D) {
             }
 
             geometry = geometry.toNonIndexed();
-            geometry.computeBoundingSphere();
-            geometry.computeBoundingBox();
+            refreshBounds(geometry);
 
             const d = geometry.attributes.position.array;
 
@@ -499,7 +516,7 @@ function create(config, K3D) {
             geometry.setAttribute('next2', new THREE.BufferAttribute(next2, 3));
             geometry.setAttribute('position', new THREE.BufferAttribute(lines, 3));
 
-            const sliceMaterial = createSliceMaterial(config, modelMatrix);
+            const sliceMaterial = createSliceMaterial(config, slicePlanes, modelMatrix);
 
             if (K3D.parameters.depthPeels !== 0) {
                 K3D.peelMaterial(sliceMaterial);
@@ -508,8 +525,7 @@ function create(config, K3D) {
             object = new THREE.LineSegments(geometry, sliceMaterial);
             object.renderOrder = 10;
         } else {
-            geometry.computeBoundingSphere();
-            geometry.computeBoundingBox();
+            refreshBounds(geometry);
 
             object = new THREE.Mesh(geometry, material);
 
@@ -570,8 +586,7 @@ module.exports = {
                 obj.geometry.computeVertexNormals();
             }
 
-            obj.geometry.computeBoundingSphere();
-            obj.geometry.computeBoundingBox();
+            refreshBounds(obj.geometry);
 
             resolvedChanges.vertices = null;
         }
@@ -613,55 +628,30 @@ module.exports = {
                 }
             }
 
-            const colorMapChanged = typeof (changes.color_map) !== 'undefined' && !changes.color_map.timeSeries;
-            const opacityFunctionChanged = typeof (changes.opacity_function) !== 'undefined'
-                && !changes.opacity_function.timeSeries;
-
-            if (colorMapChanged || opacityFunctionChanged) {
-                if (opacityFunctionChanged && obj.material.transparent === false) {
-                    return false;
-                }
-
-                const canvas = colorMapHelper.createCanvasGradient(
-                    (changes.color_map && changes.color_map.data) || config.color_map.data,
-                    1024,
-                    1,
-                    (changes.opacity_function && changes.opacity_function.data)
-                        || (config.opacity_function && config.opacity_function.data),
-                );
-
-                obj.material.map.image = canvas;
-                obj.material.map.needsUpdate = true;
-                obj.material.needsUpdate = true;
-
-                resolvedChanges.color_map = null;
-                resolvedChanges.opacity_function = null;
+            // an image map is not a colormap, and the section outline has neither
+            if (obj.material.map && obj.material.map.isCanvasTexture) {
+                updateColormap(config, changes, resolvedChanges, obj.material.map);
             }
         }
 
-        if (typeof (changes.slice_planes) !== 'undefined' && !changes.slice_planes.timeSeries) {
-            if (changes.slice_planes.length === 0 && obj.material.uniforms) {
-                return false;
-            }
+        const slicePlanes = slicePlanesOf(currentValue(config, changes, 'slice_planes'));
 
-            if (changes.slice_planes.length !== 0 && !obj.material.uniforms) {
-                return false;
-            }
-
-            if (changes.slice_planes.length === 0 && !obj.material.uniforms) {
-                resolvedChanges.slice_planes = null;
-            } else {
-                obj.material.uniforms.slicePlanes.value = getSlicePlanesUniform(changes.slice_planes, obj.matrix);
-                obj.material.uniforms.slicePlanesCount.value = changes.slice_planes.length;
-
-                resolvedChanges.slice_planes = null;
-            }
+        // the outline has a material of its own
+        if ((slicePlanes.length > 0) !== Boolean(obj.material.uniforms)) {
+            return false;
         }
 
-        if (typeof (changes.model_matrix) !== 'undefined' && !changes.model_matrix.timeSeries) {
-            if (config.slice_planes.length !== 0) {
-                return false;
+        if (isChanged(changes, 'slice_planes')) {
+            if (slicePlanes.length > 0) {
+                obj.material.uniforms.slicePlanes.value = getSlicePlanesUniform(slicePlanes, obj.matrix);
+                obj.material.uniforms.slicePlanesCount.value = Math.min(slicePlanes.length, maximumSlicePlanes);
             }
+
+            resolvedChanges.slice_planes = null;
+        }
+
+        if (isChanged(changes, 'model_matrix') && slicePlanes.length > 0) {
+            return false;
         }
 
         if (typeof (changes.color) !== 'undefined' && !changes.color.timeSeries) {
