@@ -1,5 +1,5 @@
 const _ = require('../../lodash');
-const { getColorLegend } = require('../lib/colorMapLegend');
+const { getColorLegend, hasColorRange } = require('../lib/colorMapLegend');
 const objectsGUIProvider = require('../lib/objectsGUIprovider');
 
 /**
@@ -97,6 +97,10 @@ module.exports = function toolsApi(self, context) {
     };
 
     self.setColorMapLegend = function (v) {
+        if (v === -1) { // auto
+            v = Object.values(world.ObjectsListJson).find(hasColorRange) || v;
+        }
+
         const newValue = v.id || v;
 
         if (self.parameters.colorbarObjectId !== newValue) {

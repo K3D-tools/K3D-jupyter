@@ -1,7 +1,9 @@
 const THREE = require('three');
 const { viewModes } = require('../../../core/lib/viewMode');
 const { cameraModes } = require('../../../core/lib/cameraMode');
-const { cleanup, rebuildSceneData, refreshGrid } = require('./grid');
+const {
+    cleanup, rebuildSceneData, refreshGrid, followScene,
+} = require('./grid');
 const installLighting = require('./lighting');
 
 function getSceneBoundingBox(K3D) {
@@ -140,6 +142,15 @@ module.exports = {
         K3D.rebuildSceneData = rebuildSceneData.bind(this, K3D, grids, this.axesHelper);
         K3D.getSceneBoundingBox = getSceneBoundingBox.bind(this, K3D);
         K3D.refreshGrid = refreshGrid.bind(this, K3D, grids);
+
+        K3D.on(K3D.events.OBJECT_LOADED, () => {
+            if (self.sceneReach) {
+                self.sceneReach.stale = true;
+            }
+        });
+
+        // a screenshot draws without going through refreshGrid
+        K3D.on(K3D.events.BEFORE_RENDER, () => followScene(K3D, self));
 
         K3D.rebuildSceneData().then(() => {
             K3D.refreshGrid();

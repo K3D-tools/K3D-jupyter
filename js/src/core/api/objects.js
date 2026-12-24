@@ -1,6 +1,7 @@
 const loader = require('../lib/Loader');
 const objectsGUIProvider = require('../lib/objectsGUIprovider');
 const timeSeries = require('../lib/timeSeries');
+const { hasColorRange } = require('../lib/colorMapLegend');
 
 /**
  * Objects of the plot: loading, updating in place, removing.
@@ -199,9 +200,7 @@ module.exports = function objectsApi(self, context) {
                     world.ObjectsById[object.json.id] = object.obj;
                 }
 
-                if ((self.parameters.colorbarObjectId === -1
-                        && object.json.color_range
-                        && object.json.color_range.length === 2)
+                if ((self.parameters.colorbarObjectId === -1 && hasColorRange(object.json))
                     || self.parameters.colorbarObjectId === object.json.id) { // auto
                     self.setColorMapLegend(object.json);
                 }
@@ -281,9 +280,7 @@ module.exports = function objectsApi(self, context) {
                     world.ObjectsById[object.json.id] = object.obj;
                 }
 
-                if ((self.parameters.colorbarObjectId === -1
-                        && object.json.color_range
-                        && object.json.color_range.length === 2)
+                if ((self.parameters.colorbarObjectId === -1 && hasColorRange(object.json))
                     || self.parameters.colorbarObjectId === object.json.id) { // auto
                     self.setColorMapLegend(object.json);
                 }

@@ -1,6 +1,29 @@
 const mathHelper = require('./helpers/math');
 const colorMapHelper = require('./helpers/colorMap');
+const timeSeries = require('./timeSeries');
 const _ = require('../../lodash');
+
+// what the legend shows, at the given moment of a time series
+function legendSource(json, K3D) {
+    const {
+        id, volume, color_range: colorRange, color_map: colorMap,
+    } = json;
+
+    return {
+        volume,
+        ...timeSeries.interpolateTimeSeries(
+            { id, color_range: colorRange, color_map: colorMap },
+            K3D.parameters.time,
+            K3D.parameters.timeInterpolation,
+        ).json,
+    };
+}
+
+function hasColorRange(json) {
+    const range = json && json.color_range;
+
+    return Boolean(range) && (range.length === 2 || typeof (range.timeSeries) !== 'undefined');
+}
 
 // The number of decimals a step needs, taken from the step itself rather than from how it
 // happens to be spelled: below 1e-6 a number prints as '1e-7', which has no fraction part, and
@@ -10,16 +33,22 @@ function formatTick(value, step) {
         return value.toPrecision(4);
     }
 
-    const decimals = Math.ceil(-Math.log10(step));
+    let decimals = Math.max(Math.ceil(-Math.log10(step)), 0);
+
+    // a step of 0.25 needs one digit more than its magnitude says
+    for (let i = 0; i < 2 && Math.abs(step - step.toFixed(Math.min(decimals, 20))) > step * 1e-6; i++) {
+        decimals += 1;
+    }
 
     if (decimals > 6) {
         return value.toExponential(2);
     }
 
-    return value.toFixed(Math.min(Math.max(decimals, 0), 20));
+    return value.toFixed(Math.min(decimals, 20));
 }
 
-function getColorLegend(K3D, object) {
+function getColorLegend(K3D, json) {
+    const object = json !== null && typeof (json) === 'object' ? legendSource(json, K3D) : json;
     let line;
     let text;
     let textShadow;
@@ -42,6 +71,7 @@ function getColorLegend(K3D, object) {
         K3D.lastColorMap = {
             objectId: null,
             colorRange: [null, null],
+            reversed: false,
             colorMap: null,
         };
     }
@@ -74,6 +104,7 @@ function getColorLegend(K3D, object) {
     if (K3D.lastColorMap.objectId === object.id
         && K3D.lastColorMap.colorRange[0] === range[0]
         && K3D.lastColorMap.colorRange[1] === range[1]
+        && K3D.lastColorMap.reversed === reversed
         && _.isEqual(K3D.lastColorMap.colorMap, object.color_map.data)) {
         return;
     }
@@ -247,10 +278,12 @@ function getColorLegend(K3D, object) {
     K3D.lastColorMap = {
         objectId: object.id,
         colorRange: range,
+        reversed,
         colorMap: object.color_map.data,
     };
 }
 
 module.exports = {
     getColorLegend,
+    hasColorRange,
 };

@@ -436,12 +436,14 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
 
     const camDistance = (fullSceneDiameter / 2.0) / Math.sin(THREE.MathUtils.degToRad(K3D.parameters.cameraFov / 2.0));
 
-    this.camera.far = (camDistance + fullSceneDiameter / 2) * 5.0;
+    this.sceneReach = {
+        box: fullSceneBoundingBox,
+        far: (camDistance + fullSceneDiameter / 2) * 5.0,
+        stale: false,
+    };
     this.camera.near = fullSceneDiameter * 0.0001;
-    this.camera.updateProjectionMatrix();
-
-    // the frustum clips the DOM labels, and it was computed with the previous far plane
-    recalculateFrustum(this.camera);
+    // the frustum clips the DOM labels, and it was computed with the previous planes
+    setCameraFar(this);
 
     grids.pending = promises;
 
@@ -456,7 +458,39 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
     });
 }
 
+// far enough for the whole scene from where the camera is now
+function setCameraFar(world) {
+    const { box, far } = world.sceneReach;
+    const radius = box.getSize(new THREE.Vector3()).length() / 2;
+    const distance = box.getCenter(new THREE.Vector3()).distanceTo(world.camera.position);
+
+    world.camera.far = Math.max(far, (distance + radius) * 1.01);
+    world.camera.updateProjectionMatrix();
+    recalculateFrustum(world.camera);
+}
+
+// objects move and grow without the scene data being rebuilt, and the camera travels
+function followScene(K3D, world) {
+    const { sceneReach: reach, camera } = world;
+
+    if (!reach) {
+        return;
+    }
+
+    if (reach.stale) {
+        reach.box.union(K3D.getSceneBoundingBox() || reach.box);
+        reach.stale = false;
+    } else if (reach.camera && reach.camera.equals(camera.position)) {
+        return;
+    }
+
+    reach.camera = camera.position.clone();
+    setCameraFar(world);
+}
+
 function refreshGrid(K3D, grids) {
+    followScene(K3D, this);
+
     let currentCorner = '';
     const cameraDirection = new THREE.Vector3();
 
@@ -492,4 +526,5 @@ module.exports = {
     cleanup,
     rebuildSceneData,
     refreshGrid,
+    followScene,
 };

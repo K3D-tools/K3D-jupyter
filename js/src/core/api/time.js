@@ -87,6 +87,7 @@ module.exports = function timeApi(self, context) {
     self.setTime = function (time) {
         const timeSeriesInfo = timeSeries.getObjectsWithTimeSeriesAndMinMax(self);
 
+        self.requestedTime = time;
         self.parameters.time = Math.min(Math.max(time, timeSeriesInfo.min), timeSeriesInfo.max);
 
         const promises = timeSeriesInfo.objects.reduce((previousValue, obj) => {
@@ -101,7 +102,7 @@ module.exports = function timeApi(self, context) {
             };
             json.camera.timeSeries = true;
 
-            const newCamera = timeSeries.interpolateTimeSeries(json, time);
+            const newCamera = timeSeries.interpolateTimeSeries(json, time, self.parameters.timeInterpolation);
 
             world.setupCamera(newCamera.json.camera, null, true);
         }
