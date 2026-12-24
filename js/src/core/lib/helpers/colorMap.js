@@ -10,93 +10,109 @@ function toColor(val) {
     return Math.round((val * 255));
 }
 
+function toStops(data, dim, channels) {
+    const stops = [];
+
+    for (let i = 0; i < data.length; i += dim + channels) {
+        stops.push({ at: data[i], value: Array.from(data.slice(i + dim, i + dim + channels)) });
+    }
+
+    return stops.sort((a, b) => a.at - b.at);
+}
+
+/**
+ * Opacity stops on the axis of the colormap. They are documented to run from 0 to 1, whatever
+ * the colormap's own positions are; given on the colormap's axis (the default ramp, the editor)
+ * they stay, and any others are stretched over it.
+ */
+function alignOpacity(stops, min, max) {
+    const first = stops[0].at;
+    const last = stops[stops.length - 1].at;
+    const same = (a, b) => Math.abs(a - b) <= 1e-6 * Math.abs(max - min);
+    const inside = (first > min || same(first, min)) && (last < max || same(last, max));
+    let from = min;
+    let to = max;
+
+    if (same(first, min) && same(last, max)) {
+        return stops;
+    }
+
+    if (first >= 0.0 && last <= 1.0) {
+        from = 0.0;
+        to = 1.0;
+    } else if (!inside) {
+        from = first;
+        to = last;
+    }
+
+    if ((from === min && to === max) || from === to) {
+        return stops;
+    }
+
+    return stops.map(({ at, value }) => ({ at: min + ((at - from) / (to - from)) * (max - min), value }));
+}
+
+/**
+ * A colormap and an opacity function as one list of position, r, g, b, a. Stops sharing
+ * a position are a step: the position comes twice, with the values left and right of it.
+ */
 function mergeColorMapWithOpacity(colormap, opacity, dim) {
-    const merged = {};
-    let sortedKeys;
-    let i;
+    const colors = toStops(colormap, dim, 3);
 
-    function findNeighbors(key, property) {
-        const startKeyIndex = sortedKeys.indexOf(key);
-        let leftIndex = startKeyIndex;
-        let
-            rightIndex = startKeyIndex;
-
-        while (typeof (merged[sortedKeys[leftIndex]][property]) === 'undefined' && leftIndex > 0) {
-            leftIndex -= 1;
-        }
-
-        while (typeof (merged[sortedKeys[rightIndex]][property]) === 'undefined'
-        && rightIndex < sortedKeys.length - 1) {
-            rightIndex += 1;
-        }
-
-        return [sortedKeys[leftIndex], sortedKeys[rightIndex]];
+    if (colors.length === 0) {
+        return [];
     }
 
-    function interpolate(key, property) {
-        const neighbors = findNeighbors(key, property);
-        const t = (key - neighbors[0]) / (neighbors[1] - neighbors[0]);
-        let a;
-        let
-            b;
-
-        if (typeof (merged[neighbors[0]][property]) !== 'undefined') {
-            a = merged[neighbors[0]][property];
-        } else {
-            a = 0.0;
-        }
-
-        if (typeof (merged[neighbors[1]][property]) !== 'undefined') {
-            b = merged[neighbors[1]][property];
-        } else {
-            b = 1.0;
-        }
-
-        return a * (1 - t) + b * t;
-    }
-
-    for (i = 0; i < colormap.length; i += 3 + dim) {
-        merged[colormap[i]] = {
-            r: colormap[i + dim],
-            g: colormap[i + dim + 1],
-            b: colormap[i + dim + 2],
-        };
-    }
-
+    const min = colors[0].at;
+    const max = colors[colors.length - 1].at;
     // An empty array is truthy, and falling through leaves every stop without an alpha, which
     // interpolates into a 0 -> 1 ramp instead of staying opaque.
-    if (!opacity || opacity.length === 0) {
-        sortedKeys = Object.keys(merged).map(parseFloat).sort((a, b) => a - b);
-        opacity = [sortedKeys[0], 1.0, sortedKeys[sortedKeys.length - 1], 1.0];
+    const alphas = opacity && opacity.length > 0
+        ? alignOpacity(toStops(opacity, 1, 1), min, max)
+        : [{ at: min, value: [1.0] }, { at: max, value: [1.0] }];
+    const keys = Array.from(new Set(colors.concat(alphas).map(({ at }) => at))).sort((a, b) => a - b);
+
+    // what the stops hold at each key, left and right of it; 0 before the first stop, 1 past the last
+    function sample(stops) {
+        let next = 0;
+        let previous = { at: keys[0], value: stops[0].value.map(() => 0.0) };
+
+        return keys.map((key) => {
+            if (next < stops.length && stops[next].at === key) {
+                const left = stops[next].value;
+
+                while (next < stops.length && stops[next].at === key) {
+                    next += 1;
+                }
+
+                previous = { at: key, value: stops[next - 1].value };
+
+                return [left, previous.value];
+            }
+
+            const end = next < stops.length
+                ? stops[next] : { at: keys[keys.length - 1], value: stops[0].value.map(() => 1.0) };
+            const t = (key - previous.at) / (end.at - previous.at);
+            const value = previous.value.map((v, i) => v * (1 - t) + end.value[i] * t);
+
+            previous = { at: key, value };
+
+            return [value, value];
+        });
     }
 
-    for (i = 0; i < opacity.length; i += 2) {
-        if (!merged[opacity[i]]) {
-            merged[opacity[i]] = {};
+    const color = sample(colors);
+    const alpha = sample(alphas);
+
+    return keys.reduce((merged, key, i) => {
+        merged.push(key, ...color[i][0], ...alpha[i][0]);
+
+        if (color[i][0] !== color[i][1] || alpha[i][0] !== alpha[i][1]) {
+            merged.push(key, ...color[i][1], ...alpha[i][1]);
         }
 
-        merged[opacity[i]].a = opacity[i + 1];
-    }
-
-    sortedKeys = Object.keys(merged).map(parseFloat).sort((a, b) => a - b);
-
-    sortedKeys.forEach((key) => {
-        if (typeof (merged[key].a) === 'undefined') {
-            merged[key].a = interpolate(key, 'a');
-        }
-
-        if (typeof (merged[key].r) === 'undefined') {
-            merged[key].r = interpolate(key, 'r');
-            merged[key].g = interpolate(key, 'g');
-            merged[key].b = interpolate(key, 'b');
-        }
-    });
-
-    return sortedKeys.reduce((prev, key) => prev.concat(
-        [
-            parseFloat(key), merged[key].r, merged[key].g, merged[key].b, merged[key].a,
-        ],
-    ), []);
+        return merged;
+    }, []);
 }
 
 function createSVGGradient(svg, id, colormap, opacity, horizontal, reversed) {
