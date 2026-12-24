@@ -83,19 +83,26 @@ module.exports = function (object, mesh, rollOverMesh, K3D) {
         }
     }
 
-    function onHoverAdd(intersect) {
-        const voxelCoordinate = getVoxelCoordinate(intersect, true);
+    // true only when the marker moved: every frame hovers again, and would ask for the next one
+    function onHover(intersect, outside) {
+        const voxelCoordinate = getVoxelCoordinate(intersect, outside);
 
         if (!voxelCoordinate) {
             return false;
         }
 
-        rollOverMesh.visible = true;
-        rollOverMesh.position.set(
+        const position = new THREE.Vector3(
             voxelCoordinate.x / object.voxelSize.width,
             voxelCoordinate.y / object.voxelSize.height,
             voxelCoordinate.z / object.voxelSize.length,
         );
+
+        if (rollOverMesh.visible && rollOverMesh.position.equals(position)) {
+            return false;
+        }
+
+        rollOverMesh.visible = true;
+        rollOverMesh.position.copy(position);
 
         return true;
     }
@@ -139,21 +146,17 @@ module.exports = function (object, mesh, rollOverMesh, K3D) {
         return true;
     }
 
-    function onHoverChange(intersect) {
-        const voxelCoordinate = getVoxelCoordinate(intersect, false);
+    function onHoverCallback(intersect) {
+        const moved = onHover(intersect, false);
 
-        if (!voxelCoordinate) {
-            return false;
+        if (moved) {
+            K3D.dispatch(K3D.events.OBJECT_HOVERED, {
+                coord: getVoxelCoordinate(intersect, false),
+                K3DIdentifier: object.K3DIdentifier,
+            });
         }
 
-        rollOverMesh.visible = true;
-        rollOverMesh.position.set(
-            voxelCoordinate.x / object.voxelSize.width,
-            voxelCoordinate.y / object.voxelSize.height,
-            voxelCoordinate.z / object.voxelSize.length,
-        );
-
-        return true;
+        return moved;
     }
 
     function onClickChange(intersect) {
@@ -229,10 +232,11 @@ module.exports = function (object, mesh, rollOverMesh, K3D) {
         onHover(intersect, viewMode) {
             switch (viewMode) {
                 case viewModes.add:
-                    return onHoverAdd(intersect);
+                    return onHover(intersect, true);
                 case viewModes.change:
+                    return onHover(intersect, false);
                 case viewModes.callback:
-                    return onHoverChange(intersect);
+                    return onHoverCallback(intersect);
                 default:
                     return false;
             }
