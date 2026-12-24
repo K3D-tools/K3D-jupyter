@@ -250,6 +250,11 @@ function uniformsContract(u, extra) {
     return Object.assign(contract, extra || {});
 }
 
+// by its bits: shader compilers may assume there is no NaN and fold value != value away
+function isNaNValue(value) {
+    return TSL.floatBitsToUint(value).bitAnd(TSL.uint(0x7fffffff)).greaterThan(TSL.uint(0x7f800000));
+}
+
 function sampleScalar(u, pos, rgb) {
     const s = u.field ? u.field.sample(pos) : u.volume.sample(pos).level(0);
 
@@ -261,10 +266,17 @@ function maskOpacityAt(u, pos) {
     return u.maskOpacities.element(int(u.mask.sample(pos).level(0).r.mul(255.0).add(0.5)));
 }
 
+// a masked value fades towards zero, or towards the bottom of a window that reaches below it
+function fadeScalar(u, value, opacity, opts) {
+    const bottom = opts.rgb ? float(0.0) : min(0.0, min(u.low, u.high));
+
+    return mix(bottom, value, opacity);
+}
+
 function maskedScalar(u, pos, opts) {
     const v = sampleScalar(u, pos, opts.rgb);
 
-    return opts.mask ? v.mul(maskOpacityAt(u, pos)) : v;
+    return opts.mask ? fadeScalar(u, v, maskOpacityAt(u, pos), opts) : v;
 }
 
 // minus the gradient; zero on a saturated plateau, where normalize(0) would be NaN
@@ -545,7 +557,8 @@ function createVolumeMarch(K3D, u, clip, opts) {
 
                     if (!aoPass) {
                         If(pxColor.a.greaterThan(0.0), () => {
-                            const normal = volumeNormal(u, px.mul(maskOpacity), textcoord, opts).toVar();
+                            const shaded = opts.mask ? fadeScalar(u, px, maskOpacity, opts) : px;
+                            const normal = volumeNormal(u, shaded, textcoord, opts).toVar();
                             const irradiance = lights.ambient.add(envIrradianceAt(lights, normal));
                             const added = irradiance.mul(RECIPROCAL_PI).toVar();
                             const specular = vec3(0.0).toVar();
@@ -698,6 +711,8 @@ function createMIPMarch(K3D, u, clip, opts) {
 
         const textcoord = textcoordStart.sub(delta).toVar();
         const maxTextcoord = vec3(textcoord).toVar();
+        // the value past which nothing changes, whichever way round the range is given
+        const top = max(u.low, u.high).toVar();
 
         // one sample; stop() ends the march
         const sampleAt = (stop) => {
@@ -705,14 +720,16 @@ function createMIPMarch(K3D, u, clip, opts) {
                 Continue();
             });
 
-            const newPx = maskedScalar(u, textcoord, opts).toVar();
+            const maskOpacity = (opts.mask ? maskOpacityAt(u, textcoord) : float(1.0)).toVar();
+            const sampled = sampleScalar(u, textcoord, opts.rgb);
+            const newPx = (opts.mask ? fadeScalar(u, sampled, maskOpacity, opts) : sampled).toVar();
 
-            If(newPx.greaterThan(px), () => {
+            If(maskOpacity.greaterThan(0.0).and(newPx.greaterThan(px)), () => {
                 px.assign(newPx);
                 maxTextcoord.assign(textcoord);
             });
 
-            If(px.greaterThanEqual(u.high), () => {
+            If(px.greaterThanEqual(top), () => {
                 stop();
             });
         };
@@ -742,7 +759,8 @@ function createMIPMarch(K3D, u, clip, opts) {
 
         const scaledPx = (opts.rgb ? px : scaleToRange(px, u.low, u.high)).toVar();
 
-        If(scaledPx.greaterThan(0.0), () => {
+        // no sample at all leaves the start value, which a reversed range would map above 0
+        If(scaledPx.greaterThan(0.0).and(px.greaterThan(-3.4e+38)), () => {
             scaledPx.assign(min(scaledPx, 0.99));
 
             const ramp = u.colormap.sample(vec2(scaledPx, 0.5)).level(0);
@@ -943,4 +961,5 @@ module.exports = {
     createLightMapMaterial,
     marchMaterial,
     aoShellFragment,
+    isNaNValue,
 };
