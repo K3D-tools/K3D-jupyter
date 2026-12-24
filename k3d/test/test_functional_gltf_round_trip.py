@@ -5,8 +5,11 @@ to survive bit for bit, and colours to the 8-bit step: glTF stores them linear, 
 displayed value, and both directions convert.
 """
 
+from io import BytesIO
+
 import numpy as np
 import pytest
+from PIL import Image
 
 import k3d
 
@@ -17,11 +20,20 @@ INDICES = np.array([[0, 1, 2], [0, 2, 3]], np.uint32)
 
 
 def _round_trip():
-    pytest.headless.sync(hold_until_refreshed=True)
-    blob = pytest.headless.get_gltf()
-
     # K3D's own exports are already z up
-    return {obj.name: obj for obj in k3d.glb(blob, up="z")}
+    return {obj.name: obj for obj in _read_back()}
+
+
+def _read_back():
+    pytest.headless.sync(hold_until_refreshed=True)
+
+    return list(k3d.glb(pytest.headless.get_gltf(), up="z"))
+
+
+def _render():
+    pytest.headless.sync(hold_until_refreshed=True)
+
+    return np.asarray(Image.open(BytesIO(pytest.headless.get_screenshot(True))).convert("RGB")).astype(int)
 
 
 def test_geometry_colour_and_placement_come_back():
@@ -60,3 +72,61 @@ def test_material_values_come_back():
     assert material.metalness == pytest.approx(0.75)
     assert material.opacity == pytest.approx(0.5)
     assert material.side == "double"
+
+
+def test_a_colormapped_mesh_comes_back_looking_the_same():
+    prepare()
+
+    mesh = k3d.mesh(VERTICES, INDICES, attribute=[0, 0.2, 0.7, 1], color_range=[0, 1], side="double",
+                    color_map=k3d.matplotlib_color_maps.Viridis)
+    pytest.plot += mesh
+    exported = _render()
+    back = _read_back()
+    pytest.plot -= mesh
+
+    for obj in back:
+        pytest.plot += obj
+
+    assert np.abs(_render() - exported).max() < 8
+
+
+@pytest.mark.parametrize("coloured_by", ["color", "colors", "attribute", "opacities"])
+def test_points_drawn_as_meshes_come_back_in_their_colours(coloured_by):
+    prepare()
+
+    positions = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], np.float32)
+    looks = {
+        "color": ({"color": 0x336699}, {0x336699: 4}),
+        "colors": ({"colors": [0xFF0000, 0x00FF00, 0xFF0000, 0x808080]},
+                   {0xFF0000: 2, 0x00FF00: 1, 0x808080: 1}),
+        "attribute": ({"attribute": [0, 0, 1, 1], "color_range": [0, 1],
+                       "color_map": [0, 0, 0, 0, 1, 1, 1, 1]},
+                      {0x000000: 2, 0xFFFFFF: 2}),
+        "opacities": ({"color": 0x336699, "opacities": [1, 1, 0.5, 0.5]}, {0x336699: 4}),
+    }[coloured_by]
+    pytest.plot += k3d.points(positions, point_size=0.2, shader="mesh", **looks[0])
+
+    back = _read_back()
+    placed = np.array([np.asarray(obj.model_matrix)[:3, 3] for obj in back])
+    colours = [obj.color for obj in back]
+
+    assert {colour: colours.count(colour) for colour in set(colours)} == looks[1]
+    np.testing.assert_allclose(placed[np.lexsort(placed.T)], positions[np.lexsort(positions.T)], atol=1e-6)
+
+    if coloured_by == "opacities":
+        assert sorted(obj.opacity for obj in back) == pytest.approx([0.5, 0.5, 1, 1])
+
+
+def test_points_of_countless_colours_stay_a_file_one_can_open():
+    """Every colour costs a node and a material, so past a limit near colours share one."""
+    prepare()
+
+    rng = np.random.default_rng(0)
+    colors = rng.integers(0, 0xFFFFFF, 1000, dtype=np.uint32)
+    pytest.plot += k3d.points(rng.random((1000, 3), np.float32), point_size=0.01, shader="mesh",
+                              mesh_detail=0, colors=colors)
+
+    back = _read_back()
+
+    assert len(back) == 1000
+    assert 100 < len({obj.color for obj in back}) <= 256
