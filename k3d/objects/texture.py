@@ -63,6 +63,8 @@ class Texture(DrawableWithCallback):
         sync=True, **array_serialization_wrap("model_matrix")
     )
 
+    _color_range_sources = ("attribute",)
+
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 

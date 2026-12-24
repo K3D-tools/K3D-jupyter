@@ -1,5 +1,6 @@
 """Base classes and utilities for K3D objects."""
 
+import warnings
 from typing import Any as TypingAny
 from typing import Dict as TypingDict
 
@@ -7,7 +8,16 @@ import numpy as np
 from traitlets import Any, Bool, Dict, List, TraitError, Undefined, Unicode, Union, validate
 
 from .._widget import K3DModelWidget
-from ..helpers import Array, Int, array_serialization_wrap, callback_serialization_wrap, to_json
+from ..helpers import (
+    Array,
+    Int,
+    array_serialization_wrap,
+    callback_serialization_wrap,
+    check_attribute_color_range,
+    rgb_volume_channels,
+    to_json,
+    to_plain,
+)
 
 EPSILON = np.finfo(np.float32).eps
 
@@ -52,6 +62,9 @@ class TimeSeries(Union):
     The dict comes first. Union takes the first branch that validates, and Array() validates a
     dict by coercing it into a 0-d object array - after which the value is neither a keyframe
     dictionary nor usable data, and get_time_series_times() sees nothing to animate.
+
+    A keyframe is held to everything a plain value is: the trait itself, and the @validate method
+    of the class, which is called once per keyframe and never sees the dict.
     """
 
     def __init__(self, trait):
@@ -70,6 +83,40 @@ class TimeSeries(Union):
                 return value
 
         return super().default(obj)
+
+    def validate(self, obj, value):
+        if not isinstance(value, dict):
+            return super().validate(obj, value)
+
+        if not value:
+            # no keyframes is no data, which an array or a list can say and a number cannot
+            try:
+                return super().validate(obj, [])
+            except TraitError:
+                raise TraitError("%s: a time series needs at least one keyframe" % self.name) from None
+
+        for key in value:
+            try:
+                float(key)
+            except (TypeError, ValueError):
+                raise TraitError("%s: a time series is keyed by time, not by %r" % (self.name, key)) from None
+
+        error = None
+
+        with obj.cross_validation_lock:
+            for trait in self.trait_types[:len(self.value_traits)]:
+                try:
+                    return trait._validate(obj, value)
+                except TraitError as e:
+                    error = e
+
+        raise error
+
+    def _cross_validate(self, obj, value):
+        if isinstance(value, dict):
+            return {key: super(TimeSeries, self)._cross_validate(obj, frame) for key, frame in value.items()}
+
+        return super()._cross_validate(obj, value)
 
 
 class SingleOrList(Union):
@@ -101,12 +148,43 @@ class ListOrArray(List):
         """Validate the value, handling None by converting to empty list."""
         if value is None:
             return []
-        return super().validate(obj, value)
+        # numpy inside a list, a row of a 2D array included, has no form in JSON
+        return super().validate(obj, to_plain(value))
 
     def validate_elements(self, obj, value):
         if self._empty_ok and len(value) == 0:
             return list(value)
         return super().validate_elements(obj, value)
+
+
+def volume_dtype(value, rgb=True):
+    """Hold one volume to the dtypes the 3D texture path accepts.
+
+    float16 is deliberate rather than an oversight: it halves the array in the Python heap, on
+    the wire and in VRAM, because typedArrayToThree maps Float16Array to THREE.HalfFloatType.
+    """
+    required = [np.float16, np.float32]
+    value = np.asarray(value)
+
+    if value.shape == (0,):
+        return value.astype(np.float32)
+
+    # colour per voxel is measured, and uint8 is how it is measured; casting it to float32
+    # would quadruple a photographic volume and add no precision that exists in the data
+    if rgb and rgb_volume_channels(value) and value.dtype == np.uint8:
+        return np.ascontiguousarray(value)
+
+    if value.dtype not in required:
+        warnings.warn("wrong dtype: %s (%s required)" % (value.dtype, required), stacklevel=3)
+
+        try:
+            return value.astype(np.float32)
+        except (TypeError, ValueError) as e:
+            raise TraitError("a volume must be numeric: %s" % e) from None
+
+    # a strided view (np.transpose) would be copied on every serialisation and defeat the
+    # headless fingerprint; one contiguous copy here, none later
+    return np.ascontiguousarray(value)
 
 
 class VoxelChunk(K3DModelWidget):
@@ -179,10 +257,40 @@ class Drawable(K3DModelWidget):
     def __getitem__(self, name):
         return getattr(self, name)
 
+    # traits a colormap reads; one set live fills in an empty color_range, as the factories do
+    _color_range_sources = ()
+    _color_range_channels = False
+    _constructed = False
+
     def __init__(self, **kwargs):
         self.id = id(self)
 
         super().__init__(**kwargs)
+
+        self._constructed = True
+
+    def notify_change(self, change):
+        if self._constructed and change["name"] in self._color_range_sources:
+            # before the data goes out, so the browser never holds an attribute without a range
+            self._complete_color_range(getattr(self, change["name"]))
+
+        super().notify_change(change)
+
+    def _complete_color_range(self, data):
+        if has_data(self.color_range) or not has_data(data) or rgb_volume_channels(data):
+            return
+
+        color_range = check_attribute_color_range(data, (), self._color_range_channels)
+
+        if not has_data(color_range):
+            return
+
+        if not has_data(self.color_map):
+            from ..colormaps.matplotlib_color_maps import Inferno
+
+            self.color_map = Inferno
+
+        self.color_range = color_range
 
     def _follow_color_sources(self, names, sources):
         """Colours left out keep following the sources: one set later turns them white."""
