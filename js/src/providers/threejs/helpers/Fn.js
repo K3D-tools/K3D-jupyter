@@ -442,6 +442,17 @@ module.exports = {
             .every((key) => typeof (resolvedChanges[key]) !== 'undefined');
     },
 
+    // a trait's value after `changes`; null while it is a time series not resolved to a frame
+    currentValue(config, changes, key) {
+        const isFrame = (value) => typeof (value) !== 'undefined' && value !== null && !value.timeSeries;
+
+        if (isFrame(changes[key])) {
+            return changes[key];
+        }
+
+        return isFrame(config[key]) ? config[key] : null;
+    },
+
     guardIndices(indices, vertices, what) {
         if (indices === null || vertices === null) {
             return indices;

@@ -3,6 +3,7 @@ const colorMapHelper = require('../../../core/lib/helpers/colorMap');
 const interactionsHelper = require('../helpers/Interactions');
 const { handleColorMap } = require('../helpers/Fn');
 const { areAllChangesResolve } = require('../helpers/Fn');
+const { currentValue } = require('../helpers/Fn');
 const { commonUpdate } = require('../helpers/Fn');
 const { scaleToColorRange } = require('../helpers/Fn');
 
@@ -147,8 +148,10 @@ module.exports = {
         }
 
         if (typeof (obj.geometry.attributes.uv) !== 'undefined') {
+            const colorRange = currentValue(config, changes, 'color_range');
+
             if (typeof (changes.color_range) !== 'undefined' && !changes.color_range.timeSeries) {
-                const attribute = (config.attribute && config.attribute.data) || null;
+                const { data: attribute } = currentValue(config, changes, 'attribute') || {};
                 const uv = obj.geometry.attributes.uv.array;
 
                 if (attribute && attribute.length === uv.length) {
@@ -165,15 +168,15 @@ module.exports = {
                 }
             }
 
-            if (typeof (changes.attribute) !== 'undefined' && !changes.attribute.timeSeries
+            if (typeof (changes.attribute) !== 'undefined' && !changes.attribute.timeSeries && colorRange
                 && changes.attribute.data.length === obj.geometry.attributes.uv.array.length) {
                 const uv = obj.geometry.attributes.uv.array;
 
                 for (let i = 0; i < uv.length; i++) {
                     uv[i] = scaleToColorRange(
                         changes.attribute.data[i],
-                        config.color_range[0],
-                        config.color_range[1],
+                        colorRange[0],
+                        colorRange[1],
                     );
                 }
                 obj.geometry.attributes.uv.needsUpdate = true;

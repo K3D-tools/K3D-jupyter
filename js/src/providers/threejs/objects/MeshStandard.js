@@ -3,6 +3,7 @@ const interactionsHelper = require('../helpers/Interactions');
 const colorMapHelper = require('../../../core/lib/helpers/colorMap');
 const { handleColorMap } = require('../helpers/Fn');
 const { areAllChangesResolve } = require('../helpers/Fn');
+const { currentValue } = require('../helpers/Fn');
 const { commonUpdate } = require('../helpers/Fn');
 const { getSide } = require('../helpers/Fn');
 const { guardIndices } = require('../helpers/Fn');
@@ -579,46 +580,37 @@ module.exports = {
         const injectedColorMap = Boolean(obj.material && obj.material.userData.k3dColorMap);
 
         if (!injectedColorMap && obj.geometry && typeof (obj.geometry.attributes.uv) !== 'undefined') {
-            if (typeof (changes.color_range) !== 'undefined' && !changes.color_range.timeSeries) {
-                data = obj.geometry.attributes.uv.array;
+            const colorRange = currentValue(config, changes, 'color_range');
+            const attribute = currentValue(config, changes, 'attribute');
+            const triangleAttribute = currentValue(config, changes, 'triangles_attribute');
+            const rangeChanged = typeof (changes.color_range) !== 'undefined' && !changes.color_range.timeSeries;
+            const attributeChanged = typeof (changes.attribute) !== 'undefined' && !changes.attribute.timeSeries;
+            const perVertex = hasData(attribute);
 
-                if (config.attribute.data.length > 0) {
+            data = obj.geometry.attributes.uv.array;
+
+            // anything else - an unresolved series, an attribute of another size - is a rebuild
+            if ((rangeChanged || attributeChanged) && colorRange && attribute && triangleAttribute
+                && (perVertex ? attribute.data.length === data.length : !attributeChanged)) {
+                if (perVertex || hasData(triangleAttribute)) {
                     for (i = 0; i < data.length; i++) {
                         data[i] = scaleToColorRange(
-                            config.attribute.data[i],
-                            config.color_range[0],
-                            config.color_range[1],
-                        );
-                    }
-                }
-
-                if (config.triangles_attribute.data.length > 0) {
-                    for (i = 0; i < data.length; i++) {
-                        data[i] = scaleToColorRange(
-                            config.triangles_attribute.data[Math.floor(i / 3)],
-                            config.color_range[0],
-                            config.color_range[1],
+                            perVertex ? attribute.data[i] : triangleAttribute.data[Math.floor(i / 3)],
+                            colorRange[0],
+                            colorRange[1],
                         );
                     }
                 }
 
                 obj.geometry.attributes.uv.needsUpdate = true;
-                resolvedChanges.color_range = null;
-            }
 
-            if (obj.geometry && typeof (changes.attribute) !== 'undefined' && !changes.attribute.timeSeries) {
-                data = obj.geometry.attributes.uv.array;
-
-                for (i = 0; i < data.length; i++) {
-                    data[i] = scaleToColorRange(
-                        changes.attribute.data[i],
-                        config.color_range[0],
-                        config.color_range[1],
-                    );
+                if (rangeChanged) {
+                    resolvedChanges.color_range = null;
                 }
 
-                obj.geometry.attributes.uv.needsUpdate = true;
-                resolvedChanges.attribute = null;
+                if (attributeChanged) {
+                    resolvedChanges.attribute = null;
+                }
             }
 
             const colorMapChanged = typeof (changes.color_map) !== 'undefined' && !changes.color_map.timeSeries;
