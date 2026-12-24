@@ -417,10 +417,23 @@ def screenshot_encoding(format: str = "png", quality: Optional[float] = None) ->
     return mime, quality
 
 
-def pack_colors(colors: Any) -> Tuple[Any, Optional[np.ndarray]]:
-    """Packed 0xRRGGBB and alpha (or None) of (N, 3|4) colours - floats 0..1 or ints 0..255."""
+def pack_colors(colors: Any) -> Tuple[Any, Any]:
+    """Packed 0xRRGGBB and alpha (or None) of (N, 3|4) colours - floats 0..1 or ints 0..255.
+
+    A dict of keyframes is packed frame by frame and gives a dict of alphas.
+    """
     if isinstance(colors, dict):
-        return colors, None
+        frames = {time: pack_colors(frame) for time, frame in colors.items()}
+        packed = {time: rgb for time, (rgb, _) in frames.items()}
+
+        if all(alpha is None for _, alpha in frames.values()):
+            return packed, None
+
+        # a frame without a fourth column is opaque
+        return packed, {
+            time: np.ones(len(rgb), np.float32) if alpha is None else alpha
+            for time, (rgb, alpha) in frames.items()
+        }
 
     array = np.asarray(colors)
 
