@@ -57,7 +57,6 @@ EDITS = {
     "slice_opacity": (_slice, {}, {"opacity": 0.5}),
     "slice_opacity_function": (_slice, {}, {"opacity_function": RAMP}),
     "slice_opacity_function_cleared": (_slice, {"opacity_function": RAMP}, {"opacity_function": NOTHING}),
-    "slice_out_of_the_first_bounds": (_slice, {"slice_z": 0}, {"slice_z": -1, "slice_x": 15}),
     "marching_cubes_opacity": (_cubes, {}, {"opacity": 0.4}),
     "marching_cubes_opacity_back": (_cubes, {"opacity": 0.4}, {"opacity": 1.0}),
     "marching_cubes_opacity_function": (_cubes, {}, {"opacity_function": RAMP}),
@@ -111,6 +110,26 @@ def test_a_slice_through_a_volume_series_takes_edits(key, value):
     setattr(obj, key, value)
 
     assert differing(capture(), fresh) == 0
+
+
+def _sphere(obj):
+    return pytest.headless.browser.execute_script(
+        "const s = K3DInstance.getObjectById(arguments[0]).geometry.boundingSphere;"
+        "return s.center.toArray().concat(s.radius);",
+        obj.id,
+    )
+
+
+def test_a_moved_slice_is_culled_by_where_it_is():
+    fresh = _slice(slice_z=14)
+    render(fresh)
+    want = _sphere(fresh)
+    obj = _slice(slice_z=1)
+    render(obj)
+    obj.slice_z = 14
+    capture()
+
+    assert np.allclose(_sphere(obj), want)
 
 
 def test_a_slice_follows_its_volume_series():
