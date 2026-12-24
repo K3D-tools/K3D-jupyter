@@ -1,7 +1,7 @@
 const THREE = require('three');
 const interactionsHelper = require('../helpers/Interactions');
 const { areAllChangesResolve } = require('../helpers/Fn');
-const { commonUpdate } = require('../helpers/Fn');
+const { applyModelMatrix, commonUpdate } = require('../helpers/Fn');
 const { typedArrayToThree } = require('../helpers/Fn');
 const {
     scaleToRange, colormapAt, filterableScalarData, uniform,
@@ -24,7 +24,6 @@ module.exports = {
     create(config, K3D) {
         return new Promise((resolve) => {
             const geometry = new THREE.PlaneGeometry(1, 1);
-            const modelMatrix = new THREE.Matrix4();
             const hasOpacityFunction = hasData(config.opacity_function);
             const colorRange = config.color_range;
 
@@ -113,9 +112,7 @@ module.exports = {
 
             interactionsHelper.init(config, object, K3D);
 
-            modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-            object.applyMatrix4(modelMatrix);
-            object.updateMatrixWorld();
+            applyModelMatrix(object, config.model_matrix);
 
             object.onRemove = function () {
                 object.material.uniforms.map.value.dispose();

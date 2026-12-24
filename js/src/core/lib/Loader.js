@@ -53,7 +53,12 @@ function loader(K3D, data) {
             if (!K3DObjectPromise) {
                 Object.assign(interpolated.json, changes);
 
-                K3DObjectPromise = objectProvider.create(interpolated.json, K3D)
+                const provider = objectProvider;
+
+                // in a promise: a create() that throws loses its own object, not the whole load
+                K3DObjectPromise = new Promise((resolve) => {
+                    resolve(provider.create(interpolated.json, K3D));
+                })
                     .then((K3DObject) => {
                         K3DObject.visible = interpolated.json.visible;
 

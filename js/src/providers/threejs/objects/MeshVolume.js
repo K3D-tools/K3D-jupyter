@@ -2,7 +2,7 @@ const THREE = require('three');
 const interactionsHelper = require('../helpers/Interactions');
 const { typedArrayToThree } = require('../helpers/Fn');
 const { areAllChangesResolve } = require('../helpers/Fn');
-const { commonUpdate } = require('../helpers/Fn');
+const { applyModelMatrix, commonUpdate } = require('../helpers/Fn');
 const { getSide } = require('../helpers/Fn');
 const { guardIndices } = require('../helpers/Fn');
 const {
@@ -26,7 +26,6 @@ module.exports = {
         config.color = typeof (config.color) !== 'undefined' ? config.color : 255;
         config.opacity = typeof (config.opacity) !== 'undefined' ? config.opacity : 1.0;
 
-        const modelMatrix = new THREE.Matrix4();
         const colorRange = config.color_range;
         const vertices = (config.vertices && config.vertices.data) || null;
         const indices = guardIndices((config.indices && config.indices.data) || null, vertices, 'mesh');
@@ -99,10 +98,7 @@ module.exports = {
 
         interactionsHelper.init(config, object, K3D);
 
-        modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-        object.applyMatrix4(modelMatrix);
-
-        object.updateMatrixWorld();
+        applyModelMatrix(object, config.model_matrix);
 
         object.onRemove = function () {
             const materialUniforms = object.material.uniforms;

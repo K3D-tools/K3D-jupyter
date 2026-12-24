@@ -2,6 +2,7 @@ const THREE = require('three');
 const _ = require('../../lodash');
 const { pow10ceil } = require('./helpers/math');
 const Float16Array = require('./helpers/float16Array');
+const { interpolateModelMatrix } = require('./helpers/modelMatrix');
 
 // custom_data is free-form metadata: a dict keyed by numbers there is the user's, not a time axis
 function isTimeSeries(property, value) {
@@ -108,35 +109,7 @@ function interpolate(a, b, f, property) {
     }
 
     if (property === 'model_matrix') {
-        const matrix = new THREE.Matrix4();
-        const translationA = new THREE.Vector3();
-        const rotationA = new THREE.Quaternion();
-        const scaleA = new THREE.Vector3();
-        const translationB = new THREE.Vector3();
-        const rotationB = new THREE.Quaternion();
-        const scaleB = new THREE.Vector3();
-
-        matrix.set.apply(matrix, a.data);
-        matrix.decompose(translationA, rotationA, scaleA);
-        matrix.set.apply(matrix, b.data);
-        matrix.decompose(translationB, rotationB, scaleB);
-
-        translationA.lerp(translationB, f);
-        rotationA.slerp(rotationB, f);
-        scaleA.lerp(scaleB, f);
-
-        matrix.compose(translationA, rotationA, scaleA);
-        const d = matrix.toArray();
-
-        return {
-            data: new Float32Array([
-                d[0], d[4], d[8], d[12],
-                d[1], d[5], d[9], d[13],
-                d[2], d[6], d[10], d[14],
-                d[3], d[7], d[11], d[15],
-            ]),
-            shape: a.shape,
-        };
+        return interpolateModelMatrix(a, b, f);
     }
 
     if (typeof (a) === 'string') {

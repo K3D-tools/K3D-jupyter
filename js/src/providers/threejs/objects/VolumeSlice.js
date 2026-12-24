@@ -6,7 +6,7 @@ const volumeChannels = require('../helpers/Fn').volumeChannels;
 const { isChunked, createVolumeFields } = require('../helpers/volumeField');
 const { volumeShape } = require('../../../core/lib/helpers/chunkedField');
 const areAllChangesResolve = require('../helpers/Fn').areAllChangesResolve;
-const { commonUpdate, currentValue } = require('../helpers/Fn');
+const { applyModelMatrix, commonUpdate, currentValue } = require('../helpers/Fn');
 const { isNaNValue } = require('../helpers/volumeNodes');
 const {
     hasData, isChanged, createColormap, updateColormap, replaceTextureData, refreshBounds,
@@ -243,7 +243,6 @@ module.exports = {
         config.opacity = typeof (config.opacity) !== 'undefined' ? config.opacity : 1.0;
         config.interpolation = typeof (config.interpolation) !== 'undefined' ? config.interpolation : 1;
 
-        const modelMatrix = new THREE.Matrix4();
         const geometry = new THREE.BufferGeometry();
         let mask = [];
         let maskColors = [];
@@ -324,10 +323,7 @@ module.exports = {
 
         const object = new THREE.Mesh(geometry, material);
 
-        modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-        object.applyMatrix4(modelMatrix);
-
-        object.updateMatrixWorld();
+        applyModelMatrix(object, config.model_matrix);
 
         interactionsHelper.init(config, object, K3D, interactionsVolumeSlice);
 

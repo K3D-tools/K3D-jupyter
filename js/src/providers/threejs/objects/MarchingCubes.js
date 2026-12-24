@@ -9,7 +9,7 @@ const marchingCubesCompute = require('../helpers/marchingCubesCompute');
 const {
     areAllChangesResolve, typedArrayToThree,
 } = require('../helpers/Fn');
-const { commonUpdate } = require('../helpers/Fn');
+const { applyModelMatrix, commonUpdate } = require('../helpers/Fn');
 const {
     scaleToRange, colormapAt, filterableScalarData, uniform, texture3D,
 } = require('../helpers/nodes');
@@ -119,7 +119,6 @@ module.exports = {
             const height = field ? field.size[1] : config.scalar_field.shape[1];
             const length = field ? field.size[2] : config.scalar_field.shape[0];
             const { level } = config;
-            const modelMatrix = new THREE.Matrix4();
             const MaterialConstructor = config.wireframe ? THREE.MeshBasicMaterial : THREE.MeshStandardMaterial;
             const colorRange = config.color_range;
             const colored = Boolean(isAttribute(config));
@@ -247,14 +246,9 @@ module.exports = {
 
                 interactionsHelper.init(config, object, K3D);
 
-                modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-
                 object.position.set(-0.5, -0.5, -0.5);
                 object.initialPosition = object.position.clone();
-                object.updateMatrix();
-
-                object.applyMatrix4(modelMatrix);
-                object.updateMatrixWorld();
+                applyModelMatrix(object, config.model_matrix);
 
                 object.onRemove = function () {
                     const uniforms = object.material.uniforms;

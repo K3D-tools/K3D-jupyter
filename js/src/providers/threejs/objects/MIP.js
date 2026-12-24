@@ -4,7 +4,7 @@ const { volumeChannels } = require('../helpers/Fn');
 const { isChunked, createVolumeFields } = require('../helpers/volumeField');
 const { volumeShape } = require('../../../core/lib/helpers/chunkedField');
 const { areAllChangesResolve } = require('../helpers/Fn');
-const { commonUpdate } = require('../helpers/Fn');
+const { applyModelMatrix, commonUpdate, modelMatrix } = require('../helpers/Fn');
 const { ensure256size } = require('../helpers/Fn');
 const { depthFromViewZ } = require('../helpers/nodes');
 const {
@@ -33,7 +33,6 @@ module.exports = {
 
         const randomMul = typeof (window.randomMul) !== 'undefined' ? window.randomMul : 255.0;
         const geometry = new THREE.BoxGeometry(1, 1, 1);
-        const modelMatrix = new THREE.Matrix4();
         const translation = new THREE.Vector3();
         const rotation = new THREE.Quaternion();
         const scale = new THREE.Vector3();
@@ -44,8 +43,7 @@ module.exports = {
         const { samples } = config;
         let jitterTexture;
 
-        modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-        modelMatrix.decompose(translation, rotation, scale);
+        modelMatrix(config.model_matrix).decompose(translation, rotation, scale);
 
         // a NaN of a chunked volume is no data: it must never be the maximum
         const [field] = createVolumeFields(config, { linear: config.interpolation, hole: 'lowest' }, K3D);
@@ -116,8 +114,7 @@ module.exports = {
         object.material = marchMaterial(color.march(), false);
         object.material.uniforms = uniformsContract(u);
         object.material.userData.k3dRgbVolume = isRgbVolume;
-        object.applyMatrix4(modelMatrix);
-        object.updateMatrixWorld();
+        applyModelMatrix(object, config.model_matrix);
 
         // with depth peeling the maximum is taken per segment between the layers, as a Volume
         // composites; drawn whole into every layer it was composited once per layer
@@ -160,10 +157,7 @@ module.exports = {
 
         // the march reads the box off these uniforms, and only create() ever filled them
         if (typeof (changes.model_matrix) !== 'undefined' && !changes.model_matrix.timeSeries) {
-            const matrix = new THREE.Matrix4();
-
-            matrix.set.apply(matrix, changes.model_matrix.data);
-            matrix.decompose(
+            modelMatrix(changes.model_matrix).decompose(
                 obj.material.uniforms.translation.value,
                 obj.material.uniforms.rotation.value,
                 obj.material.uniforms.scale.value,

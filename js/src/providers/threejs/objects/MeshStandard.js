@@ -3,7 +3,7 @@ const interactionsHelper = require('../helpers/Interactions');
 const { handleColorMap } = require('../helpers/Fn');
 const { areAllChangesResolve } = require('../helpers/Fn');
 const { currentValue } = require('../helpers/Fn');
-const { commonUpdate } = require('../helpers/Fn');
+const { applyModelMatrix, commonUpdate, modelMatrix } = require('../helpers/Fn');
 const { getSide } = require('../helpers/Fn');
 const { guardIndices } = require('../helpers/Fn');
 const { scaleToColorRange } = require('../helpers/Fn');
@@ -43,10 +43,10 @@ const IMAGE_MAPS = [
  * @return {Object} 3D object ready to render
  */
 
-function getSlicePlanesUniform(slicePlanes, modelMatrix) {
+function getSlicePlanesUniform(slicePlanes, matrix) {
     const planes = slicePlanes.slice(0, maximumSlicePlanes).map((p) => {
         const mathPlane = new THREE.Plane(new THREE.Vector3().fromArray(p), p[3]);
-        const localPlane = mathPlane.clone().applyMatrix4((new THREE.Matrix4()).copy(modelMatrix).invert());
+        const localPlane = mathPlane.clone().applyMatrix4(matrix.clone().invert());
 
         return new THREE.Vector4().set(
             localPlane.normal.x,
@@ -201,8 +201,8 @@ function vertexColors(config, count) {
 
 // The section outline: each triangle that straddles a plane becomes the segment where it crosses
 // it; the others collapse and are discarded. Planes are in the mesh's local space.
-function createSliceMaterial(config, slicePlanes, modelMatrix) {
-    const planes = getSlicePlanesUniform(slicePlanes, modelMatrix);
+function createSliceMaterial(config, slicePlanes, matrix) {
+    const planes = getSlicePlanesUniform(slicePlanes, matrix);
     const planesNode = TSL.uniformArray(planes, 'vec4');
     const countNode = uniform(Math.min(slicePlanes.length, maximumSlicePlanes), 'int');
     const diffuse = uniform(new THREE.Color(config.color));
@@ -313,7 +313,6 @@ function create(config, K3D) {
         ? config.occlusion_strength : 1.0;
     config.alpha_mode = config.alpha_mode || 'opaque';
 
-    const modelMatrix = new THREE.Matrix4();
     const transmissive = (config.transmission || 0) > 0;
     // transmission, ior and volume exist on the physical material only
     let MaterialConstructor = transmissive ? GlassMaterial.bind(null, K3D) : THREE.MeshStandardMaterial;
@@ -342,8 +341,6 @@ function create(config, K3D) {
     if (imageMapsGiven && uvs === null) {
         console.warn('K3D: mesh textures need uvs, one pair per vertex - the mesh is shown without them');
     }
-
-    modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
 
     geometry.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
     geometry.setIndex(new THREE.BufferAttribute(indices, 1));
@@ -507,7 +504,7 @@ function create(config, K3D) {
             geometry.setAttribute('next2', new THREE.BufferAttribute(next2, 3));
             geometry.setAttribute('position', new THREE.BufferAttribute(lines, 3));
 
-            const sliceMaterial = createSliceMaterial(config, slicePlanes, modelMatrix);
+            const sliceMaterial = createSliceMaterial(config, slicePlanes, modelMatrix(config.model_matrix));
 
             if (K3D.parameters.depthPeels !== 0) {
                 K3D.peelMaterial(sliceMaterial);
@@ -532,8 +529,7 @@ function create(config, K3D) {
 
         interactionsHelper.init(config, object, K3D);
 
-        object.applyMatrix4(modelMatrix);
-        object.updateMatrixWorld();
+        applyModelMatrix(object, config.model_matrix);
 
         return object;
     }

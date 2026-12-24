@@ -115,3 +115,25 @@ def test_a_large_image_does_not_land_on_the_small_one_set_after_it():
 
     np.testing.assert_array_equal(image, expected)
     assert objects == [1, 1]
+
+
+LOAD = """
+var good = K3DInstance.getWorld().ObjectsListJson[arguments[0]];
+var broken = Object.assign({}, good, { id: 987654, vertices: null });
+var after = Object.assign({}, good, { id: 987655 });
+
+return K3DInstance.load({ objects: [broken, after] }).then(function () {
+    var there = [987654, 987655].map(function (id) { return Boolean(K3DInstance.getObjectById(id)); });
+
+    K3DInstance.removeObject(987655);
+
+    return there;
+}, function (e) { return String(e); });
+"""
+
+
+def test_an_object_that_cannot_be_built_does_not_take_the_next_ones_with_it():
+    line = k3d.line([[0, 0, 0], [1, 1, 1]])
+    _shown(line)
+
+    assert pytest.headless.browser.execute_script(LOAD, line.id) == [False, True]
