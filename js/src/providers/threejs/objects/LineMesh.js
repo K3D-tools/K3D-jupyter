@@ -39,7 +39,6 @@ module.exports = {
         const colorRange = config.color_range;
         const colorMap = (config.color_map && config.color_map.data) || null;
         const attribute = (config.attribute && config.attribute.data) || null;
-        const modelMatrix = new THREE.Matrix4();
         const position = config.vertices.data;
 
         if (verticesColors && verticesColors.length === position.length / 3) {
@@ -67,12 +66,8 @@ module.exports = {
         geometry.computeBoundingSphere();
         geometry.computeBoundingBox();
 
-        modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-
         const object = new THREE.Mesh(geometry, material);
-        object.applyMatrix4(modelMatrix);
-
-        object.updateMatrixWorld();
+        Fn.applyModelMatrix(object, config.model_matrix);
 
         return Promise.resolve(object);
     },

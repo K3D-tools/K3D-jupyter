@@ -36,7 +36,6 @@ function create(config, K3D) {
     const colorRange = config.color_range;
     const colorMap = (config.color_map && config.color_map.data) || null;
     const attribute = (config.attribute && config.attribute.data) || null;
-    const modelMatrix = new THREE.Matrix4();
     const position = config.vertices.data;
 
     if (attribute && colorRange && colorMap && attribute.length > 0 && colorRange.length > 0 && colorMap.length > 0) {
@@ -76,10 +75,7 @@ function create(config, K3D) {
     object.userData.lastUVs = uvs;
     object.userData.lastColors = colors;
 
-    modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-    object.applyMatrix4(modelMatrix);
-
-    object.updateMatrixWorld();
+    Fn.applyModelMatrix(object, config.model_matrix);
 
     const resizelistenerId = K3D.on(K3D.events.RESIZED, () => {
         // update outlines

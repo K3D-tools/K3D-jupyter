@@ -32,7 +32,6 @@ module.exports = {
         const colorMap = (config.color_map && config.color_map.data) || null;
         const attribute = (config.attribute && config.attribute.data) || null;
         const object = new THREE.Line(geometry, material);
-        const modelMatrix = new THREE.Matrix4();
         const position = config.vertices.data;
 
         if (attribute && colorRange && colorMap && attribute.length > 0 && colorRange.length > 0
@@ -51,10 +50,7 @@ module.exports = {
 
         computeFiniteBounds(geometry);
 
-        modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-        object.applyMatrix4(modelMatrix);
-
-        object.updateMatrixWorld();
+        Fn.applyModelMatrix(object, config.model_matrix);
 
         return Promise.resolve(object);
     },

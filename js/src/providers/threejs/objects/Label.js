@@ -1,7 +1,8 @@
 const THREE = require('three');
 let katex = require('katex');
-const { areAllChangesResolve } = require('../helpers/Fn');
+const Fn = require('../helpers/Fn');
 
+const { areAllChangesResolve } = Fn;
 katex = katex.default || katex;
 
 /**
@@ -29,7 +30,6 @@ module.exports = {
         config.visible = typeof (config.visible) !== 'undefined' ? config.visible : true;
         config.color = typeof (config.color) !== 'undefined' ? config.color : 0;
 
-        const modelMatrix = new THREE.Matrix4();
         const geometry = new THREE.BufferGeometry();
         const material = new THREE.MeshBasicMaterial({
             color: config.color,
@@ -76,12 +76,7 @@ module.exports = {
             domElements.push(domElement);
         }
 
-        if (config.model_matrix) {
-            modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-            object.applyMatrix4(modelMatrix);
-        }
-
-        object.updateMatrixWorld();
+        Fn.applyModelMatrix(object, config.model_matrix);
 
         object.frustumCulled = false;
 

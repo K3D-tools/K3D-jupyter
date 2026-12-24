@@ -28,7 +28,6 @@ module.exports = {
         config.head_size = config.head_size || 1.0;
         config.line_width = config.line_width || 0.01;
 
-        const modelMatrix = new THREE.Matrix4();
         const originColor = new THREE.Color(config.origin_color);
         const headColor = new THREE.Color(config.head_color);
         const vectors = config.vectors.data;
@@ -111,12 +110,7 @@ module.exports = {
         line = new THREE.Mesh(line.geometry, material);
         object.add(line);
 
-        if (config.model_matrix) {
-            modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-            object.applyMatrix4(modelMatrix);
-        }
-
-        object.updateMatrixWorld();
+        Fn.applyModelMatrix(object, config.model_matrix);
 
         const resizelistenerId = K3D.on(K3D.events.RESIZED, () => {
             line.material.uniforms.resolution.value.x = K3D.getWorld().width;

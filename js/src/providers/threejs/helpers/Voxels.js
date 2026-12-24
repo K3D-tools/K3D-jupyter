@@ -5,6 +5,7 @@ const yieldingLoop = require('../../../core/lib/helpers/yieldingLoop');
 const voxelMeshGenerator = require('../../../core/lib/helpers/voxelMeshGenerator');
 const interactionsVoxels = require('../interactions/Voxels');
 const buffer = require('../../../core/lib/helpers/buffer');
+const Fn = require('./Fn');
 
 // voxels along an edge whose chunks share one outline mesh: the span of one regular chunk
 const OUTLINE_CELL = 96;
@@ -278,7 +279,6 @@ module.exports = {
             config.outlines = typeof (config.outlines) !== 'undefined' ? config.outlines : true;
             config.outlines_color = typeof (config.outlines_color) !== 'undefined' ? config.outlines_color : 0;
 
-            const modelMatrix = new THREE.Matrix4().fromArray(config.model_matrix.data);
             colorMap = config.color_map.data || [16711680, 65280, 255, 16776960, 16711935, 65535];
             colorMap = colorsToFloat32Array(colorMap);
 
@@ -387,10 +387,7 @@ module.exports = {
             }, () => {
                 object.position.set(-0.5, -0.5, -0.5);
                 object.initialPosition = object.position.clone();
-                object.updateMatrix();
-
-                modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-                object.applyMatrix4(modelMatrix);
+                Fn.applyModelMatrix(object, config.model_matrix);
 
                 rollOverMesh.visible = false;
                 rollOverMesh.geometry.computeBoundingSphere();

@@ -1,7 +1,8 @@
 const THREE = require('three');
 let katex = require('katex');
-const { areAllChangesResolve } = require('../helpers/Fn');
+const Fn = require('../helpers/Fn');
 
+const { areAllChangesResolve } = Fn;
 katex = katex.default || katex;
 
 /**
@@ -30,7 +31,6 @@ module.exports = {
         config.color = typeof (config.color) !== 'undefined' ? config.color : 0;
         config.text = typeof (config.text) !== 'undefined' ? config.text : '\\KaTeX';
 
-        const modelMatrix = new THREE.Matrix4();
         const { text } = config;
         const { color } = config;
         const referencePoint = config.reference_point || 'lb';
@@ -75,12 +75,7 @@ module.exports = {
             domElements.push(domElement);
         }
 
-        if (config.model_matrix) {
-            modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-            object.applyMatrix4(modelMatrix);
-        }
-
-        object.updateMatrixWorld();
+        Fn.applyModelMatrix(object, config.model_matrix);
 
         function render() {
             domElements.forEach((domElement, index) => {

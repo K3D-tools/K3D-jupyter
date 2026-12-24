@@ -1,6 +1,6 @@
 const THREE = require('three');
 const { RectAreaLightTexturesLib } = require('three/examples/jsm/lights/RectAreaLightTexturesLib.js');
-const { areAllChangesResolve } = require('../helpers/Fn');
+const { areAllChangesResolve, applyModelMatrix } = require('../helpers/Fn');
 
 // RectAreaLight shades through linearly transformed cosines, whose lookup tables three keeps
 // out of the core build: installed once, the first time an area light is made
@@ -74,13 +74,7 @@ function applyConfig(object, config) {
 
     light.visibleToCameraRays = Boolean(config.visible_to_camera);
 
-    object.matrix.identity();
-
-    if (config.model_matrix && config.model_matrix.data) {
-        object.matrix.set(...config.model_matrix.data);
-    }
-
-    object.matrix.decompose(object.position, object.quaternion, object.scale);
+    applyModelMatrix(object, config.model_matrix);
     object.updateMatrixWorld(true);
 }
 

@@ -79,7 +79,6 @@ module.exports = {
     create(config, K3D) {
         config.roughness = typeof (config.roughness) !== 'undefined' ? config.roughness : 0.4;
 
-        const modelMatrix = new THREE.Matrix4();
         const color = new THREE.Color(config.color);
         const positions = config.positions.data;
         const pointColors = (config.colors && config.colors.data) || null;
@@ -220,9 +219,7 @@ module.exports = {
         const pointsGeometry = new THREE.BufferGeometry();
         pointsGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
 
-        modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-        object.applyMatrix4(modelMatrix);
-        object.updateMatrixWorld();
+        Fn.applyModelMatrix(object, config.model_matrix);
 
         interactionsHelper.init(
             config,

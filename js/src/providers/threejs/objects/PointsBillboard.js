@@ -191,7 +191,6 @@ function litSphere(K3D, imp, roughness, metalness) {
  */
 module.exports = {
     create(config, K3D) {
-        const modelMatrix = new THREE.Matrix4();
         const color = new THREE.Color(config.color);
         const pointPositions = config.positions.data;
         const pointColors = (config.colors && config.colors.data) || null;
@@ -324,10 +323,7 @@ module.exports = {
             pointsIntersect.Intersect,
         );
 
-        modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-        object.applyMatrix4(modelMatrix);
-
-        object.updateMatrixWorld();
+        Fn.applyModelMatrix(object, config.model_matrix);
 
         return Promise.resolve(object);
     },
