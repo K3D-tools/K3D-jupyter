@@ -475,8 +475,8 @@ def download(url: str) -> str:
         request = Request(url, headers={"User-Agent": "K3D-jupyter", "Accept": "*/*"})
 
         try:
-            with urlopen(request) as response, open(basename, "wb") as output:
-                output.write(response.read())
+            with urlopen(request) as response:
+                content = response.read()
         except URLError as error:
             # an unverified retry is acceptable here: public data, never credentials
             if not isinstance(getattr(error, "reason", None), ssl.SSLCertVerificationError):
@@ -490,8 +490,12 @@ def download(url: str) -> str:
             unverified.check_hostname = False
             unverified.verify_mode = ssl.CERT_NONE
 
-            with urlopen(request, context=unverified) as response, open(basename, "wb") as output:
-                output.write(response.read())
+            with urlopen(request, context=unverified) as response:
+                content = response.read()
+
+        # opened only now: a file left by a failed read would pass for a finished download
+        with open(basename, "wb") as output:
+            output.write(content)
 
         logger.info(f"Downloaded file from {url} to {basename}")
     except Exception as e:
