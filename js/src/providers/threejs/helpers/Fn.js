@@ -138,7 +138,109 @@ function applyModelMatrix(object, field) {
     object.updateMatrixWorld();
 }
 
+/**
+ * The values of an array trait, null when there are none: an empty array counts as not given.
+ */
+function given(field) {
+    const data = field && (field.data || field);
+
+    return data && data.length > 0 ? data : null;
+}
+
+/**
+ * An array trait with one value per item. One of another length would make WebGPU drop the
+ * whole frame, other objects included, so it is named and left out.
+ */
+function perItem(config, key, count, what) {
+    const data = given(config[key]);
+
+    if (data !== null && data.length !== count) {
+        console.warn(`K3D.${what}: ${key} has ${data.length} values where ${count} are needed - drawing without it`);
+
+        return null;
+    }
+
+    return data;
+}
+
+/**
+ * Keeps an object with nothing in it - no points, no edges - out of the render. Drawing buffers
+ * of zero length invalidates the frame on WebGPU, and with it every other object.
+ */
+function skipWhenEmpty(object) {
+    const { index, attributes, instanceCount } = object.geometry;
+
+    if (attributes.position.count === 0 || (index && index.count === 0)
+        || instanceCount === 0 || object.count === 0) {
+        object.layers.disableAll();
+    }
+}
+
+/** Whether update() has a value for the trait, rather than the keyframes of a time series. */
+function hasChanged(changes, key) {
+    return typeof (changes[key]) !== 'undefined' && (changes[key] === null || !changes[key].timeSeries);
+}
+
+/** The json as it stands after `changes`: what create() would be given now. */
+function currentConfig(config, changes) {
+    const current = { ...config };
+
+    Object.keys(changes).forEach((key) => {
+        if (hasChanged(changes, key)) {
+            current[key] = changes[key];
+        }
+    });
+
+    return current;
+}
+
+/** Whether none of the traits is the raw keyframes of a time series. */
+function isResolved(config, keys) {
+    return keys.every((key) => !config[key] || !config[key].timeSeries);
+}
+
+/**
+ * One object type drawn by several shaders. The object remembers the one that built it, so a
+ * change of shader - alone, with other traits or in a time series - is always a rebuild.
+ * @param {Object} shaders the strategy of each shader
+ * @param {Function} nameOf the trait's value to a key of `shaders`
+ * @param {Function} normalize fills in the defaults of a json
+ */
+function byShader(shaders, nameOf, normalize) {
+    return {
+        create(config, K3D) {
+            normalize(config);
+
+            const name = nameOf(config.shader);
+
+            return shaders[name].create(config, K3D).then((object) => {
+                object.k3dShader = name;
+
+                return object;
+            });
+        },
+
+        update(config, changes, obj, K3D) {
+            const { shader, ...rest } = changes;
+
+            if (shader !== undefined
+                && (!hasChanged(changes, 'shader') || nameOf(shader) !== obj.k3dShader)) {
+                return false;
+            }
+
+            return shaders[obj.k3dShader].update(config, rest, obj, K3D);
+        },
+    };
+}
+
 module.exports = {
+    given,
+    isResolved,
+    byShader,
+    perItem,
+    skipWhenEmpty,
+    hasChanged,
+    currentConfig,
     modelMatrix,
     applyModelMatrix,
     scaleToColorRange,
@@ -210,14 +312,7 @@ module.exports = {
      * @return {Number}
      */
     baseColor(config, sources, fallback) {
-        const given = sources.some((key) => {
-            const value = config[key];
-
-            return Boolean(value && ((value.data && value.data.length > 0)
-                || (Array.isArray(value) && value.length > 0)));
-        });
-
-        return given ? 0xffffff : fallback;
+        return sources.some((key) => given(config[key]) !== null) ? 0xffffff : fallback;
     },
 
     /**
