@@ -2,6 +2,7 @@ const THREE = require('three');
 const BufferGeometryUtils = require('three/examples/jsm/utils/BufferGeometryUtils');
 const { areAllChangesResolve } = require('../helpers/Fn');
 const { commonUpdate } = require('../helpers/Fn');
+const { refreshBounds } = require('../helpers/liveFields');
 
 /**
  * Loader strategy to handle STL object
@@ -75,8 +76,7 @@ module.exports = {
 
         const object = new THREE.Mesh(geometry, material);
 
-        geometry.computeBoundingSphere();
-        geometry.computeBoundingBox();
+        refreshBounds(geometry);
 
         modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
         object.applyMatrix4(modelMatrix);

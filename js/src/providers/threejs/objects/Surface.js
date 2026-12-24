@@ -1,11 +1,11 @@
 const THREE = require('three');
-const colorMapHelper = require('../../../core/lib/helpers/colorMap');
 const interactionsHelper = require('../helpers/Interactions');
 const { handleColorMap } = require('../helpers/Fn');
 const { areAllChangesResolve } = require('../helpers/Fn');
 const { currentValue } = require('../helpers/Fn');
 const { commonUpdate } = require('../helpers/Fn');
 const { scaleToColorRange } = require('../helpers/Fn');
+const { updateColormap, refreshBounds } = require('../helpers/liveFields');
 
 /**
  * Loader strategy to handle Surface object
@@ -98,8 +98,7 @@ module.exports = {
             handleColorMap(geometry, colorMap, colorRange, attribute, material);
         }
 
-        geometry.computeBoundingSphere();
-        geometry.computeBoundingBox();
+        refreshBounds(geometry);
 
         const object = new THREE.Mesh(geometry, material);
 
@@ -141,8 +140,7 @@ module.exports = {
                 obj.geometry.computeVertexNormals();
             }
 
-            obj.geometry.computeBoundingSphere();
-            obj.geometry.computeBoundingBox();
+            refreshBounds(obj.geometry);
 
             resolvedChanges.heights = null;
         }
@@ -184,12 +182,8 @@ module.exports = {
                 resolvedChanges.attribute = null;
             }
 
-            if (typeof (changes.color_map) !== 'undefined' && !changes.color_map.timeSeries
-                && obj.material.map) {
-                obj.material.map.image = colorMapHelper.createCanvasGradient(changes.color_map.data, 1024, 1);
-                obj.material.map.needsUpdate = true;
-
-                resolvedChanges.color_map = null;
+            if (obj.material.map) {
+                updateColormap(config, changes, resolvedChanges, obj.material.map);
             }
         }
 
