@@ -445,7 +445,7 @@ function buildVectors(json, sourceObj) {
             return;
         }
 
-        if (child.material && child.material.type === 'MeshLineMaterial') {
+        if (child.material && child.material.isMeshLineMaterial) {
             const pos = child.geometry.attributes.position;
             const col = child.geometry.attributes.colors;
             const segments = Math.floor(pos.count / 4);

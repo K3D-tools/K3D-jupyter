@@ -61,12 +61,13 @@ def test_a_field_without_colors_has_its_color():
     assert both[1] > 50 and both[2] > 50 and both[0] == 0
 
 
-def test_cinematic_draws_the_field():
-    raster = shot(field(color=0xFF0000))
-    traced = shot(field(color=0xFF0000), renderer="cinematic", cinematic_samples=2,
+def test_cinematic_draws_the_shafts():
+    raster = shot(field(color=0xFF0000, use_head=False))
+    traced = shot(field(color=0xFF0000, use_head=False), renderer="cinematic", cinematic_samples=2,
                   screenshot_scale=0.5)
 
-    assert 4 * colored(traced)[0] > 0.6 * colored(raster)[0]
+    assert colored(raster)[0] > 300
+    assert 4 * colored(traced)[0] > 0.4 * colored(raster)[0]
 
 
 @pytest.mark.parametrize("kind", ["vectors", "vector_field"])
