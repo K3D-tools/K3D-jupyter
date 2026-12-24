@@ -112,6 +112,9 @@ function handleFileSelect(K3D, evt) {
 
         K3D.load({
             objects: [{
+                // an id of its own: the panel, the registry and the snapshot key objects by it
+                id: Date.now(),
+                name: files[0].name,
                 type: 'STL',
                 model_matrix: {
                     data: [
@@ -119,8 +122,9 @@ function handleFileSelect(K3D, evt) {
                         0, 1, 0, 0,
                         0, 0, 1, 0,
                         0, 0, 0, 1],
+                    shape: [4, 4],
                 },
-                binary: stl,
+                binary: { data: new Uint8Array(stl), shape: [stl.byteLength] },
                 visible: true,
                 color: 0x0000ff,
                 wireframe: false,

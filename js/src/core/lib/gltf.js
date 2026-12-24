@@ -35,61 +35,212 @@ function isExportable(node) {
     return !!position && position.count > 0;
 }
 
-/**
- * glTF colours are linear, K3D's are displayed values: converts them for the export.
- * @param {Array<THREE.Object3D>} nodes the nodes being exported
- * @return {Function} restores every colour it converted
- */
-function linearizeColors(nodes) {
-    const materials = new Map();
-    const attributes = [];
+// instances of a glTF mesh share its material, so points are split by colour, into at most this many
+const MAX_COLOURS = 256;
 
-    nodes.forEach((node) => {
-        const material = Array.isArray(node.material) ? node.material[0] : node.material;
+function toLinear(attribute) {
+    const linear = attribute.clone();
+    const color = new THREE.Color();
 
-        if (material && !materials.has(material)) {
-            materials.set(material, {
-                color: material.color ? material.color.clone() : null,
-                emissive: material.emissive ? material.emissive.clone() : null,
-            });
+    for (let i = 0; i < linear.count; i++) {
+        color.setRGB(linear.getX(i), linear.getY(i), linear.getZ(i)).convertSRGBToLinear();
+        linear.setXYZ(i, color.r, color.g, color.b);
+    }
 
-            if (material.color) {
-                material.color.convertSRGBToLinear();
-            }
-            if (material.emissive) {
-                material.emissive.convertSRGBToLinear();
-            }
+    return linear;
+}
+
+// what the shader reads off a colormap strip: only u carries the value
+function withV(attribute) {
+    const uv = new Float32Array(attribute.count * 2);
+
+    for (let i = 0; i < attribute.count; i++) {
+        uv[i * 2] = attribute.getX(i);
+        uv[i * 2 + 1] = 0.5;
+    }
+
+    return new THREE.BufferAttribute(uv, 2);
+}
+
+function exportGeometry(source) {
+    const geometry = new THREE.BufferGeometry();
+
+    geometry.setIndex(source.index);
+    geometry.groups = source.groups;
+    geometry.setDrawRange(source.drawRange.start, source.drawRange.count);
+    geometry.morphAttributes = source.morphAttributes;
+    geometry.morphTargetsRelative = source.morphTargetsRelative;
+
+    Object.keys(source.attributes).forEach((name) => {
+        let attribute = source.attributes[name];
+
+        if (attribute.isInstancedBufferAttribute) {
+            return;
+        }
+        if (name === 'color') {
+            attribute = toLinear(attribute);
+        }
+        if (name === 'uv' && attribute.itemSize === 1) {
+            attribute = withV(attribute);
         }
 
-        const color = node.geometry && node.geometry.getAttribute('color');
+        geometry.setAttribute(name, attribute);
+    });
 
-        if (color && !attributes.some(([geometry]) => geometry === node.geometry)) {
-            const linear = color.clone();
-            const converted = new THREE.Color();
+    return geometry;
+}
 
-            for (let i = 0; i < linear.count; i++) {
-                converted.setRGB(linear.getX(i), linear.getY(i), linear.getZ(i)).convertSRGBToLinear();
-                linear.setXYZ(i, converted.r, converted.g, converted.b);
-            }
+// glTF colours are linear, K3D's are displayed values
+function exportMaterial(source, overrides) {
+    const material = Object.create(source);
 
-            attributes.push([node.geometry, color]);
-            node.geometry.setAttribute('color', linear);
+    material.uuid = THREE.MathUtils.generateUUID();
+    ['color', 'emissive'].forEach((key) => {
+        if (source[key]) {
+            material[key] = source[key].clone().convertSRGBToLinear();
         }
     });
 
-    return () => {
-        materials.forEach((saved, material) => {
-            if (saved.color) {
-                material.color.copy(saved.color);
+    return Object.assign(material, overrides);
+}
+
+// displayed RGBA of every instance: the arithmetic of the PointsMesh shader
+function instanceColours(mesh) {
+    const { color, attributes, opacities } = mesh.geometry.attributes;
+    const { material } = mesh;
+    let texels;
+    let low;
+    let high;
+
+    if (attributes) {
+        const canvas = material.uniforms.colormap.value.image;
+
+        texels = canvas.getContext('2d').getImageData(0, 0, canvas.width, 1).data;
+        low = material.uniforms.low.value;
+        high = material.uniforms.high.value;
+    }
+
+    return Array.from({ length: mesh.count }, (unused, i) => {
+        const rgba = [material.color.r, material.color.g, material.color.b, material.opacity];
+
+        if (color) {
+            [color.getX(i), color.getY(i), color.getZ(i)].forEach((c, k) => { rgba[k] *= c; });
+        }
+        if (texels) {
+            const t = high !== low ? (attributes.getX(i) - low) / (high - low) : 0.5;
+            const last = texels.length / 4 - 1;
+            const texel = Math.max(0, Math.min(last, Math.floor(t * (last + 1)))) || 0;
+
+            rgba.forEach((c, k) => { rgba[k] = c * (texels[texel * 4 + k] / 255); });
+        }
+        if (opacities) {
+            rgba[3] *= opacities.getX(i);
+        }
+
+        return rgba;
+    });
+}
+
+// one instanced mesh per colour, steps coarser than 8 bits only when there are too many of them
+function exportInstances(mesh, geometry) {
+    const colours = instanceColours(mesh);
+    let steps = 255;
+    let groups;
+
+    do {
+        groups = new Map();
+
+        for (let i = 0; i < colours.length; i++) {
+            const key = colours[i].map((c) => Math.round(Math.min(Math.max(c, 0), 1) * steps)).join();
+
+            if (!groups.has(key)) {
+                groups.set(key, []);
             }
-            if (saved.emissive) {
-                material.emissive.copy(saved.emissive);
-            }
+
+            groups.get(key).push(i);
+        }
+
+        steps = Math.floor(steps * 0.8);
+    } while (groups.size > MAX_COLOURS);
+
+    const matrix = new THREE.Matrix4();
+
+    return Array.from(groups.values()).map((instances) => {
+        const [r, g, b, opacity] = colours[instances[0]];
+        const part = new THREE.InstancedMesh(geometry, exportMaterial(mesh.material, {
+            color: new THREE.Color(r, g, b).convertSRGBToLinear(),
+            opacity,
+            transparent: opacity < 1.0,
+            vertexColors: false,
+        }), instances.length);
+
+        instances.forEach((from, to) => {
+            mesh.getMatrixAt(from, matrix);
+            part.setMatrixAt(to, matrix);
         });
-        attributes.forEach(([geometry, color]) => {
-            geometry.setAttribute('color', color);
-        });
+
+        return part;
+    });
+}
+
+/**
+ * The scene as the format can hold it, beside the live one: the geometry and textures are shared,
+ * what differs in glTF - colours, texture coordinates, instances - is replaced in the copy.
+ * @param {THREE.Object3D} root
+ * @param {Map<THREE.Object3D, String>} names what the nodes are called in the file
+ * @param {Set<THREE.Object3D>} excluded nodes to leave out
+ * @return {THREE.Object3D}
+ */
+function exportScene(root, names, excluded) {
+    const cache = new Map();
+    const cached = (key, make) => {
+        if (!cache.has(key)) {
+            cache.set(key, make(key));
+        }
+
+        return cache.get(key);
     };
+
+    const copy = (node) => {
+        const children = node.children.filter((child) => child.visible && !excluded.has(child))
+            .map(copy).filter(Boolean);
+        let result = new THREE.Group();
+
+        if (isExportable(node)) {
+            const geometry = cached(node.geometry, exportGeometry);
+
+            if (node.isInstancedMesh) {
+                const parts = exportInstances(node, geometry);
+
+                if (parts.length === 1) {
+                    [result] = parts;
+                } else {
+                    parts.forEach((part) => { part.name = names.get(node) || node.name; });
+                    children.push(...parts);
+                }
+            } else {
+                const material = Array.isArray(node.material)
+                    ? node.material.map((m) => cached(m, exportMaterial)) : cached(node.material, exportMaterial);
+
+                result = new node.constructor(geometry, material);
+            }
+        } else if (children.length === 0 && node !== root) {
+            return null;
+        }
+
+        result.name = names.get(node) || node.name;
+        result.matrix.copy(node.matrixAutoUpdate
+            ? new THREE.Matrix4().compose(node.position, node.quaternion, node.scale) : node.matrix);
+        result.matrixAutoUpdate = false;
+
+        if (children.length > 0) {
+            result.add(...children);
+        }
+
+        return result;
+    };
+
+    return copy(root);
 }
 
 /**
@@ -100,16 +251,9 @@ function linearizeColors(nodes) {
  */
 function getGLTF(K3D) {
     const world = K3D.getWorld();
-    const hidden = [];
-    const renamed = [];
+    const names = new Map();
+    const excluded = new Set();
     const skipped = [];
-
-    const hide = (node) => {
-        if (node.visible) {
-            hidden.push(node);
-            node.visible = false;
-        }
-    };
 
     Object.keys(world.ObjectsById).forEach((id) => {
         const object = world.ObjectsById[id];
@@ -123,7 +267,7 @@ function getGLTF(K3D) {
         let exportable = false;
 
         if (DOM_TYPES.indexOf(json.type) !== -1) {
-            hide(object);
+            excluded.add(object);
         } else {
             object.traverse((node) => {
                 exportable = exportable || isExportable(node);
@@ -139,14 +283,7 @@ function getGLTF(K3D) {
         }
 
         // without this every node lands in the file unnamed and the importer numbers them
-        renamed.push([object, object.name]);
-        object.name = label;
-    });
-
-    world.K3DObjects.traverse((node) => {
-        if ((node.isMesh || node.isLine || node.isPoints) && !isExportable(node)) {
-            hide(node);
-        }
+        names.set(object, label);
     });
 
     if (skipped.length > 0) {
@@ -156,37 +293,11 @@ function getGLTF(K3D) {
         );
     }
 
-    const exported = [];
-
-    world.K3DObjects.traverse((node) => {
-        if (node.visible && isExportable(node)) {
-            exported.push(node);
-        }
-    });
-
-    const restoreColors = linearizeColors(exported);
-
-    const restore = () => {
-        restoreColors();
-        hidden.forEach((node) => {
-            node.visible = true;
-        });
-        renamed.forEach(([object, name]) => {
-            object.name = name;
-        });
-    };
-
     return new Promise((resolve, reject) => {
         new GLTFExporter().parse(
-            world.K3DObjects,
-            (result) => {
-                restore();
-                resolve(result);
-            },
-            (error) => {
-                restore();
-                reject(error);
-            },
+            exportScene(world.K3DObjects, names, excluded),
+            resolve,
+            reject,
             { binary: true, onlyVisible: true },
         );
     });

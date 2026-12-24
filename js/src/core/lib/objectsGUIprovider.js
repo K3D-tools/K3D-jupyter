@@ -1,9 +1,11 @@
 const planeHelper = require('./helpers/planeGUI');
 const { volumeShape } = require('./helpers/chunkedField');
 
+// every change made in the page goes this way: the json, the scene, then whoever listens
 function changeParameter(K3D, json, key, value, timeSeriesReload) {
     const change = {};
 
+    json[key] = value;
     change[key] = value;
 
     if (key !== 'name') {
@@ -15,6 +17,17 @@ function changeParameter(K3D, json, key, value, timeSeriesReload) {
         key,
         value,
     });
+}
+
+// [z, y, x] of the volume a slice cuts, taken from a keyframe when the volume is a time series
+function slicedShape(json) {
+    if (json.volume && json.volume.timeSeries) {
+        const key = Object.keys(json.volume).find((k) => !Number.isNaN(parseFloat(k)));
+
+        return volumeShape({ ...json, volume: json.volume[key] });
+    }
+
+    return volumeShape(json);
 }
 
 function update(K3D, json, GUI, changes) {
@@ -146,6 +159,8 @@ function update(K3D, json, GUI, changes) {
     }
 
     if (typeof (K3D.gui_map[json.id]) === 'undefined') {
+        // a new folder shows the whole object, whatever change brought it here
+        changes = null;
         K3D.gui_counts[json.type] = K3D.gui_counts[json.type] + 1 || 1;
         let parent;
 
@@ -461,7 +476,7 @@ function update(K3D, json, GUI, changes) {
                 break;
             case 'slice_x':
                 if (json.type === 'VolumeSlice') {
-                    const shape = volumeShape(json);
+                    const shape = slicedShape(json);
 
                     addController(K3D.gui_map[json.id], json, param, -1, shape[2] - 1, 1).onChange(
                         changeParameter.bind(this, K3D, json, param),
@@ -470,7 +485,7 @@ function update(K3D, json, GUI, changes) {
                 break;
             case 'slice_y':
                 if (json.type === 'VolumeSlice') {
-                    const shape = volumeShape(json);
+                    const shape = slicedShape(json);
 
                     addController(K3D.gui_map[json.id], json, param, -1, shape[1] - 1, 1).onChange(
                         changeParameter.bind(this, K3D, json, param),
@@ -479,7 +494,7 @@ function update(K3D, json, GUI, changes) {
                 break;
             case 'slice_z':
                 if (json.type === 'VolumeSlice') {
-                    const shape = volumeShape(json);
+                    const shape = slicedShape(json);
 
                     addController(K3D.gui_map[json.id], json, param, -1, shape[0] - 1, 1).onChange(
                         changeParameter.bind(this, K3D, json, param),
@@ -532,8 +547,7 @@ function update(K3D, json, GUI, changes) {
                 if (json[param].length === 2) {
                     controller = addController(K3D.gui_map[json.id], json, `_${param}_low`)
                         .name('vmin').onChange((value) => {
-                            json.color_range[0] = value;
-                            changeParameter(K3D, json, 'color_range', json.color_range);
+                            changeParameter(K3D, json, 'color_range', [value, json.color_range[1]]);
                         });
 
                     if (controller.initialValue < 20) {
@@ -542,8 +556,7 @@ function update(K3D, json, GUI, changes) {
 
                     controller = addController(K3D.gui_map[json.id], json, `_${param}_high`)
                         .name('vmax').onChange((value) => {
-                            json.color_range[1] = value;
-                            changeParameter(K3D, json, 'color_range', json.color_range);
+                            changeParameter(K3D, json, 'color_range', [json.color_range[0], value]);
                         });
 
                     if (controller.initialValue < 20) {
@@ -614,5 +627,6 @@ function update(K3D, json, GUI, changes) {
 
 module.exports = {
     update,
+    slicedShape,
     changeParameter,
 };

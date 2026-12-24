@@ -12,4 +12,5 @@ module.exports = {
     isObject: require('lodash/isObject'),
     isEmpty: require('lodash/isEmpty'),
     isEqual: require('lodash/isEqual'),
+    pickBy: require('lodash/pickBy'),
 };

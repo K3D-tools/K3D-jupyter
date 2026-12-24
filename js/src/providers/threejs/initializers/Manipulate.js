@@ -1,6 +1,7 @@
 const THREE = require('three');
 const { TransformControls } = require('three/examples/jsm/controls/TransformControls.js');
 const { viewModes } = require('../../../core/lib/viewMode');
+const { changeParameter } = require('../../../core/lib/objectsGUIprovider');
 
 /**
  * Manipulate service initializer for Three.js library
@@ -60,14 +61,10 @@ module.exports = function (K3D) {
 
                             const modelMatrix = obj.matrix.clone().multiply(initial.invert());
 
-                            K3D.dispatch(K3D.events.OBJECT_CHANGE, {
-                                id: obj.K3DIdentifier,
-                                key: 'model_matrix',
-                                value: {
-                                    // model_matrix travels row-major, Matrix4.elements is column-major
-                                    data: new Float32Array(modelMatrix.transpose().elements),
-                                    shape: [4, 4],
-                                },
+                            changeParameter(K3D, world.ObjectsListJson[obj.K3DIdentifier], 'model_matrix', {
+                                // model_matrix travels row-major, Matrix4.elements is column-major
+                                data: new Float32Array(modelMatrix.transpose().elements),
+                                shape: [4, 4],
                             });
                         }
                     });

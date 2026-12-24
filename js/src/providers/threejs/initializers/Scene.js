@@ -61,7 +61,14 @@ function raycast(K3D, x, y, camera, click, viewMode) {
     let intersects = [];
     let needRender = false;
 
+    const { clippingPlanes } = K3D.parameters;
+    // what the planes cut away is not on screen, so it neither answers nor blocks the ray
+    const isShown = (point) => clippingPlanes.every(
+        (plane) => plane[0] * point.x + plane[1] * point.y + plane[2] * point.z + plane[3] >= 0,
+    );
+
     this.raycaster.setFromCamera(new THREE.Vector2(x, y), camera);
+    this.raycaster.firstHitOnly = clippingPlanes.length === 0;
 
     // traverseVisible, not traverse: an object hidden by visible - including a time series of
     // it - is not on screen, so it must not answer a click nor steal one from what is behind it
@@ -72,7 +79,7 @@ function raycast(K3D, x, y, camera, click, viewMode) {
             }
 
             if (object.interactions.intersect) {
-                intersects = intersects.concat(object.interactions.intersect(this.raycaster));
+                intersects = intersects.concat(object.interactions.intersect(this.raycaster, isShown));
             } else {
                 meshes.push(object);
             }
@@ -80,7 +87,7 @@ function raycast(K3D, x, y, camera, click, viewMode) {
     });
 
     if (meshes.length > 0) {
-        intersects = intersects.concat(this.raycaster.intersectObjects(meshes));
+        intersects = intersects.concat(this.raycaster.intersectObjects(meshes).filter(({ point }) => isShown(point)));
     }
 
     if (intersects.length > 1) {

@@ -18,6 +18,8 @@ function pixelToWorld(object, raycaster, K3D) {
 }
 
 module.exports = {
+    pixelToWorld,
+
     prepareGeometry(geometry) {
         const bvhGeometry = geometry.clone();
         const indices = [];
@@ -32,7 +34,7 @@ module.exports = {
     },
 
     Intersect(object, K3D) {
-        return function (raycaster) {
+        return function (raycaster, isShown = () => true) {
             const intersects = [];
 
             const inverseMatrix = new THREE.Matrix4();
@@ -93,10 +95,10 @@ module.exports = {
                     if (distancesToRaySq < localThresholdSq) {
                         const distanceToPoint = ray.origin.distanceTo(triangle.a);
 
-                        if (distanceToPoint < closestDistance) {
-                            closestDistance = distanceToPoint;
+                        const worldPoint = triangle.a.clone().applyMatrix4(object.matrixWorld);
 
-                            const worldPoint = triangle.a.clone().applyMatrix4(object.matrixWorld);
+                        if (distanceToPoint < closestDistance && isShown(worldPoint)) {
+                            closestDistance = distanceToPoint;
 
                             ret = {
                                 object,

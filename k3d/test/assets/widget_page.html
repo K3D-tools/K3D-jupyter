@@ -1,0 +1,218 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><style>body { margin: 0 }</style></head>
+<body>
+<script>
+// What a notebook gives the widget: Backbone models over a comm, and a proxy of the model for
+// every call of initialize and render. widget_bridge.py is the kernel's end.
+window.headlessK3D = true;
+
+const outbox = [];
+const errors = [];
+const models = {};
+const views = {};
+
+addEventListener('error', (e) => errors.push(e.message));
+addEventListener('unhandledrejection', (e) => errors.push(String((e.reason && e.reason.stack) || e.reason)));
+
+const isBinary = (v) => v instanceof ArrayBuffer || ArrayBuffer.isView(v);
+const bytes = (v) => (v instanceof ArrayBuffer ? new Uint8Array(v)
+    : new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+
+function decode(text) {
+    return new DataView(Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer);
+}
+
+function encode(value) {
+    const data = bytes(value);
+    let text = '';
+
+    for (let i = 0; i < data.length; i += 8192) {
+        text += String.fromCharCode.apply(null, data.subarray(i, i + 8192));
+    }
+
+    return btoa(text);
+}
+
+function isEqual(a, b) {
+    if (a === b || (a !== a && b !== b)) {
+        return true;
+    }
+    if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
+        return false;
+    }
+    if (isBinary(a) || isBinary(b)) {
+        return isBinary(a) && isBinary(b) && encode(a) === encode(b);
+    }
+
+    const keys = Object.keys(a);
+
+    return Array.isArray(a) === Array.isArray(b) && keys.length === Object.keys(b).length
+        && keys.every((key) => key in b && isEqual(a[key], b[key]));
+}
+
+function putBuffers(state, paths, buffers) {
+    paths.forEach((path, i) => {
+        const parent = path.slice(0, -1).reduce((o, key) => o[key], state);
+
+        parent[path[path.length - 1]] = buffers[i];
+    });
+}
+
+function takeBuffers(value, path, paths, buffers) {
+    if (isBinary(value)) {
+        paths.push(path);
+        buffers.push(encode(value));
+        return null;
+    }
+    if (Array.isArray(value)) {
+        return value.map((v, i) => takeBuffers(v, path.concat(i), paths, buffers));
+    }
+    if (value !== null && typeof value === 'object') {
+        return Object.fromEntries(Object.entries(value)
+            .map(([key, v]) => [key, takeBuffers(v, path.concat(key), paths, buffers)]));
+    }
+
+    return value;
+}
+
+class Model {
+    constructor(id, state) {
+        this.id = id;
+        this.state = state;
+        this.listeners = [];
+        this.unsent = {};
+        this.received = null;
+    }
+
+    get(key) { return this.state[key]; }
+
+    on(event, callback, context) { this.listeners.push([event, callback, context]); }
+
+    off(event, callback, context) {
+        this.listeners = this.listeners.filter(([e, c, x]) => (event && e !== event)
+            || (callback && c !== callback) || (context && x !== context));
+    }
+
+    trigger(event, ...args) {
+        this.listeners.filter(([e]) => e === event).forEach(([, callback]) => callback(...args));
+    }
+
+    // Backbone: a value equal to the current one is no change, and nobody hears of it
+    set(key, value) {
+        if (isEqual(this.state[key], value)) {
+            return;
+        }
+
+        this.state[key] = value;
+
+        if (!this.received || this.received[key] !== value) {
+            this.unsent[key] = value;
+        }
+
+        this.trigger(`change:${key}`, this, value);
+    }
+
+    save_changes() {
+        const paths = [];
+        const buffers = [];
+        const state = takeBuffers(this.unsent, [], paths, buffers);
+
+        this.unsent = {};
+
+        if (Object.keys(state).length > 0) {
+            outbox.push({ id: this.id, data: { method: 'update', state, buffer_paths: paths }, buffers });
+        }
+    }
+
+    send(content, callbacks, buffers) {
+        outbox.push({ id: this.id, data: { method: 'custom', content }, buffers: (buffers || []).map(encode) });
+    }
+
+    receive(state) {
+        this.received = state;
+        Object.keys(state).forEach((key) => this.set(key, state[key]));
+        this.received = null;
+    }
+
+    // anywidget hands out one of these per call
+    proxy() {
+        const context = {};
+
+        return {
+            get: this.get.bind(this),
+            set: this.set.bind(this),
+            save_changes: this.save_changes.bind(this),
+            send: this.send.bind(this),
+            on: (event, callback) => this.on(event, callback, context),
+            off: (event, callback) => this.off(event, callback, context),
+        };
+    }
+
+    widget() {
+        if (!this.definition) {
+            const source = URL.createObjectURL(new Blob([this.get('_esm')], { type: 'text/javascript' }));
+
+            this.definition = import(source).then(async (module) => {
+                const widget = typeof module.default === 'function' ? await module.default() : module.default;
+
+                this.cleanup = widget.initialize && await widget.initialize({ model: this.proxy() });
+
+                return widget;
+            });
+        }
+
+        return this.definition;
+    }
+}
+
+function push(messages) {
+    messages.forEach(({ type, id, data, buffers }) => {
+        const received = buffers.map(decode);
+
+        if (type === 'open') {
+            putBuffers(data.state, data.buffer_paths, received);
+            models[id] = new Model(id, data.state);
+
+            if (data.state._esm) {
+                models[id].widget();
+            }
+        } else if (type === 'close') {
+            if (models[id].cleanup) {
+                models[id].cleanup();
+            }
+            delete models[id];
+        } else if (data.method === 'update') {
+            putBuffers(data.state, data.buffer_paths || [], received);
+            models[id].receive(data.state);
+        } else if (data.method === 'custom') {
+            models[id].trigger('msg:custom', data.content, received);
+        }
+    });
+}
+
+async function show(id, name) {
+    const el = document.createElement('div');
+
+    el.style.cssText = 'width: 480px; position: relative';
+    document.body.appendChild(el);
+    views[name] = { el };
+
+    const widget = await models[id].widget();
+
+    views[name].cleanup = await widget.render({ model: models[id].proxy(), el });
+}
+
+function hide(name) {
+    views[name].cleanup();
+    views[name].el.remove();
+    delete views[name];
+}
+
+function plot(name) {
+    return ((window.__k3dWidgets && window.__k3dWidgets.plots) || []).map((view) => view.K3DInstance)
+        .find((k3d) => k3d && views[name].el.contains(k3d.getWorld().targetDOMNode));
+}
+</script>
+</body>
+</html>

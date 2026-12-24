@@ -70,6 +70,12 @@ module.exports = function (THREE) {
                 let
                     reader;
                 reader = new DataView(data);
+
+                // shorter than the binary header: only text can be this short
+                if (reader.byteLength < 84) {
+                    return false;
+                }
+
                 face_size = (32 / 8 * 3) + ((32 / 8 * 3) * 3) + (16 / 8);
                 n_faces = reader.getUint32(80, true);
                 expect = 80 + (32 / 8) + (n_faces * face_size);
@@ -257,7 +263,7 @@ module.exports = function (THREE) {
 
             function ensureString(buffer) {
                 if (typeof buffer !== 'string') {
-                    return THREE.LoaderUtils.decodeText(new Uint8Array(buffer));
+                    return new TextDecoder().decode(buffer);
                 }
 
                 return buffer;
