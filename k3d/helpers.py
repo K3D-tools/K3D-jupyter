@@ -417,10 +417,23 @@ def screenshot_encoding(format: str = "png", quality: Optional[float] = None) ->
     return mime, quality
 
 
-def pack_colors(colors: Any) -> Tuple[Any, Optional[np.ndarray]]:
-    """Packed 0xRRGGBB and alpha (or None) of (N, 3|4) colours - floats 0..1 or ints 0..255."""
+def pack_colors(colors: Any) -> Tuple[Any, Any]:
+    """Packed 0xRRGGBB and alpha (or None) of (N, 3|4) colours - floats 0..1 or ints 0..255.
+
+    A dict of keyframes is packed frame by frame and gives a dict of alphas.
+    """
     if isinstance(colors, dict):
-        return colors, None
+        frames = {time: pack_colors(frame) for time, frame in colors.items()}
+        packed = {time: rgb for time, (rgb, _) in frames.items()}
+
+        if all(alpha is None for _, alpha in frames.values()):
+            return packed, None
+
+        # a frame without a fourth column is opaque
+        return packed, {
+            time: np.ones(len(rgb), np.float32) if alpha is None else alpha
+            for time, (rgb, alpha) in frames.items()
+        }
 
     array = np.asarray(colors)
 
@@ -462,8 +475,8 @@ def download(url: str) -> str:
         request = Request(url, headers={"User-Agent": "K3D-jupyter", "Accept": "*/*"})
 
         try:
-            with urlopen(request) as response, open(basename, "wb") as output:
-                output.write(response.read())
+            with urlopen(request) as response:
+                content = response.read()
         except URLError as error:
             # an unverified retry is acceptable here: public data, never credentials
             if not isinstance(getattr(error, "reason", None), ssl.SSLCertVerificationError):
@@ -477,8 +490,12 @@ def download(url: str) -> str:
             unverified.check_hostname = False
             unverified.verify_mode = ssl.CERT_NONE
 
-            with urlopen(request, context=unverified) as response, open(basename, "wb") as output:
-                output.write(response.read())
+            with urlopen(request, context=unverified) as response:
+                content = response.read()
+
+        # opened only now: a file left by a failed read would pass for a finished download
+        with open(basename, "wb") as output:
+            output.write(content)
 
         logger.info(f"Downloaded file from {url} to {basename}")
     except Exception as e:
@@ -520,17 +537,17 @@ def minmax(arr: np.ndarray) -> TypingList[float]:
 
 def check_attribute_color_range(
         attribute: Union[np.ndarray, TypingDict[str, np.ndarray]],
-        color_range: Union[TypingList[float], Tuple[float, ...]] = (),
+        color_range: Union[TypingList[float], Tuple[float, ...], TypingDict[Any, TypingList[float]]] = (),
         channels: bool = False,
-) -> TypingList[float]:
+) -> Union[TypingList[float], TypingDict[Any, TypingList[float]]]:
     """Return color range versus provided attribute.
 
     Parameters
     ----------
     attribute : list or dict (for timeseries)
         Array of numbers.
-    color_range : tuple, optional
-        Two numbers, by default ().
+    color_range : tuple or dict, optional
+        Two numbers, or a time series of them as a dict of keyframes, by default ().
     channels : bool, optional
         Whether a list means one attribute per channel, by default False. Only volume_slice
         takes several channels; everywhere else a list is one attribute written out by hand,
@@ -538,9 +555,16 @@ def check_attribute_color_range(
 
     Returns
     -------
-    tuple
-        Color range.
+    tuple or dict
+        Color range. A time series keeps its keys, and each keyframe is treated like a single
+        color range.
     """
+
+    if isinstance(color_range, dict) and color_range:
+        return {
+            t: check_attribute_color_range(attribute, frame, channels)
+            for t, frame in color_range.items()
+        }
 
     if color_range is None:
         color_range = []
@@ -624,6 +648,9 @@ def map_colors(
     ndarray
         Color mapping.
     """
+    if isinstance(color_range, dict) and color_range:
+        raise ValueError("map_colors needs one color_range, not a time series")
+
     a_min, a_max = check_attribute_color_range(attribute, color_range)
     map_array = np.asarray(color_map)
     map_array = map_array.reshape((map_array.size // 4, 4))
@@ -635,9 +662,15 @@ def map_colors(
     else:
         attribute = (np.asarray(attribute, dtype=np.float64) - a_min) / span
 
+    # the renderer stretches the stop positions over the color range
+    positions = map_array[:, 0].astype(np.float64)
+    first, last = positions[0], positions[-1]
+    if last != first:
+        positions = (positions - first) / (last - first)
+
     red, green, blue = [
         np.array(
-            255 * np.interp(attribute, xp=map_array[:, 0], fp=map_array[:, i + 1]),
+            255 * np.interp(attribute, xp=positions, fp=map_array[:, i + 1]),
             dtype=np.int32,
         )
         for i in range(3)
