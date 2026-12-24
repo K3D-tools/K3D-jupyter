@@ -409,7 +409,7 @@ module.exports = {
                     outlinesListenerId = K3D.on(K3D.events.BEFORE_RENDER, object.outlineBatches.flush);
                 }
 
-                resizelistenerId = K3D.on(K3D.events.RESIZED, () => {
+                const refreshResolution = () => {
                     if (object.outlineBatches) {
                         const { resolution } = object.outlineBatches.material.uniforms;
 
@@ -424,7 +424,11 @@ module.exports = {
                             obj.children[1].material.uniforms.resolution.value.y = K3D.getWorld().height;
                         }
                     });
-                });
+                };
+
+                resizelistenerId = K3D.on(K3D.events.RESIZED, refreshResolution);
+                // the plot may have been resized while the chunks were being meshed
+                refreshResolution();
 
                 object.onRemove = function () {
                     K3D.off(K3D.events.VIEW_MODE_CHANGE, viewModelistenerId);
