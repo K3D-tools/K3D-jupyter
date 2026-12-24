@@ -179,11 +179,7 @@ def volume(
         if color_map is None:
             color_map = default_colormap
 
-        color_range = (
-            check_attribute_color_range(volume, color_range)
-            if type(color_range) is not dict and len(chunked["chunks"]) == 0
-            else color_range
-        )
+        color_range = check_attribute_color_range(volume, color_range)
 
         if opacity_function is None:
             # ravel first: a colormap given as (N, 4) slices by row here, and the ramp then
@@ -331,11 +327,7 @@ def mip(
         if color_map is None:
             color_map = default_colormap
 
-        color_range = (
-            check_attribute_color_range(volume, color_range)
-            if type(color_range) is not dict and len(chunked["chunks"]) == 0
-            else color_range
-        )
+        color_range = check_attribute_color_range(volume, color_range)
 
         if opacity_function is None:
             # color_map may be a TimeSeries dict, which cannot be sliced; derive the default
@@ -427,8 +419,9 @@ def volume_slice(
     active_masks : array_like, optional
         List of values from mask. Default is None.
     color_map_masks : list, optional
-        Flat array of `int` packed RGB colors (0xff0000 is red, 0xff is blue). The color defined
-        at index i is for voxel value (i+1), e.g.: Default is None.
+        Flat array of `int` packed RGB colors (0xff0000 is red, 0xff is blue). Unlike the
+        color_map of voxels, the color at index i is for mask value i, so the first one belongs to
+        0. Default is k3d.nice_colors.
     mask_opacity : float, optional
         Mask enhanced coefficient. Default is 0.5.
     slice_x : int, optional

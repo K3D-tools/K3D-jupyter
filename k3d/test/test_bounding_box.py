@@ -93,3 +93,24 @@ def test_auto_camera_survives_a_2d_overlay():
 
     assert len(camera) == 9
     assert np.all(np.isfinite(camera))
+
+
+@pytest.mark.parametrize("empty", [
+    lambda: k3d.points([]),
+    lambda: k3d.points(np.full((2, 3), np.nan, np.float32)),
+    lambda: k3d.line([]),
+    lambda: k3d.mesh([], []),
+    lambda: k3d.vectors([], []),
+], ids=["points", "nan_points", "line", "mesh", "vectors"])
+def test_an_object_without_points_has_no_box(empty):
+    p = k3d.plot()
+    p += k3d.points([[10, 10, 10], [11, 11, 11.0]])
+    p += empty()
+
+    assert np.allclose(p.get_auto_grid(), [10, 11] * 3)
+
+
+def test_a_point_that_is_not_finite_is_left_out_of_the_box():
+    points = k3d.points([[0, 0, 0], [1, 2, 3], [np.inf, 0, 0], [9, np.nan, 9]])
+
+    assert np.allclose(points.get_bounding_box(), [0, 1, 0, 2, 0, 3])

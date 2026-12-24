@@ -207,6 +207,19 @@ def json_to_array(
     return None
 
 
+def to_plain(value: Any) -> Any:
+    """`value` with numpy types, nested ones too, replaced by plain Python equivalents."""
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, dict):
+        return {k: to_plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [to_plain(v) for v in value]
+    return value
+
+
 def to_json(
         name: str, input: Any, obj: Optional[Any] = None, compression_level: int = 0
 ) -> Any:
@@ -511,6 +524,9 @@ def rgb_volume_channels(value: Any) -> int:
     photographic cryosection, an RGB-encoded NIfTI - so there is nothing for a colormap to
     map and the data goes to the GPU as colour.
     """
+    if isinstance(value, dict):
+        return max((rgb_volume_channels(frame) for frame in value.values()), default=0)
+
     shape = getattr(value, "shape", ())
 
     if len(shape) == 4 and shape[3] in (3, 4):
@@ -520,19 +536,40 @@ def rgb_volume_channels(value: Any) -> int:
 
 
 def minmax(arr: np.ndarray) -> TypingList[float]:
-    """Return the minimum and maximum value of an array.
+    """Return the minimum and maximum finite value of an array.
 
     Parameters
     ----------
     arr : array_like
-        Array of numbers.
+        Array of numbers. NaN and infinities are not values.
 
     Returns
     -------
     list
-        Array of two numbers.
+        Array of two numbers, NaN when the array holds no finite value.
     """
-    return [float(np.nanmin(arr)), float(np.nanmax(arr))]
+    arr = np.asarray(arr)
+
+    if arr.size == 0:
+        return [float("nan"), float("nan")]
+
+    # fmin and fmax skip NaN silently; only an infinity needs the slower second look
+    low, high = float(np.fmin.reduce(arr, axis=None)), float(np.fmax.reduce(arr, axis=None))
+
+    if np.isinf(low) or np.isinf(high):
+        return minmax(arr[np.isfinite(arr)])
+
+    return [low, high]
+
+
+def _frames_range(frames: Any) -> TypingList[float]:
+    """[low, high] over the frames that hold a finite value, [0, 1] when none does."""
+    ranges = [r for r in (minmax(frame) for frame in frames) if not np.isnan(r[0])]
+
+    if not ranges:
+        return [0.0, 1.0]
+
+    return [min(r[0] for r in ranges), max(r[1] for r in ranges)]
 
 
 def check_attribute_color_range(
@@ -566,60 +603,34 @@ def check_attribute_color_range(
             for t, frame in color_range.items()
         }
 
-    if color_range is None:
+    if color_range is None or isinstance(color_range, dict):
         color_range = []
+
+    frames = list(attribute.values()) if isinstance(attribute, dict) else [attribute]
 
     # The range is per channel: the browser reads color_range[2 * i] and [2 * i + 1] for
     # channel i, so a two-element range over two channels would leave the second one reading
     # undefined and its uniforms NaN.
-    if channels and isinstance(attribute, (list, tuple)):
-        if len(color_range) == 2 * len(attribute):
-            color_range = [float(v) for v in color_range]
-            for i in range(0, len(color_range), 2):
-                if color_range[i] == color_range[i + 1]:
-                    color_range[i + 1] += 1.0
-            return color_range
+    if channels and frames and all(isinstance(frame, (list, tuple)) for frame in frames):
+        frames_of_channel = list(zip(*frames))
+    else:
+        frames_of_channel = [frames]
 
-        # one range asked for over several channels means the same range on each of them,
-        # which is what a caller writing color_range=[0, 1] is asking for
-        if len(color_range) == 2:
-            low, high = float(color_range[0]), float(color_range[1])
+    count = len(frames_of_channel)
 
-            if low == high:
-                high += 1.0
-
-            return [low, high] * len(attribute)
-
-        ranges = []
-
-        for channel in attribute:
-            low, high = minmax(channel)
-
-            if low == high:
-                high += 1.0
-
-            ranges += [low, high]
-
-        return ranges
-
-    if len(color_range) == 2:
-        low, high = float(color_range[0]), float(color_range[1])
-        if low == high:
-            high += 1.0
-        return [low, high]
-    # a nested list is one attribute written out by hand; the paths below index .size
-    if isinstance(attribute, (list, tuple)):
-        attribute = np.asarray(attribute)
-    if type(attribute) is dict:
-        t = [minmax(attribute[k]) for k in attribute]
-        color_range = [min([v[0] for v in t]), max([v[1] for v in t])]
-    elif attribute.size == 0:
+    if len(color_range) == 2 * count and count > 0:
+        color_range = [float(v) for v in color_range]
+    elif len(color_range) == 2:
+        # one range over several channels means the same range on each of them
+        color_range = [float(v) for v in color_range] * count
+    elif all(np.size(frame) == 0 for channel in frames_of_channel for frame in channel):
         return color_range
     else:
-        color_range = minmax(attribute)
+        color_range = [v for channel in frames_of_channel for v in _frames_range(channel)]
 
-    if color_range[0] == color_range[1]:
-        color_range[1] += 1.0
+    for i in range(0, len(color_range), 2):
+        if color_range[i] == color_range[i + 1]:
+            color_range[i + 1] += 1.0
 
     return color_range
 
@@ -855,21 +866,18 @@ def get_bounding_box_points(arr, model_matrix):
 
     Returns
     -------
-    ndarray
-        Array of numbers [min_x, max_x, min_y, max_y, min_z, max_z].
+    ndarray or None
+        Array of numbers [min_x, max_x, min_y, max_y, min_z, max_z], or None when there is no
+        finite point: nothing has no place in the scene's box.
     """
     d = _flatten_frames(arr)
+    points = d[:d.shape[0] // 3 * 3].reshape(-1, 3)
+    points = points[np.isfinite(points).all(axis=1)]
 
-    if d.shape[0] < 3:
-        d = np.array([0, 0, 0])
+    if points.shape[0] == 0:
+        return None
 
-    # fmt: off
-    boundary = np.array([
-        np.nanmin(d[0::3]), np.nanmax(d[0::3]),
-        np.nanmin(d[1::3]), np.nanmax(d[1::3]),
-        np.nanmin(d[2::3]), np.nanmax(d[2::3]),
-    ])
-    # fmt: on
+    boundary = np.dstack([points.min(axis=0), points.max(axis=0)]).flatten()
 
     return get_bounding_box(model_matrix, boundary)
 
@@ -922,10 +930,14 @@ def unify_color_map(cm):
 def contour(data, bounds, values, clustering_factor=0):
     import pyvista
 
+    bounds = np.asarray(bounds, dtype=np.float64)
+    spacing = (bounds[1::2] - bounds[::2]) / np.array(data.shape[::-1])
+
+    # bounds are the box the voxels fill, and a value sits in the middle of its voxel
     grid = pyvista.ImageData(
         dimensions=data.shape[::-1],
-        spacing=(bounds[1::2] - bounds[::2]) / np.array(data.shape[::-1]),
-        origin=bounds[::2],
+        spacing=spacing,
+        origin=bounds[::2] + spacing / 2.0,
     )
 
     grid.point_data["values"] = data.flatten()

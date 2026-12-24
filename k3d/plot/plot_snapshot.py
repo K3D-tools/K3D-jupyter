@@ -1,12 +1,11 @@
 import base64
+import re
 from functools import wraps
 from typing import Any, Callable, Generator, List, Optional
 from typing import Dict as TypingDict
 
-import numpy as np
-
 from .._version import __version__ as version
-from ..helpers import environment_to_json, screenshot_encoding
+from ..helpers import environment_to_json, screenshot_encoding, to_plain
 from ..objects import create_object
 
 # Snapshot key -> trait name. One mapping used for both saving and restoring, so the JS-facing
@@ -81,21 +80,10 @@ _PLOT_PARAMS = (
 )
 
 
-def _msgpack_safe(value: Any) -> Any:
-    """Return `value` with numpy types replaced by plain Python equivalents.
-
-    The grid/camera/clipping_planes traits are ListOrArray and accept ndarrays, and casting one
-    to a list leaves numpy scalars behind, which msgpack cannot pack.
-    """
-    if isinstance(value, np.ndarray):
-        return value.tolist()
-    if isinstance(value, np.generic):
-        return value.item()
-    if isinstance(value, dict):
-        return {k: _msgpack_safe(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_msgpack_safe(v) for v in value]
-    return value
+def _inline_script(code: str) -> str:
+    """JavaScript as it can stand inside <script>, where the HTML parser reads it first."""
+    # "<!--" followed by "<script" would keep the element open past its own closing tag
+    return re.sub(r"<(?=/script|!--[\s\S]*<script)", r"\\x3C", code, flags=re.IGNORECASE)
 
 
 class PlotSnapshotMixin:
@@ -368,7 +356,7 @@ class PlotSnapshotMixin:
         )
         template = template.replace("[DATA]", base64.b64encode(data).decode("utf-8"))
         return template.replace("[ADDITIONAL]",
-                                    self.additional_js_code + '\n' + additional_js_code)
+                                    _inline_script(self.additional_js_code + '\n' + additional_js_code))
 
     def get_plot_params(self) -> dict:
         """Plot settings in the wire format shared with the JS side.
@@ -382,7 +370,7 @@ class PlotSnapshotMixin:
                 # a user map goes as a typed array, not a nested list
                 params[key] = environment_to_json(value, self)
             else:
-                params[key] = _msgpack_safe(value)
+                params[key] = to_plain(value)
         return params
 
     def set_plot_params(self, params: TypingDict[str, Any]) -> None:

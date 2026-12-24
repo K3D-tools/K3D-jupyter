@@ -10,7 +10,7 @@ from urllib.parse import unquote
 
 import numpy as np
 
-from ..helpers import image_format
+from ..helpers import _model_matrices, image_format
 from ..objects import Group, Light, Lines, Mesh, Points
 from ..transform import Transform
 
@@ -418,6 +418,19 @@ def _segments(mode, indices):
     return pairs
 
 
+def _emit_base_colour(params, uv_sets):
+    """An unlit mesh emits its base colour, the black diffuse keeping only the texture alpha."""
+    params["emissive"] = params["color"]
+    params["emissive_intensity"] = 1.0
+    params["color"] = 0
+    params["metalness"] = 0.0
+    params["roughness"] = 1.0
+
+    if "texture" in params:
+        params["emissive_map"] = params["texture"]
+        uv_sets["emissive_map"] = uv_sets["texture"]
+
+
 class _Builder:
     """Turns the primitives of a document into K3D objects under a hierarchy of Transforms."""
 
@@ -456,7 +469,8 @@ class _Builder:
 
         params = {
             "color": int(_pack(_srgb(factor[:3]))),
-            "opacity": float(factor[3]),
+            # glTF ignores the alpha of an opaque material, and opaque is its default
+            "opacity": float(factor[3]) if material.get("alphaMode", "OPAQUE") != "OPAQUE" else 1.0,
             "metalness": float(np.clip(pbr.get("metallicFactor", 1.0), 0, 1)),
             "roughness": float(np.clip(pbr.get("roughnessFactor", 1.0), 0, 1)),
             "side": "double" if material.get("doubleSided", False) else "front",
@@ -520,15 +534,6 @@ class _Builder:
                 reader.warn("thickness textures (the factor is used)")
 
         if "KHR_materials_unlit" in extensions:
-            # unlit: the base colour emitted, the black diffuse keeping only the texture alpha
-            params["emissive"] = params["color"]
-            params["emissive_intensity"] = 1.0
-            params["color"] = 0
-            params["metalness"] = 0.0
-            params["roughness"] = 1.0
-            if "texture" in params:
-                params["emissive_map"] = params["texture"]
-                uv_sets["emissive_map"] = uv_sets["texture"]
             params["_unlit"] = True
 
         return params, uv_sets
@@ -585,7 +590,10 @@ class _Builder:
         unlit = params.pop("_unlit", False)
         colors = None
         opacities = None
-        if "COLOR_0" in attributes and unlit:
+        triangles = mode in (TRIANGLES, TRIANGLE_STRIP, TRIANGLE_FAN)
+        if unlit and triangles:
+            _emit_base_colour(params, uv_sets)
+        if "COLOR_0" in attributes and unlit and triangles:
             reader.warn("vertex colours of unlit materials")
         if "COLOR_0" in attributes:
             rgba = attributes["COLOR_0"].astype(np.float32)
@@ -593,17 +601,19 @@ class _Builder:
             if rgba.shape[1] == 4:
                 opacities = rgba[:, 3].astype(np.float32)
 
-        if mode in (TRIANGLES, TRIANGLE_STRIP, TRIANGLE_FAN):
+        if triangles:
             obj = self.mesh(vertices, _triangles(mode, indices), attributes, params, uv_sets,
                             colors, opacities, common)
         elif mode == POINTS:
             # sized by _size_points in world units, which every renderer, cinematic too, agrees on
+            if params["alpha_mode"] == "opaque":
+                opacities = None
             obj = Points(
-                positions=vertices,
-                colors=colors if colors is not None else [],
+                positions=vertices[indices],
+                colors=colors[indices] if colors is not None else [],
                 color=params["color"],
                 opacity=params["opacity"],
-                opacities=opacities if opacities is not None else [],
+                opacities=opacities[indices] if opacities is not None else [],
                 shader="3d",
                 **common,
             )
@@ -861,11 +871,15 @@ def _size_points(objects):
 
     boxes = np.array([box for box in (obj.get_bounding_box() for obj in objects) if box is not None],
                      dtype=np.float64)
+    if not len(boxes):
+        return
+
     low, high = boxes[:, 0::2].min(axis=0), boxes[:, 1::2].max(axis=0)
     diagonal = float(np.linalg.norm(high - low)) or 1.0
 
     for obj in points:
-        scale = abs(np.linalg.det(np.asarray(obj.model_matrix, np.float64)[:3, :3])) ** (1.0 / 3.0)
+        # a moving model is measured where it starts
+        scale = abs(np.linalg.det(_model_matrices(obj.model_matrix)[0][:3, :3])) ** (1.0 / 3.0)
         obj.point_size = max(0.01 * diagonal / (scale or 1.0), 1e-6)
 
 

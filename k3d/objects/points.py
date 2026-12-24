@@ -98,6 +98,8 @@ class Points(DrawableWithCallback):
         sync=True, **array_serialization_wrap("model_matrix")
     )
 
+    _color_range_sources = ("attribute",)
+
     def __init__(self, **kwargs):
         sources = ("colors", "attribute")
         left_out = [resolve_color(kwargs, sources)]
@@ -110,7 +112,7 @@ class Points(DrawableWithCallback):
 
     @validate("colors")
     def _validate_colors(self, proposal):
-        if type(proposal["value"]) is dict or type(self.positions) is dict:
+        if type(self.positions) is dict:
             return proposal["value"]
 
         required = self.positions.size // 3  # (x, y, z) triplet per 1 color

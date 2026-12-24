@@ -12,6 +12,8 @@ A chunk source is recognised by what it offers, so chunky3d is not a dependency:
 
 import numpy as np
 
+from .helpers import check_attribute_color_range
+
 _REQUIRED = ("shape", "chunks", "kchunks_initialized", "get_chunk")
 
 
@@ -101,21 +103,10 @@ def chunked_traits(source, dtypes=(np.float32,)):
 
 def chunked_color_range(traits, color_range=None):
     """The range a colormap spans over chunked data: the one given, else what the data holds."""
-    if color_range is not None and len(color_range) == 2:
-        low, high = float(color_range[0]), float(color_range[1])
-    else:
-        low = high = float(traits["fill_value"])
+    held = {i: chunk["data"] for i, chunk in enumerate(traits["chunks"])}
+    held["fill"] = np.array([traits["fill_value"]])
 
-        for chunk in traits["chunks"]:
-            data = chunk["data"]
-
-            if data.dtype.kind == "f":
-                data = data[np.isfinite(data)]
-
-            if data.size > 0:
-                low, high = min(low, float(data.min())), max(high, float(data.max()))
-
-    return [low, high if high != low else low + 1.0]
+    return check_attribute_color_range(held, color_range)
 
 
 def chunked_bounds(source, cell_centred=False):
