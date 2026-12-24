@@ -72,3 +72,28 @@ def test_spacings_of_one_axis_do_not_wait_for_the_others():
 
     assert differing(alone, full) <= 20
     assert differing(alone, none) > 200
+
+
+@pytest.mark.parametrize("nodes, spacings", [
+    (np.linspace(0, 1, 3), False),
+    (np.linspace(0, 1, 12) ** 3, True),
+], ids=["3_nodes", "uneven"])
+def test_cinematic_reads_the_same_place(nodes, spacings):
+    x, y = np.meshgrid(2 * nodes - 1, 2 * nodes - 1)
+    n = len(nodes)
+    corners = np.array([[j * n + i, j * n + i + 1, (j + 1) * n + i + 1, (j + 1) * n + i]
+                        for j in range(n - 1) for i in range(n - 1)])
+    # the same plane as a mesh, coloured by the same values at the same nodes
+    twin = k3d.mesh(np.stack([x, y, 0 * x], axis=2).reshape(-1, 3).astype(np.float32),
+                    np.concatenate([corners[:, [0, 1, 2]], corners[:, [0, 2, 3]]]), side="double",
+                    attribute=((x + 1) / 2).ravel().astype(np.float32), color_map=GREY, color_range=[0, 1])
+
+    def traced(obj):
+        image = render(obj, camera=TOP, renderer="cinematic", cinematic_samples=4)
+
+        return np.array([pixel(image, 2 * at - 1, 0.1)[0] for at in (0.1, 0.3, 0.5, 0.7, 0.9)])
+
+    expected = traced(twin)
+
+    assert np.ptp(expected) > 80
+    assert np.abs(traced(_plane(nodes, spacings)) - expected).max() < 12

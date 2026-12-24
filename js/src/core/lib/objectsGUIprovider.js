@@ -590,17 +590,27 @@ function update(K3D, json, GUI, changes) {
             });
         }
 
-        if (typeof (K3D.gui_map[json.id].controllersMap.slice_planes) === 'undefined') {
-            K3D.gui_map[json.id].controllersMap.slice_planes = K3D.gui_map[json.id].addFolder('Slice planes');
-        }
+        const { controllersMap } = K3D.gui_map[json.id];
 
-        planeHelper.init(
-            K3D,
-            K3D.gui_map[json.id].controllersMap.slice_planes,
-            json.slice_planes,
-            'slicePlanes',
-            changeParameter.bind(null, K3D, json, 'slice_planes'),
-        );
+        // a time series has no widgets, like every other parameter
+        if (json.slice_planes && json.slice_planes.timeSeries) {
+            if (controllersMap.slice_planes) {
+                controllersMap.slice_planes.destroy();
+                delete controllersMap.slice_planes;
+            }
+        } else {
+            if (typeof (controllersMap.slice_planes) === 'undefined') {
+                controllersMap.slice_planes = K3D.gui_map[json.id].addFolder('Slice planes');
+            }
+
+            planeHelper.init(
+                K3D,
+                controllersMap.slice_planes,
+                planeHelper.planeList(json.slice_planes),
+                'slicePlanes',
+                changeParameter.bind(null, K3D, json, 'slice_planes'),
+            );
+        }
     }
 
     // the light map exists only while shadows are on, and so does the method behind this

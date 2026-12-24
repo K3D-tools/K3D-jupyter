@@ -1,5 +1,15 @@
 const THREE = require('three');
 
+// [a, b, c, d] per plane, out of nested lists or of an array sent as {data, shape}; none for a series
+function planeList(value) {
+    if (!value || !value.data) {
+        return Array.isArray(value) ? value : [];
+    }
+
+    return Array.from({ length: Math.floor(value.data.length / 4) }, (v, i) => (
+        Array.from(value.data.slice(i * 4, i * 4 + 4))));
+}
+
 function init(K3D, gui, planes, prefix, dispatch) {
     // a new list each time: whoever holds the previous one compares them to see the change
     function listPlanes() {
@@ -162,4 +172,5 @@ function init(K3D, gui, planes, prefix, dispatch) {
 
 module.exports = {
     init,
+    planeList,
 };

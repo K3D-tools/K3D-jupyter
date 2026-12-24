@@ -18,7 +18,7 @@ def capture():
     return np.asarray(image).astype(np.int16)
 
 
-def render(*objects, camera=SLANTED, lighting=1.5):
+def render(*objects, camera=SLANTED, lighting=1.5, **parameters):
     """The objects in an empty plot, built from scratch. prepare() restores what is set here."""
     prepare()
 
@@ -31,6 +31,9 @@ def render(*objects, camera=SLANTED, lighting=1.5):
     pytest.plot.colorbar_object_id = 0
     pytest.plot.lighting = lighting
     pytest.plot.camera = camera
+
+    for name, value in parameters.items():
+        setattr(pytest.plot, name, value)
 
     for obj in objects:
         pytest.plot += obj

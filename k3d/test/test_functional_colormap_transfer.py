@@ -6,6 +6,7 @@ import k3d
 from k3d.colormaps import basic_color_maps, paraview_color_maps
 
 from .field_probe import TOP, differing, drawn, pixel, render
+from .plot_compare import prepare
 
 BLACK = [0, 0, 0, 0, 1, 0, 0, 0]
 GREY = [0, 0, 0, 0, 1, 1, 1, 1]
@@ -16,7 +17,7 @@ def _cells(values, make=k3d.texture, **kwargs):
     """The colours of a row of values, drawn flat."""
     row = np.asarray(values, np.float32)[None]
     data = {"attribute": row} if make is k3d.texture else {"volume": row[None]}
-    given = dict(color_range=[0, 1], interpolation=False)
+    given = {"color_range": [0, 1], "interpolation": False}
     image = render(make(**{**data, **given, **kwargs}), camera=TOP, lighting=0)
 
     return np.array([pixel(image, (i + 0.5) / len(values) - 0.5, 0.01) for i in range(len(values))])
@@ -65,7 +66,7 @@ def test_a_nan_is_not_drawn(make):
     assert all(cells[i].tolist() != WHITE for i in (0, 1, 3))
 
 
-VISIBLE = dict(color_map=GREY, opacity_function=[0, 1, 1, 1], interpolation=False)
+VISIBLE = {"color_map": GREY, "opacity_function": [0, 1, 1, 1], "interpolation": False}
 
 
 @pytest.mark.parametrize("make", [k3d.mip, k3d.volume])
@@ -92,3 +93,29 @@ def test_the_maximum_under_a_reversed_range_does_not_depend_on_the_side():
 
         # 0.9 is a tenth of the way from 1 to 0
         assert abs(pixel(image, 0.1, 0.1)[0] - 25) <= 3
+
+
+def test_the_editor_draws_the_opacity_on_the_axis_of_the_map():
+    prepare()
+    stops = pytest.headless.browser.execute_async_script("""
+        const done = arguments[arguments.length - 1];
+
+        require(["k3d"], function (lib) {
+            const node = document.createElement("div");
+            document.body.appendChild(node);
+
+            const editor = new lib.TransferFunctionEditor(node, {
+                colorMap: [-1, 0, 0, 0, 1, 1, 1, 1], opacityFunction: [0, 0, 0.25, 1, 1, 0.5],
+            }, function () {});
+            const seen = [editor.getOpacityFunction()];
+
+            editor.setOpacityFunction([0, 1, 1, 0]);
+            seen.push(editor.getOpacityFunction());
+            editor.setColorMap([0, 0, 0, 0, 10, 1, 1, 1]);
+            seen.push(editor.getOpacityFunction());
+            node.remove();
+            done(seen);
+        });
+    """)
+
+    assert stops == [[-1, 0, -0.5, 1, 1, 0.5], [-1, 1, 1, 0], [0, 1, 10, 0]]

@@ -19,24 +19,24 @@ NOTHING = np.zeros(0, np.float32)
 
 
 def _volume(**kwargs):
-    return k3d.volume(BLOB, **{**dict(color_map=JET, color_range=[0, 1], opacity_function=[]), **BOX, **kwargs})
+    return k3d.volume(BLOB, **{**{"color_map": JET, "color_range": [0, 1], "opacity_function": []}, **BOX, **kwargs})
 
 
 def _mip(**kwargs):
-    return k3d.mip(BLOB, **{**dict(color_map=JET, color_range=[0, 1], opacity_function=[]), **BOX, **kwargs})
+    return k3d.mip(BLOB, **{**{"color_map": JET, "color_range": [0, 1], "opacity_function": []}, **BOX, **kwargs})
 
 
 def _slice(**kwargs):
-    return k3d.volume_slice(BLOB, **{**dict(color_map=JET, color_range=[0, 1], slice_z=8), **BOX, **kwargs})
+    return k3d.volume_slice(BLOB, **{**{"color_map": JET, "color_range": [0, 1], "slice_z": 8}, **BOX, **kwargs})
 
 
 def _cubes(**kwargs):
-    given = dict(level=0.4, attribute=X.astype(np.float32), color_map=VIRIDIS, color_range=[-1, 1])
+    given = {"level": 0.4, "attribute": X.astype(np.float32), "color_map": VIRIDIS, "color_range": [-1, 1]}
     return k3d.marching_cubes(BLOB, **{**given, **BOX, **kwargs})
 
 
 def _mesh(**kwargs):
-    given = dict(side="double", attribute=VERTICES[:, 0], color_map=JET, color_range=[-1, 1])
+    given = {"side": "double", "attribute": VERTICES[:, 0], "color_map": JET, "color_range": [-1, 1]}
     return k3d.mesh(VERTICES, INDICES, **{**given, **kwargs})
 
 
@@ -45,7 +45,7 @@ def _volume_mesh(**kwargs):
 
 
 def _surface(**kwargs):
-    given = dict(heights=np.zeros((9, 9), np.float32), bounds=[-1, 1, -1, 1])
+    given = {"heights": np.zeros((9, 9), np.float32), "bounds": [-1, 1, -1, 1]}
     return k3d.surface(**{**given, **kwargs})
 
 

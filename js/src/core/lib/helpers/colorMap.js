@@ -53,6 +53,14 @@ function alignOpacity(stops, min, max) {
 }
 
 /**
+ * An opacity function as a flat list on the axis of a colormap, also a flat list.
+ */
+function opacityOnColorMap(opacity, colormap) {
+    return alignOpacity(toStops(opacity, 1, 1), colormap[0], colormap[colormap.length - 4])
+        .reduce((list, { at, value }) => list.concat(at, value), []);
+}
+
+/**
  * A colormap and an opacity function as one list of position, r, g, b, a. Stops sharing
  * a position are a step: the position comes twice, with the values left and right of it.
  */
@@ -313,4 +321,5 @@ module.exports = {
     createCanvasColorList,
     createSVGGradient,
     mergeColorMapWithOpacity,
+    opacityOnColorMap,
 };

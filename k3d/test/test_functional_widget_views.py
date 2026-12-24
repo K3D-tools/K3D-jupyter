@@ -87,6 +87,25 @@ def test_every_edit_of_a_plane_in_the_panel_arrives(bridge):
         assert bridge.json(sliced, "slice_planes") == [[1, 0, 0, constant]]
 
 
+def test_the_panel_of_a_mesh_sliced_by_a_series_of_planes(bridge):
+    count = "var f = plot('view').gui_map[arguments[0]].controllersMap.slice_planes;" \
+            "return f ? Object.keys(f.slicePlanes.map).length - 1 : -1"
+    sliced = triangle(slice_planes={0: [[1, 0, 0, -0.5]], 1: [[1, 0, 0, -0.2]]})
+    bridge.show(bridge.plot(sliced))
+
+    # a time series has no widgets
+    assert bridge.js(count, sliced.id) == -1
+
+    sliced.slice_planes = [[1, 0, 0, -0.5], [0, 0, 1, -0.5]]
+    bridge.pump()
+    assert bridge.js(count, sliced.id) == 2
+
+    sliced.slice_planes = {0: [[1, 0, 0, -0.5]], 1: [[1, 0, 0, -0.2]]}
+    bridge.pump()
+    assert bridge.js(count, sliced.id) == -1
+    assert bridge.errors() == []
+
+
 def test_the_panel_of_one_view_changes_the_others(bridge):
     mesh = triangle(color=0xFF0000)
     plot = bridge.plot(mesh)

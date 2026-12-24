@@ -9,6 +9,7 @@ const { guardIndices } = require('../helpers/Fn');
 const { scaleToColorRange } = require('../helpers/Fn');
 const { baseColor } = require('../helpers/Fn');
 const buffer = require('../../../core/lib/helpers/buffer');
+const { planeList } = require('../../../core/lib/helpers/planeGUI');
 const { colormapAt, uniform } = require('../helpers/nodes');
 const {
     hasData, isChanged, createColormap, updateColormap, refreshBounds,
@@ -41,16 +42,6 @@ const IMAGE_MAPS = [
  * @param {Object} config all configurations params from JSON
  * @return {Object} 3D object ready to render
  */
-
-// [a, b, c, d] per plane, out of nested lists or of an array sent as {data, shape}
-function slicePlanesOf(value) {
-    if (!hasData(value)) {
-        return Array.isArray(value) ? value : [];
-    }
-
-    return Array.from({ length: Math.floor(value.data.length / 4) }, (v, i) => (
-        Array.from(value.data.slice(i * 4, i * 4 + 4))));
-}
 
 function getSlicePlanesUniform(slicePlanes, modelMatrix) {
     const planes = slicePlanes.slice(0, maximumSlicePlanes).map((p) => {
@@ -466,7 +457,7 @@ function create(config, K3D) {
             geometry.computeVertexNormals();
         }
 
-        const slicePlanes = slicePlanesOf(config.slice_planes);
+        const slicePlanes = planeList(config.slice_planes);
 
         if (slicePlanes.length > 0) {
             if (slicePlanes.length > maximumSlicePlanes) {
@@ -634,7 +625,7 @@ module.exports = {
             }
         }
 
-        const slicePlanes = slicePlanesOf(currentValue(config, changes, 'slice_planes'));
+        const slicePlanes = planeList(currentValue(config, changes, 'slice_planes'));
 
         // the outline has a material of its own
         if ((slicePlanes.length > 0) !== Boolean(obj.material.uniforms)) {

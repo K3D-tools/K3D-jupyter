@@ -640,7 +640,7 @@ function bakeScalarFieldMesh(sourceMesh, json, field, toFieldCoords) {
     const colors = new Float32Array(position.count * 3);
 
     for (let i = 0; i < position.count; i++) {
-        const uvw = toFieldCoords(position.getX(i), position.getY(i), position.getZ(i));
+        const uvw = toFieldCoords(position.getX(i), position.getY(i), position.getZ(i), i);
         const rgba = colorMap(Fn.scaleToColorRange(
             sample(uvw[0], uvw[1], uvw[2]),
             json.color_range[0],
@@ -653,13 +653,15 @@ function bakeScalarFieldMesh(sourceMesh, json, field, toFieldCoords) {
     }
 
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    // baked into the colours, and an attribute the merged scene does not know
+    geometry.deleteAttribute('k3dFieldCoord');
 
     const material = new THREE.MeshStandardMaterial({
         vertexColors: true,
         roughness: typeof json.roughness !== 'undefined' ? json.roughness : 0.4,
         metalness: typeof json.metalness !== 'undefined' ? json.metalness : 0.0,
         opacity: typeof json.opacity !== 'undefined' ? json.opacity : 1.0,
-        side: Fn.getSide(json),
+        side: sourceMesh.material.side,
         flatShading: geometry.attributes.normal === undefined,
     });
 
@@ -940,13 +942,13 @@ function buildProxyForObject(sourceObj, json, camera) {
     }
 
     if (type === 'MarchingCubes' && usesColorMap(json)) {
-        // marching-cubes geometry lives in the unit cube [0,1], so local coordinates are
-        // already the normalized field coordinates (the -0.5 centering sits in the matrix)
+        const at = sourceObj.geometry.attributes.k3dFieldCoord;
+
         return bakeScalarFieldMesh(
             sourceObj,
             json,
             json.attribute,
-            (x, y, z) => [x, y, z],
+            (x, y, z, i) => [at.getX(i), at.getY(i), at.getZ(i)],
         );
     }
 
