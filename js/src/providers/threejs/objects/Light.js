@@ -1,6 +1,8 @@
 const THREE = require('three');
 const { RectAreaLightTexturesLib } = require('three/examples/jsm/lights/RectAreaLightTexturesLib.js');
-const { areAllChangesResolve, applyModelMatrix } = require('../helpers/Fn');
+const {
+    areAllChangesResolve, applyModelMatrix, currentConfig, hasChanged, isResolved,
+} = require('../helpers/Fn');
 
 // RectAreaLight shades through linearly transformed cosines, whose lookup tables three keeps
 // out of the core build: installed once, the first time an area light is made
@@ -66,8 +68,9 @@ function applyConfig(object, config) {
     if (light.isRectAreaLight) {
         light.width = typeof (config.width) !== 'undefined' ? config.width : 1.0;
         light.height = typeof (config.height) !== 'undefined' ? config.height : 1.0;
-        // a rect area light emits along its -z: lookAt turns that towards the target
-        light.lookAt(target);
+        // a rect area light emits along its -z. Aimed in the object's own space: light.lookAt()
+        // reads the target in the world's, through the matrix the object had before
+        light.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(position, target, light.up));
         // read by the path tracer only
         light.isCircular = Boolean(config.circular);
     }
@@ -119,15 +122,14 @@ module.exports = {
         const fields = ['position', 'target', 'color', 'intensity', 'distance', 'decay', 'angle', 'penumbra',
             'radius', 'width', 'height', 'circular', 'visible_to_camera', 'model_matrix'];
 
-        if (fields.some((key) => changes[key] && changes[key].timeSeries)) {
+        const merged = currentConfig(config, changes);
+
+        if (!isResolved(merged, fields) || !isResolved(changes, fields)) {
             return false;
         }
 
-        const merged = { ...config };
-
         fields.forEach((key) => {
-            if (typeof (changes[key]) !== 'undefined') {
-                merged[key] = changes[key];
+            if (hasChanged(changes, key)) {
                 resolvedChanges[key] = null;
             }
         });

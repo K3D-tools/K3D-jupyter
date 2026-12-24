@@ -1,7 +1,5 @@
 const VoxelsHelper = require('../helpers/Voxels');
 const _ = require('../../../lodash');
-const { areAllChangesResolve } = require('../helpers/Fn');
-const { commonUpdate } = require('../helpers/Fn');
 
 function K3DVoxelsMap(group) {
     const cx = group.coord.data[0];
@@ -158,126 +156,84 @@ module.exports = {
     },
 
     update(config, changes, obj, K3D) {
-        const resolvedChanges = {};
+        return VoxelsHelper.update(config, changes, obj, K3D, (resolvedChanges) => {
+            if (typeof (changes.chunks_ids) !== 'undefined' && !changes.chunks_ids.timeSeries) {
+                const idsMap = {};
+                const affectedIds = new Set();
 
-        if (typeof (changes.opacity) !== 'undefined' && !changes.opacity.timeSeries) {
-            // the greedy mesher bakes opacity < 1.0 into the geometry - crossing 1.0 rebuilds
-            if ((changes.opacity < 1.0) !== obj.userData.builtTransparent) {
-                return false;
-            }
-            obj.traverse((object) => {
-                if (object.material) {
-                    if (object.material.userData.outline) {
-                        object.material.uniforms.opacity.value = config.opacity * 0.75;
-                        object.material.opacity = object.material.uniforms.opacity.value;
-                    } else {
-                        object.material.opacity = config.opacity;
-                        object.material.depthWrite = config.opacity === 1.0;
-                        object.material.transparent = config.opacity !== 1.0;
-                    }
-                }
-            });
-
-            resolvedChanges.opacity = null;
-        }
-
-        if (typeof (changes.chunks_ids) !== 'undefined' && !changes.chunks_ids.timeSeries) {
-            const idsMap = {};
-            const affectedIds = new Set();
-
-            obj.children.forEach((g) => {
-                if (g.voxel) {
-                    idsMap[g.voxel.chunk.id] = g;
-                }
-            });
-
-            const ids = Object.keys(idsMap).reduce((p, v) => {
-                p.push(parseInt(v, 10));
-                return p;
-            }, []);
-
-            // Remove
-            _.difference(ids, changes.chunks_ids).forEach((id) => {
-                idsMap[id].voxel.chunk.voxels.neighbours.forEach((value) => {
-                    affectedIds.add(value.id);
-                });
-
-                obj.remove(idsMap[id]);
-
-                if (obj.outlineBatches) {
-                    obj.outlineBatches.remove(idsMap[id]);
-                }
-
-                obj.voxelsChunks = obj.voxelsChunks.filter((v) => v.id !== id);
-
-                idsMap[id].children.forEach((mesh) => {
-                    mesh.geometry.dispose();
-                    mesh.material.dispose();
-                });
-                idsMap[id] = null;
-            });
-
-            // Add new
-            _.difference(changes.chunks_ids, ids).forEach((id) => {
-                const chunk = prepareChunk(K3D.getWorld().chunkList[id].attributes, obj.voxelsChunks.length);
-                const mesh = obj.addChunk(chunk);
-
-                obj.voxelsChunks.push(chunk);
-                idsMap[id] = mesh;
-            });
-
-            obj.voxelsChunks.forEach((chunk) => {
-                chunk.voxels.setNeighbours(obj.voxelsChunks, chunk);
-            });
-
-            _.difference(changes.chunks_ids, ids).forEach((id) => {
-                const { chunk } = idsMap[id].voxel;
-
-                affectedIds.add(chunk.id);
-                chunk.voxels.neighbours.forEach((value) => {
-                    affectedIds.add(value.id);
-                });
-            });
-
-            // Update
-            affectedIds.forEach((id) => {
-                if (idsMap[id]) {
-                    obj.updateChunk(idsMap[id].voxel.chunk, true);
-                }
-            });
-
-            resolvedChanges.chunks_ids = null;
-        }
-
-        if (typeof (changes._hold_remeshing) !== 'undefined' && !changes._hold_remeshing.timeSeries) {
-            obj.holdRemeshing = config._hold_remeshing;
-
-            if (!config._hold_remeshing) {
-                obj.rebuildChunk();
-            }
-
-            resolvedChanges._hold_remeshing = null;
-        }
-
-        ['roughness', 'metalness'].forEach((key) => {
-            if (typeof (changes[key]) !== 'undefined' && !changes[key].timeSeries) {
-                obj.traverse((object) => {
-                    if (object.material && object.material[key] !== undefined
-                        && !object.material.userData.outline) {
-                        object.material[key] = config[key];
+                obj.children.forEach((g) => {
+                    if (g.voxel) {
+                        idsMap[g.voxel.chunk.id] = g;
                     }
                 });
 
-                resolvedChanges[key] = null;
+                const ids = Object.keys(idsMap).reduce((p, v) => {
+                    p.push(parseInt(v, 10));
+                    return p;
+                }, []);
+
+                // Remove
+                _.difference(ids, changes.chunks_ids).forEach((id) => {
+                    idsMap[id].voxel.chunk.voxels.neighbours.forEach((value) => {
+                        affectedIds.add(value.id);
+                    });
+
+                    obj.remove(idsMap[id]);
+
+                    if (obj.outlineBatches) {
+                        obj.outlineBatches.remove(idsMap[id]);
+                    }
+
+                    obj.voxelsChunks = obj.voxelsChunks.filter((v) => v.id !== id);
+
+                    idsMap[id].children.forEach((mesh) => {
+                        mesh.geometry.dispose();
+                        mesh.material.dispose();
+                    });
+                    idsMap[id] = null;
+                });
+
+                // Add new
+                _.difference(changes.chunks_ids, ids).forEach((id) => {
+                    const chunk = prepareChunk(K3D.getWorld().chunkList[id].attributes, obj.voxelsChunks.length);
+                    const mesh = obj.addChunk(chunk);
+
+                    obj.voxelsChunks.push(chunk);
+                    idsMap[id] = mesh;
+                });
+
+                obj.voxelsChunks.forEach((chunk) => {
+                    chunk.voxels.setNeighbours(obj.voxelsChunks, chunk);
+                });
+
+                _.difference(changes.chunks_ids, ids).forEach((id) => {
+                    const { chunk } = idsMap[id].voxel;
+
+                    affectedIds.add(chunk.id);
+                    chunk.voxels.neighbours.forEach((value) => {
+                        affectedIds.add(value.id);
+                    });
+                });
+
+                // Update
+                affectedIds.forEach((id) => {
+                    if (idsMap[id]) {
+                        obj.updateChunk(idsMap[id].voxel.chunk, true);
+                    }
+                });
+
+                resolvedChanges.chunks_ids = null;
+            }
+
+            if (typeof (changes._hold_remeshing) !== 'undefined' && !changes._hold_remeshing.timeSeries) {
+                obj.holdRemeshing = config._hold_remeshing;
+
+                if (!config._hold_remeshing) {
+                    obj.rebuildChunk();
+                }
+
+                resolvedChanges._hold_remeshing = null;
             }
         });
-
-        commonUpdate(config, changes, resolvedChanges, obj, K3D);
-
-        if (areAllChangesResolve(changes, resolvedChanges)) {
-            return Promise.resolve({ json: config, obj });
-        }
-
-        return false;
     },
 };
