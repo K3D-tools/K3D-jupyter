@@ -1,22 +1,21 @@
 const THREE = require('three');
 
-function init(K3D, gui, obj, prefix, dispatch) {
-    function change(render) {
-        obj.length = 0;
+function init(K3D, gui, planes, prefix, dispatch) {
+    // a new list each time: whoever holds the previous one compares them to see the change
+    function listPlanes() {
+        return Object.keys(gui[prefix].map).filter((key) => key !== 'addNew').map((key) => {
+            const data = gui[prefix].map[key].obj;
 
-        Object.keys(gui[prefix].map).forEach((key) => {
-            if (key !== 'addNew') {
-                const data = gui[prefix].map[key].obj;
-
-                obj.push([data.x, data.y, data.z, data.constant]);
-            }
+            return [data.x, data.y, data.z, data.constant];
         });
+    }
+
+    function change(render) {
+        dispatch(listPlanes());
 
         if (render) {
             K3D.render();
         }
-
-        dispatch(obj);
     }
 
     function refresh(current, render) {
@@ -62,15 +61,13 @@ function init(K3D, gui, obj, prefix, dispatch) {
 
         gui[prefix].map.addNew = gui.add({
             addPlane() {
-                obj.push([1, 0, 0, 0]);
-                init(K3D, gui, obj, prefix, dispatch);
-                K3D.render();
-                dispatch(obj);
+                init(K3D, gui, listPlanes().concat([[1, 0, 0, 0]]), prefix, dispatch);
+                change(true);
             },
         }, 'addPlane').name('Add new');
     }
 
-    while (obj.length < Object.keys(gui[prefix].map).length - 1) {
+    while (planes.length < Object.keys(gui[prefix].map).length - 1) {
         const i = Object.keys(gui[prefix].map).length - 1;
         const controllers = gui[prefix].map[i - 1].folder.controllers;
 
@@ -88,7 +85,7 @@ function init(K3D, gui, obj, prefix, dispatch) {
         }
     });
 
-    obj.forEach(function (plane, i) {
+    planes.forEach(function (plane, i) {
         if (typeof (gui[prefix].map[i]) === 'undefined') {
             const current = {
                 folder: gui.addFolder(`Plane #${gui[prefix].count++}`),

@@ -1,5 +1,4 @@
 const objectsGUIprovider = require('../../../core/lib/objectsGUIprovider');
-const { volumeShape } = require('../../../core/lib/helpers/chunkedField');
 
 module.exports = function (THREE) {
     THREE.VolumeSidesControls = function (object, domElement, K3D) {
@@ -269,7 +268,7 @@ module.exports = function (THREE) {
         }());
 
         this.changeSlice = function (json, change) {
-            const shape = volumeShape(json);
+            const shape = objectsGUIprovider.slicedShape(json);
 
             if (_mouseCurrent.x < 0.5 && _mouseCurrent.y < 0.5) {
                 json.slice_z += change;
@@ -291,25 +290,26 @@ module.exports = function (THREE) {
 
         this.changeLevels = function (json) {
             const change = _mouseCurrent.clone().sub(_mouseLast);
-            const mag = (json.color_range[1] - json.color_range[0]) * 0.5;
+            const range = Array.from(json.color_range);
+            const mag = (range[1] - range[0]) * 0.5;
 
             if (change.length() > 0) {
                 if (Math.abs(change.y) > EPS) {
-                    json.color_range[0] += change.y * mag;
-                    json.color_range[1] += change.y * mag;
+                    range[0] += change.y * mag;
+                    range[1] += change.y * mag;
                 }
 
                 if (Math.abs(change.x) > EPS) {
-                    json.color_range[0] += change.x * mag;
-                    json.color_range[1] -= change.x * mag;
+                    range[0] += change.x * mag;
+                    range[1] -= change.x * mag;
 
-                    if (json.color_range[0] >= json.color_range[1]) {
-                        json.color_range[0] = (json.color_range[0] + json.color_range[1]) * 0.5 - 1;
-                        json.color_range[1] = json.color_range[0] + 2;
+                    if (range[0] >= range[1]) {
+                        range[0] = (range[0] + range[1]) * 0.5 - 1;
+                        range[1] = range[0] + 2;
                     }
                 }
 
-                objectsGUIprovider.changeParameter(K3D, json, 'color_range', json.color_range, true);
+                objectsGUIprovider.changeParameter(K3D, json, 'color_range', range, true);
 
                 return true;
             }
@@ -390,7 +390,7 @@ module.exports = function (THREE) {
                 z: 0,
             };
             let sliceDistance = json[`slice_${axis}`];
-            const shape = volumeShape(json);
+            const shape = objectsGUIprovider.slicedShape(json);
 
             if (!obj) {
                 return {};
