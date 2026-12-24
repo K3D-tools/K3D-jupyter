@@ -65,7 +65,6 @@ def test_outlines_follow_a_resize_during_meshing(opacity):
     voxels[..., ::16] = 1
     pytest.plot += k3d.voxels(voxels, outlines=True, opacity=opacity)
     pytest.headless.sync(hold_until_refreshed=True)
-    pytest.headless.browser.set_script_timeout(60)
 
     result = pytest.headless.browser.execute_async_script(RESIZE_WHILE_LOADING)
 
