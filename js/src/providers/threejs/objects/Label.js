@@ -1,8 +1,8 @@
 const THREE = require('three');
-let katex = require('katex');
-const { areAllChangesResolve } = require('../helpers/Fn');
+const Fn = require('../helpers/Fn');
+const Labels = require('../helpers/Labels');
 
-katex = katex.default || katex;
+const { areAllChangesResolve } = Fn;
 
 /**
  * Loader strategy to handle Label object
@@ -12,37 +12,20 @@ katex = katex.default || katex;
  * @param {K3D}
  * @return {Object} 3D object ready to render
  */
-
-// KaTeX throws on bad LaTeX, and create() runs before the promise exists: the exception would
-// come out of load() and take the whole batch with it
-function renderLatex(domElement, text) {
-    try {
-        domElement.innerHTML = katex.renderToString(text, { displayMode: true });
-    } catch (error) {
-        console.warn('K3D: KaTeX could not render', text, error.message);
-        domElement.textContent = typeof (text) === 'string' ? text : '';
-    }
-}
-
 module.exports = {
     create(config, K3D) {
         config.visible = typeof (config.visible) !== 'undefined' ? config.visible : true;
         config.color = typeof (config.color) !== 'undefined' ? config.color : 0;
 
-        const modelMatrix = new THREE.Matrix4();
         const geometry = new THREE.BufferGeometry();
         const material = new THREE.MeshBasicMaterial({
             color: config.color,
         });
         const text = config.text || '\\KaTeX';
-        const { color } = config;
         const maxLength = config.max_length || 1.0;
         const { position } = config;
-        const size = config.size || 1;
         const object = new THREE.LineSegments(geometry, material);
-        const { overlayDOMNode } = K3D.getWorld();
         const world = K3D.getWorld();
-        let domElements = [];
         let i;
 
         if (position.data) {
@@ -51,37 +34,9 @@ module.exports = {
             object.positions = position;
         }
 
-        for (i = 0; i < object.positions.length / 3; i++) {
-            const domElement = document.createElement('div');
+        const domElements = Labels.createElements(config, text, object.positions.length / 3, world);
 
-            if (config.is_html) {
-                domElement.innerHTML = Array.isArray(text) ? text[i] : text;
-                domElement.style.cssText = 'pointer-events: all';
-            } else {
-                renderLatex(domElement, Array.isArray(text) ? text[i] : text);
-            }
-
-            domElement.style.position = 'absolute';
-            domElement.style.color = colorToHex(color);
-            domElement.style.fontSize = `${size}em`;
-
-            if (config.label_box) {
-                domElement.style.padding = '5px';
-                domElement.style.background = K3D.getWorld().targetDOMNode.style.backgroundColor;
-                domElement.style.border = `1px solid ${colorToHex(color)}`;
-                domElement.style.borderRadius = '10px';
-            }
-
-            overlayDOMNode.appendChild(domElement);
-            domElements.push(domElement);
-        }
-
-        if (config.model_matrix) {
-            modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-            object.applyMatrix4(modelMatrix);
-        }
-
-        object.updateMatrixWorld();
+        Fn.applyModelMatrix(object, config.model_matrix);
 
         object.frustumCulled = false;
 
@@ -103,13 +58,15 @@ module.exports = {
 
         function render() {
             // the loader only sets K3DObject.visible, and these elements live outside the scene
-            if (object.visible === false) {
-                domElements.forEach((domElement) => {
-                    domElement.style.display = 'none';
-                });
+            if (!Labels.isShown(object, world)) {
+                Labels.show(domElements, false);
 
                 return;
             }
+
+            const toLocal = new THREE.Matrix4().copy(object.matrixWorld).invert();
+
+            Labels.refreshBoxes(domElements, config, world);
 
             domElements.forEach((domElement, index) => {
                 let x;
@@ -237,7 +194,8 @@ module.exports = {
                         -(coord.y / world.height - 0.5) * 2.0,
                         coord.z,
                     );
-                    v.unproject(world.camera);
+                    // the leader ends at a point of the world, its vertices are the object's
+                    v.unproject(world.camera).applyMatrix4(toLocal);
 
                     object.positions.set([v.x, v.y, v.z], index * 6 + 3);
 
@@ -262,14 +220,8 @@ module.exports = {
         object.domElements = domElements;
 
         object.onRemove = function () {
-            domElements.forEach((domElement) => {
-                K3D.labels = K3D.labels.filter((value) => value.domElement !== domElement);
-
-                overlayDOMNode.removeChild(domElement);
-                domElement = null;
-            });
-
-            domElements = [];
+            K3D.labels = K3D.labels.filter((value) => !domElements.includes(value.domElement));
+            Labels.removeElements(domElements);
             K3D.off(K3D.events.BEFORE_RENDER, listenersId);
         };
 
@@ -281,31 +233,11 @@ module.exports = {
     update(config, changes, obj) {
         const resolvedChanges = {};
 
-        // one div per label was decided in create(): a different count has to be rebuilt
-        const incoming = changes.position && (changes.position.data || changes.position);
-        const wanted = incoming ? incoming.length / 3 : obj.domElements.length;
-        const labels = (typeof (changes.text) !== 'undefined' && Array.isArray(changes.text))
-            ? changes.text.length : obj.domElements.length;
-
-        if (wanted !== obj.domElements.length || labels !== obj.domElements.length) {
+        if (!Labels.sameCount(changes, obj, 3)) {
             return false;
         }
 
-        if (typeof (changes.text) !== 'undefined' && !changes.text.timeSeries) {
-            obj.domElements.forEach((domElement, i) => {
-                const text = Array.isArray(changes.text) ? changes.text[i] : changes.text;
-
-                if (config.is_html) {
-                    domElement.innerHTML = text;
-                    domElement.style.pointerEvents = 'all';
-                } else {
-                    renderLatex(domElement, text);
-                    domElement.style.pointerEvents = 'none';
-                }
-            });
-
-            resolvedChanges.text = null;
-        }
+        Labels.updateText(config, changes, resolvedChanges, obj);
 
         if (typeof (changes.position) !== 'undefined' && !changes.position.timeSeries) {
             const newData = changes.position.data || changes.position;
@@ -354,11 +286,4 @@ function toScreenPosition(obj, index, world) {
         y: vector.y,
         z: vector.z,
     };
-}
-
-function colorToHex(color) {
-    color = parseInt(color, 10) + 0x1000000;
-
-    return `#${color.toString(16)
-        .substr(1)}`;
 }

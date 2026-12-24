@@ -1,6 +1,7 @@
 const THREE = require('three');
-const { closestPowOfTwo } = require('../helpers/Fn');
-const { areAllChangesResolve } = require('../helpers/Fn');
+const Fn = require('../helpers/Fn');
+
+const { areAllChangesResolve, closestPowOfTwo, commonUpdate } = Fn;
 
 /**
  * Loader strategy to handle Text object
@@ -17,8 +18,7 @@ module.exports = {
         config.font_weight = typeof (config.font_weight) !== 'undefined' ? config.font_weight : 700;
 
         const { color } = config;
-        const { position } = config;
-        const size = config.size || 1.0;
+        const positions = config.position.data || config.position;
 
         // Setup font
         const fontFace = config.font_face || 'Courier New';
@@ -28,13 +28,7 @@ module.exports = {
         const object = new THREE.Group();
         let i;
 
-        if (position.data) {
-            object.positions = position.data;
-        } else {
-            object.positions = position;
-        }
-
-        for (i = 0; i < object.positions.length / 3; i++) {
+        for (i = 0; i < positions.length / 3; i++) {
             // Helper canvas
             const canvas = document.createElement('canvas');
             const context = canvas.getContext('2d');
@@ -62,33 +56,31 @@ module.exports = {
                 context.fillText(line, x, y);
             });
 
-            const sprite = getSprite(canvas, object, i, size, config);
-            object.add(sprite);
+            object.add(getSprite(canvas));
         }
+
+        placeSprites(object, config);
+        Fn.applyModelMatrix(object, config.model_matrix);
 
         return Promise.resolve(object);
     },
 
-    update(config, changes, obj) {
+    update(config, changes, obj, K3D) {
         const resolvedChanges = {};
+        const keys = ['position', 'size'].filter((key) => Fn.hasChanged(changes, key));
 
-        if (typeof (changes.position) !== 'undefined' && !changes.position.timeSeries) {
-            const positions = changes.position.data || changes.position;
+        if (keys.length > 0) {
+            // one sprite per text was decided in create()
+            if (!placeSprites(obj, Fn.currentConfig(config, changes))) {
+                return false;
+            }
 
-            obj.children.forEach((object, index) => {
-                object.position.fromArray(positions, index * 3);
+            keys.forEach((key) => {
+                resolvedChanges[key] = null;
             });
-
-            resolvedChanges.position = null;
         }
 
-        if (typeof (changes.size) !== 'undefined' && !changes.size.timeSeries) {
-            obj.children.forEach((object) => {
-                object.scale.set(changes.size, changes.size, changes.size);
-            });
-
-            resolvedChanges.size = null;
-        }
+        commonUpdate(config, changes, resolvedChanges, obj, K3D);
 
         if (areAllChangesResolve(changes, resolvedChanges)) {
             return Promise.resolve({
@@ -113,26 +105,31 @@ function getLongestLineWidth(lines, context) {
     }, 0);
 }
 
-function getSprite(canvas, object, index, size, config) {
-    const texture = new THREE.Texture(canvas);
-    const material = new THREE.SpriteMaterial({ map: texture });
-    const sprite = new THREE.Sprite(material);
-    const modelMatrix = new THREE.Matrix4();
+// false when there is another number of positions than sprites
+function placeSprites(object, config) {
+    const positions = Fn.given(config.position);
+    const size = config.size || 1.0;
 
-    texture.needsUpdate = true;
-
-    sprite.position.fromArray(object.positions, index * 3);
-    sprite.scale.set(size, size, size);
-    sprite.boundingBox = new THREE.Box3().setFromCenterAndSize(
-        new THREE.Vector3(),
-        new THREE.Vector3(size, size, size),
-    );
-    if (config.model_matrix) {
-        modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-        sprite.applyMatrix4(modelMatrix);
+    if (positions === null || positions.length !== object.children.length * 3) {
+        return false;
     }
 
-    sprite.updateMatrixWorld();
+    object.children.forEach((sprite, index) => {
+        sprite.position.fromArray(positions, index * 3);
+        sprite.scale.set(size, size, size);
+    });
+    object.updateMatrixWorld();
+
+    return true;
+}
+
+function getSprite(canvas) {
+    const texture = new THREE.Texture(canvas);
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture }));
+
+    texture.needsUpdate = true;
+    // in the sprite's own space: its scale is the size of the text
+    sprite.boundingBox = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(1, 1, 1));
 
     return sprite;
 }

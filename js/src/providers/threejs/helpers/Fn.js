@@ -42,7 +42,207 @@ function getSide(config) {
     return map[config.side] || map.front;
 }
 
+// what a zero scale becomes, against the largest axis: too small to see, still invertible
+const COLLAPSED_AXIS = 1e-6;
+
+/**
+ * Matrix4 of a row-major model_matrix; nothing given is the identity. A zero scale stays
+ * invertible, because three reads a singular matrix back as "no scale at all".
+ */
+function modelMatrix(field) {
+    const matrix = new THREE.Matrix4();
+    const data = field && (field.data || field);
+
+    if (!data || data.length !== 16) {
+        return matrix;
+    }
+
+    matrix.set(...data);
+
+    // not extractBasis: it answers a singular matrix with the identity's axes
+    const axes = [0, 1, 2].map((i) => new THREE.Vector3().setFromMatrixColumn(matrix, i));
+    const lengths = axes.map((axis) => axis.length());
+    const kept = [0, 1, 2].filter((i) => lengths[i] !== 0);
+
+    if (kept.length === 3) {
+        return matrix;
+    }
+
+    const size = COLLAPSED_AXIS * (Math.max(...lengths) || 1.0);
+
+    if (kept.length === 0) {
+        axes[0].set(1, 0, 0);
+    }
+
+    if (kept.length < 2) {
+        const i = kept.length === 0 ? 0 : kept[0];
+        const smallest = ['x', 'y', 'z'].reduce((a, b) => (Math.abs(axes[i][b]) < Math.abs(axes[i][a]) ? b : a));
+
+        axes[(i + 1) % 3][smallest] = 1.0;
+        axes[(i + 1) % 3].cross(axes[i]);
+    }
+
+    [0, 1, 2].forEach((i) => {
+        if (axes[i].lengthSq() === 0) {
+            axes[i].crossVectors(axes[(i + 1) % 3], axes[(i + 2) % 3]);
+        }
+
+        if (lengths[i] === 0) {
+            axes[i].normalize().multiplyScalar(size);
+        }
+    });
+
+    const translation = new THREE.Vector3().setFromMatrixPosition(matrix);
+
+    return matrix.makeBasis(axes[0], axes[1], axes[2]).setPosition(translation);
+}
+
+// position, quaternion and scale cannot hold a shear: the rest of the matrix is multiplied in here
+function updateShearedMatrix() {
+    this.matrix.compose(this.position, this.quaternion, this.scale).multiply(this.k3dShear);
+    this.matrixWorldNeedsUpdate = true;
+}
+
+/**
+ * Places an object: model_matrix times the offset the object was built with (initialPosition,
+ * initialScale). The one way for create() and update() alike. position, quaternion and scale
+ * stay live - the gizmo writes them - and a shear rides on top of them.
+ */
+function applyModelMatrix(object, field) {
+    const matrix = modelMatrix(field).multiply(new THREE.Matrix4().compose(
+        object.initialPosition || new THREE.Vector3(0, 0, 0),
+        new THREE.Quaternion(),
+        object.initialScale || new THREE.Vector3(1, 1, 1),
+    ));
+
+    // back to Object3D.prototype's
+    delete object.updateMatrix;
+    delete object.k3dShear;
+
+    matrix.decompose(object.position, object.quaternion, object.scale);
+    object.updateMatrix();
+
+    const tolerance = 1e-5 * matrix.getMaxScaleOnAxis();
+    // the volume shaders march a box of translation, rotation and scale alone
+    const uniforms = object.material && object.material.uniforms;
+    const rigid = Boolean(uniforms && uniforms.rotation && uniforms.translation);
+
+    if (!rigid && matrix.elements.some((v, i) => Math.abs(v - object.matrix.elements[i]) > tolerance)) {
+        object.quaternion.normalize();
+        object.updateMatrix();
+        object.k3dShear = object.matrix.clone().invert().multiply(matrix);
+        object.updateMatrix = updateShearedMatrix;
+        object.updateMatrix();
+    }
+
+    object.updateMatrixWorld();
+}
+
+/**
+ * The values of an array trait, null when there are none: an empty array counts as not given.
+ */
+function given(field) {
+    const data = field && (field.data || field);
+
+    return data && data.length > 0 ? data : null;
+}
+
+/**
+ * An array trait with one value per item. One of another length would make WebGPU drop the
+ * whole frame, other objects included, so it is named and left out.
+ */
+function perItem(config, key, count, what) {
+    const data = given(config[key]);
+
+    if (data !== null && data.length !== count) {
+        console.warn(`K3D.${what}: ${key} has ${data.length} values where ${count} are needed - drawing without it`);
+
+        return null;
+    }
+
+    return data;
+}
+
+/**
+ * Keeps an object with nothing in it - no points, no edges - out of the render. Drawing buffers
+ * of zero length invalidates the frame on WebGPU, and with it every other object.
+ */
+function skipWhenEmpty(object) {
+    const { index, attributes, instanceCount } = object.geometry;
+
+    if (attributes.position.count === 0 || (index && index.count === 0)
+        || instanceCount === 0 || object.count === 0) {
+        object.layers.disableAll();
+    }
+}
+
+/** Whether update() has a value for the trait, rather than the keyframes of a time series. */
+function hasChanged(changes, key) {
+    return typeof (changes[key]) !== 'undefined' && (changes[key] === null || !changes[key].timeSeries);
+}
+
+/** The json as it stands after `changes`: what create() would be given now. */
+function currentConfig(config, changes) {
+    const current = { ...config };
+
+    Object.keys(changes).forEach((key) => {
+        if (hasChanged(changes, key)) {
+            current[key] = changes[key];
+        }
+    });
+
+    return current;
+}
+
+/** Whether none of the traits is the raw keyframes of a time series. */
+function isResolved(config, keys) {
+    return keys.every((key) => !config[key] || !config[key].timeSeries);
+}
+
+/**
+ * One object type drawn by several shaders. The object remembers the one that built it, so a
+ * change of shader - alone, with other traits or in a time series - is always a rebuild.
+ * @param {Object} shaders the strategy of each shader
+ * @param {Function} nameOf the trait's value to a key of `shaders`
+ * @param {Function} normalize fills in the defaults of a json
+ */
+function byShader(shaders, nameOf, normalize) {
+    return {
+        create(config, K3D) {
+            normalize(config);
+
+            const name = nameOf(config.shader);
+
+            return shaders[name].create(config, K3D).then((object) => {
+                object.k3dShader = name;
+
+                return object;
+            });
+        },
+
+        update(config, changes, obj, K3D) {
+            const { shader, ...rest } = changes;
+
+            if (shader !== undefined
+                && (!hasChanged(changes, 'shader') || nameOf(shader) !== obj.k3dShader)) {
+                return false;
+            }
+
+            return shaders[obj.k3dShader].update(config, rest, obj, K3D);
+        },
+    };
+}
+
 module.exports = {
+    given,
+    isResolved,
+    byShader,
+    perItem,
+    skipWhenEmpty,
+    hasChanged,
+    currentConfig,
+    modelMatrix,
+    applyModelMatrix,
     scaleToColorRange,
     /**
      * Finds the nearest (greater than x) power of two of given x
@@ -112,14 +312,7 @@ module.exports = {
      * @return {Number}
      */
     baseColor(config, sources, fallback) {
-        const given = sources.some((key) => {
-            const value = config[key];
-
-            return Boolean(value && ((value.data && value.data.length > 0)
-                || (Array.isArray(value) && value.length > 0)));
-        });
-
-        return given ? 0xffffff : fallback;
+        return sources.some((key) => given(config[key]) !== null) ? 0xffffff : fallback;
     },
 
     /**
@@ -489,26 +682,7 @@ module.exports = {
         });
         if (resolvedChanges.model_matrix !== null && typeof (changes.model_matrix) !== 'undefined'
             && !changes.model_matrix.timeSeries) {
-            const modelMatrix = new THREE.Matrix4();
-
-            modelMatrix.set.apply(modelMatrix, changes.model_matrix.data);
-
-            if (obj.initialPosition) {
-                obj.position.copy(obj.initialPosition);
-            } else {
-                obj.position.set(0.0, 0.0, 0.0);
-            }
-
-            obj.rotation.set(0.0, 0.0, 0.0);
-
-            if (obj.initialScale) {
-                obj.scale.copy(obj.initialScale);
-            } else {
-                obj.scale.set(1.0, 1.0, 1.0);
-            }
-
-            obj.applyMatrix4(modelMatrix);
-            obj.updateMatrixWorld();
+            applyModelMatrix(obj, changes.model_matrix);
 
             if (obj.transformControls) {
                 obj.transformControls.getHelper().updateMatrixWorld();
