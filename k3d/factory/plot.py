@@ -284,7 +284,8 @@ def plot(
     clipping_planes : array_like, optional
         List of clipping planes, each [A, B, C, D] of Ax + By + Cz + D = 0. Default is [].
     hidden_object_ids : list, optional
-        Ids of objects hidden without changing their visible trait. Default is [].
+        Ids of objects left out of the 3D quarter of camera_mode='volume_sides'; the slices of
+        the other three still show them. Default is [].
     slice_viewer_object_id : int, optional
         Id of the object shown in the slice viewer, -1 for none. Default is -1.
     slice_viewer_direction : str, optional

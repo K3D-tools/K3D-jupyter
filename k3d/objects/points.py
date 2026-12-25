@@ -3,8 +3,16 @@
 import numpy as np
 from traitlets import TraitError, Unicode, validate
 
-from ..helpers import Array, Float, Int, array_serialization_wrap, get_bounding_box_points
-from .base import EPSILON, DrawableWithCallback, ListOrArray, TimeSeries, resolve_color
+from ..helpers import (
+    Array,
+    Float,
+    Int,
+    _flatten_frames,
+    array_serialization_wrap,
+    get_bounding_box_points,
+    minmax,
+)
+from .base import EPSILON, DrawableWithCallback, ListOrArray, TimeSeries, has_data, resolve_color
 
 
 class Points(DrawableWithCallback):
@@ -131,4 +139,8 @@ class Points(DrawableWithCallback):
         return proposal["value"]
 
     def get_bounding_box(self):
-        return get_bounding_box_points(self.positions, self.model_matrix)
+        sizes = self.point_sizes if has_data(self.point_sizes) else self.point_size
+        # a dot is measured in pixels, the others take room in the scene
+        radius = 0.0 if self.shader == "dot" else 0.5 * minmax(_flatten_frames(sizes))[1]
+
+        return get_bounding_box_points(self.positions, self.model_matrix, radius)

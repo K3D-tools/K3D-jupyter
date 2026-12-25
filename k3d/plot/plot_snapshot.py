@@ -284,17 +284,21 @@ class PlotSnapshotMixin:
 
         import msgpack
 
-        data = msgpack.unpackb(zlib.decompress(data), strict_map_key=False)
-        self.voxel_chunks = []
+        # the browser packs a typed array as an extension type, whose data are the plain bytes
+        data = msgpack.unpackb(zlib.decompress(data), strict_map_key=False, ext_hook=lambda code, raw: raw)
+        chunks = []
         if "plot" in data:
             self.set_plot_params(data["plot"])
         if "objects" in data:
             for o in data["objects"]:
                 self += create_object(o)
         if "chunkList" in data:
-            for o in data["chunkList"]:
-                self.voxel_chunks.append(create_object(o, True))
-        return data, self.voxel_chunks
+            # a dict by id when the browser wrote it
+            listed = data["chunkList"]
+            chunks = [create_object(o, True) for o in (listed.values() if isinstance(listed, dict) else listed)]
+            loaded = {chunk.id for chunk in chunks}
+            self.voxel_chunks = [chunk for chunk in self.voxel_chunks if chunk.id not in loaded] + chunks
+        return data, chunks
 
     def get_binary_snapshot_objects(
             self, voxel_chunks: Optional[List[Any]] = None
@@ -385,4 +389,6 @@ class PlotSnapshotMixin:
         for key, value in params.items():
             trait = by_key.get(key)
             if trait is not None:
+                if trait != "custom_data" and isinstance(value, dict):
+                    value = {k: v for k, v in value.items() if k != "timeSeries"}  # a mark of the browser's
                 setattr(self, trait, value)

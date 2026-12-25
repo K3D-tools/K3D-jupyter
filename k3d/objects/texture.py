@@ -74,7 +74,7 @@ class Texture(DrawableWithCallback):
         puv = np.asarray(self.puv, dtype=np.float64).flatten()
 
         if puv.shape[0] != 9:
-            return get_bounding_box(self.model_matrix)
+            return get_bounding_box(self.model_matrix, [-0.5, 0.5, -0.5, 0.5, 0.0, 0.0])
 
         # the quad is p, p + u, p + v, p + u + v - not the unit square
         p, u, v = puv[0:3], puv[3:6], puv[6:9]

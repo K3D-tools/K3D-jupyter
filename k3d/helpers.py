@@ -219,7 +219,7 @@ def to_plain(value: Any) -> Any:
     if isinstance(value, np.generic):
         return value.item()
     if isinstance(value, dict):
-        return {k: to_plain(v) for k, v in value.items()}
+        return {to_plain(k) if isinstance(k, np.generic) else k: to_plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [to_plain(v) for v in value]
     return value
@@ -266,7 +266,7 @@ def to_json(
     # no typed array for it in the browser: booleans, strings and objects travel as a list
     if isinstance(input, np.ndarray) and input.dtype.kind not in "uif":
         return to_json(name, input.tolist(), obj, compression_level)
-    if isinstance(input, list):
+    if isinstance(input, (list, tuple)):
         property = obj[name]
         return [
             to_json(idx, v, property, compression_level) for idx, v in enumerate(input)
@@ -275,7 +275,7 @@ def to_json(
         return array_to_json(np.frombuffer(input, dtype=np.uint8), compression_level)
     if isinstance(input, np.ndarray):
         return array_to_json(input, compression_level)
-    if isinstance(input, np.number):
+    if isinstance(input, np.generic):
         return input.tolist()
     return input
 
@@ -455,6 +455,9 @@ def pack_colors(colors: Any) -> Tuple[Any, Any]:
 
     array = np.asarray(colors)
 
+    if array.dtype == object:
+        array = np.array(array.tolist())  # what the elements are, a number type
+
     if array.ndim != 2 or array.shape[1] not in (3, 4):
         return colors, None
 
@@ -568,7 +571,8 @@ def minmax(arr: np.ndarray) -> TypingList[float]:
     list
         Array of two numbers, NaN when the array holds no finite value.
     """
-    arr = np.asarray(arr)
+    # what a mask hides is no value either
+    arr = arr.compressed() if isinstance(arr, np.ma.MaskedArray) else np.asarray(arr)
 
     if arr.size == 0:
         return [float("nan"), float("nan")]
@@ -650,7 +654,8 @@ def check_attribute_color_range(
 
     for i in range(0, len(color_range), 2):
         if color_range[i] == color_range[i + 1]:
-            color_range[i + 1] += 1.0
+            # 1.0 is nothing to a large float32
+            color_range[i + 1] += max(1.0, abs(color_range[i]) * 1e-6)
 
     return color_range
 
@@ -876,7 +881,7 @@ def _model_matrices(model_matrix):
     return [np.asarray(matrix, dtype=np.float64).reshape(4, 4) for matrix in frames]
 
 
-def get_bounding_box_points(arr, model_matrix):
+def get_bounding_box_points(arr, model_matrix, radius=0.0):
     """Return the minimum and maximum coordinates on x, y, z axes.
 
     Parameters
@@ -885,6 +890,8 @@ def get_bounding_box_points(arr, model_matrix):
         Array of vertices [x, y, z].
     model_matrix : ndarray
         Matrix of numbers. Must have four columns.
+    radius : float, optional
+        Room every point takes around itself, by default 0.0.
 
     Returns
     -------
@@ -899,7 +906,7 @@ def get_bounding_box_points(arr, model_matrix):
     if points.shape[0] == 0:
         return None
 
-    boundary = np.dstack([points.min(axis=0), points.max(axis=0)]).flatten()
+    boundary = np.dstack([points.min(axis=0) - radius, points.max(axis=0) + radius]).flatten()
 
     return get_bounding_box(model_matrix, boundary)
 
@@ -914,7 +921,7 @@ def _flatten_frames(arr):
     return np.asarray(arr, dtype=np.float64).flatten()
 
 
-def get_bounding_box_point(position, model_matrix=None):
+def get_bounding_box_point(position, model_matrix=None, radius=0.0):
     """Return the boundaries of one or more 3D positions.
 
     Parameters
@@ -923,6 +930,8 @@ def get_bounding_box_point(position, model_matrix=None):
         One position, n positions, or a time series of either.
     model_matrix : ndarray, optional
         Matrix of numbers the renderer applies to the position. Must have four columns.
+    radius : float, optional
+        Room taken around each position, by default 0.0.
 
     Returns
     -------
@@ -936,7 +945,7 @@ def get_bounding_box_point(position, model_matrix=None):
         return None
 
     points = d.reshape(-1, 3)
-    boundary = np.dstack([np.nanmin(points, axis=0), np.nanmax(points, axis=0)]).flatten()
+    boundary = np.dstack([np.nanmin(points, axis=0) - radius, np.nanmax(points, axis=0) + radius]).flatten()
 
     if model_matrix is None:
         return boundary

@@ -1,7 +1,7 @@
 import warnings
 import weakref
 from functools import reduce
-from typing import Any, Optional
+from typing import Any, Optional, Tuple
 from typing import List as TypingList
 
 import numpy as np
@@ -20,8 +20,48 @@ def _as_matrix(value: Any) -> Any:
     return np.array(value, dtype=np.float32).reshape((4, 4))
 
 
+def _parts(matrix: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Translation and rotation of a matrix, and the scale and shear left over."""
+    linear = np.asarray(matrix, dtype=np.float64)[:3, :3]
+    scale = np.linalg.norm(linear, axis=0)
+    if np.linalg.det(linear) < 0.0:
+        scale[0] = -scale[0]
+
+    # the nearest rotation: a flattened axis, which has no direction, gets one here
+    left, _, right = np.linalg.svd(linear / np.where(scale == 0.0, 1.0, scale))
+    rotation = left @ np.diag([1.0, 1.0, np.linalg.det(left @ right)]) @ right
+
+    return np.asarray(matrix, dtype=np.float64)[:3, 3], rotation, rotation.T @ linear
+
+
+def _turn(rotation: np.ndarray, part: float) -> np.ndarray:
+    """A part of a rotation, about its own axis."""
+    angle = np.arccos(np.clip((np.trace(rotation) - 1.0) / 2.0, -1.0, 1.0))
+    if angle < 1e-7:
+        return np.identity(3)
+
+    # of the symmetric part, whose axis is there for a half turn too
+    values, vectors = np.linalg.eigh((rotation + rotation.T) / 2.0)
+    axis = vectors[:, np.argmax(values)]
+    skew = np.array([rotation[2, 1] - rotation[1, 2], rotation[0, 2] - rotation[2, 0], rotation[1, 0] - rotation[0, 1]])
+    if axis @ skew < 0.0:
+        axis = -axis
+
+    cross = np.array([[0.0, -axis[2], axis[1]], [axis[2], 0.0, -axis[0]], [-axis[1], axis[0], 0.0]])
+    return np.identity(3) + np.sin(part * angle) * cross + (1.0 - np.cos(part * angle)) * (cross @ cross)
+
+
+def _between(a: np.ndarray, b: np.ndarray, part: float) -> np.ndarray:
+    """Between two matrices as the browser goes: a rotation turns, it does not shrink on the way."""
+    (move_a, turn_a, rest_a), (move_b, turn_b, rest_b) = _parts(a), _parts(b)
+    matrix = np.identity(4)
+    matrix[:3, :3] = turn_a @ _turn(turn_a.T @ turn_b, part) @ (rest_a * (1.0 - part) + rest_b * part)
+    matrix[:3, 3] = move_a * (1.0 - part) + move_b * part
+    return matrix
+
+
 def _matrix_at(matrix: Any, time: Any) -> np.ndarray:
-    """The matrix at a time, between keyframes blended linearly as the browser does."""
+    """The matrix at a time, between keyframes as the browser has it."""
     if not isinstance(matrix, dict):
         return matrix
     if time in matrix:
@@ -35,7 +75,7 @@ def _matrix_at(matrix: Any, time: Any) -> np.ndarray:
 
     low, high = times[after - 1], times[after]
     part = min(max((float(time) - low) / (high - low), 0.0), 1.0)
-    return matrix[keys[after - 1]] * (1.0 - part) + matrix[keys[after]] * part
+    return _between(matrix[keys[after - 1]], matrix[keys[after]], part)
 
 
 def get_bounds_fit_matrix(
@@ -95,13 +135,16 @@ class Transform:
         translation : list of float, optional
             Translation vector [dx, dy, dz].
         rotation : list of float, optional
-            Quaternion as [gamma, axis_x, axis_y, axis_z].
+            Angle in radians and axis as [gamma, axis_x, axis_y, axis_z]. Read back, the attribute
+            is the unit quaternion made of them, not the four numbers given.
         scaling : list of float, optional
             Scaling coefficients [sx, sy, sz].
         custom_matrix : np.ndarray, optional
             4x4 custom transformation matrix, or a dict of them for a time series.
         parent : Transform, optional
             Parent transform for hierarchy.
+            Between the keys of a turning parent an object away from its pivot goes straight,
+            not round: give the parent more keys for an arc.
         """
         # Validate and assign parameters
         self.bounds = bounds

@@ -101,6 +101,7 @@ class TimeSeries(Union):
             except (TypeError, ValueError):
                 raise TraitError("%s: a time series is keyed by time, not by %r" % (self.name, key)) from None
 
+        value = {key.item() if isinstance(key, np.generic) else key: frame for key, frame in value.items()}
         error = None
 
         with obj.cross_validation_lock:
@@ -491,6 +492,10 @@ class Group(Drawable):
 
         return self.__objs[key]
 
+    def clone(self):
+        """A group of clones of the members, each with the model_matrix it has now."""
+        return Group(*(obj.clone() for obj in self))
+
     @property
     def transform(self):
         """The Transform at the root of a hierarchy read from a file, None otherwise."""
@@ -557,4 +562,10 @@ def clone_object(obj: TypingAny) -> TypingAny:
         if k in obj._synced_props and k not in ["id", "type"]:
             param[k] = _own_copy(obj[k])
 
-    return type(obj)(**param)
+    clone = type(obj)(**param)
+
+    # a colour nobody chose is not chosen by cloning
+    if getattr(obj, "_automatic_colors", None):
+        clone._follow_color_sources(obj._automatic_colors, obj._color_sources)
+
+    return clone
