@@ -92,6 +92,10 @@ module.exports = function objectsApi(self, context) {
         return true;
     }
 
+    // which of the objects came first, by id: what draws first where nothing else decides
+    const drawingOrder = new Map();
+    let drawnObjects = 0;
+
     function supersedeLoads(id) {
         sequence += 1;
         applied[id] = sequence;
@@ -197,6 +201,13 @@ module.exports = function objectsApi(self, context) {
 
         // skip non-webgl objects
         if (object.type !== 'Text' && object.type !== 'Text2d') {
+            // a rebuilt or shown again object keeps its place among the others
+            if (!drawingOrder.has(object.id)) {
+                drawnObjects += 1;
+                drawingOrder.set(object.id, drawnObjects);
+            }
+
+            K3DObject.k3dOrder = drawingOrder.get(object.id);
             world.K3DObjects.add(K3DObject);
         }
 
@@ -247,6 +258,7 @@ module.exports = function objectsApi(self, context) {
         supersedeLoads(id);
         removeObjectFromScene(id);
         delete world.ObjectsListJson[id];
+        drawingOrder.delete(id);
 
         if (id === self.parameters.colorbarObjectId) {
             self.setColorMapLegend(-1);

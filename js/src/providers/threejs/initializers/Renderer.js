@@ -25,6 +25,26 @@ function chooseBackend(K3D) {
     return 'webgpu';
 }
 
+// three's own order, but objects at one distance go by their place in the plot: three takes the
+// Object3D id, which a rebuilt object gets anew
+function byPlace(a, b) {
+    return a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder;
+}
+
+function orderOf(item) {
+    let { object } = item;
+
+    while (object && object.k3dOrder === undefined) {
+        object = object.parent;
+    }
+
+    return object ? object.k3dOrder : 0;
+}
+
+function byOrder(a, b) {
+    return orderOf(a) - orderOf(b) || a.id - b.id;
+}
+
 /**
  * Renderer initializer for Three.js library
  * @this K3D.Core world
@@ -80,6 +100,9 @@ module.exports = function (K3D) {
     self.renderer.toneMapping = THREE.NoToneMapping;
     self.renderer.setClearColor(0, 0);
     self.renderer.autoClear = false;
+
+    self.renderer.setOpaqueSort((a, b) => byPlace(a, b) || a.z - b.z || byOrder(a, b));
+    self.renderer.setTransparentSort((a, b) => byPlace(a, b) || b.z - a.z || byOrder(a, b));
 
     self.renderer.onDeviceLost = function (info) {
         K3D.disable();
