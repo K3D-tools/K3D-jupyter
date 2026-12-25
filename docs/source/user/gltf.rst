@@ -129,6 +129,10 @@ expects; K3D keeps the values it displays and converts on the way out.
 .. versionchanged:: 3.2.0
     Colours used to be written as displayed, so the model came out brighter elsewhere.
 
+.. versionchanged:: 3.3.2
+    The model stands upright. glTF is y-up, and K3D's z-up coordinates used to be written as they
+    are, so it lay on its back elsewhere; ``k3d.glb(file, up='z')`` still reads those files.
+
 -------------------
 Reading glTF scenes
 -------------------
@@ -140,8 +144,7 @@ objects, one :ref:`mesh` per glTF primitive - with its textures, normal, metalne
 occlusion and emissive maps and its alpha mode - so it can be changed, hidden and path traced
 like any other object, and every part shows up in the panel under the file's name.
 
-A file exported from K3D reads back the same. It is z-up already, so ``up='z'`` keeps it
-upright - the default turns glTF's y up into K3D's z up:
+A file exported from K3D reads back the same:
 
 .. code:: python3
 
@@ -151,7 +154,7 @@ upright - the default turns glTF's y up into K3D's z up:
         glb = yield
 
         copy = k3d.plot()
-        copy += k3d.glb(glb, up='z')
+        copy += k3d.glb(glb)
         copy.display()
 
     round_trip()

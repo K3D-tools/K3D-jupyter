@@ -226,6 +226,9 @@ class PlotSnapshotMixin:
         object to shader='mesh' is enough to bring it into the export.
 
         The grid, axes, lights and color legend are not part of the model and never exported.
+
+        .. versionchanged:: 3.3.2
+            The model stands upright in the file: glTF is y up, and K3D's z up used to be written as it is.
         """
         self.send({"msg_type": "fetch_gltf"})
 

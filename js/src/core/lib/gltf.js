@@ -293,9 +293,14 @@ function getGLTF(K3D) {
         );
     }
 
+    const scene = exportScene(world.K3DObjects, names, excluded);
+
+    // K3D's z up is glTF's y up: -90 degrees about x, exact
+    scene.matrix.premultiply(new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1));
+
     return new Promise((resolve, reject) => {
         new GLTFExporter().parse(
-            exportScene(world.K3DObjects, names, excluded),
+            scene,
             resolve,
             reject,
             { binary: true, onlyVisible: true },

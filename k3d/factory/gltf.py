@@ -964,13 +964,13 @@ def glb(
     ----------
     source : str, os.PathLike, bytes or file-like
         Path of a .glb file, or its bytes - a .glb is self-contained, so bytes from
-        anywhere do, e.g. ``plot.fetch_gltf()`` output.
+        anywhere do, e.g. ``headless.get_gltf()`` output.
     scene : int or str, optional
         Index or name of the scene to read, by default the file's default scene.
     up : {'y', 'z'}, optional
         The axis pointing up in the file. glTF is 'y' up and K3D 'z' up, so by default
-        the model is turned upright; 'z' keeps the coordinates as they are - K3D's own
-        exports are z up.
+        the model is turned upright; 'z' keeps the coordinates as they are - for files
+        K3D itself exported before 3.3.2, which were z up.
     group : str, optional
         Group of every object in the panel, by default the file name without extension.
     compression_level : int, optional

@@ -20,14 +20,13 @@ INDICES = np.array([[0, 1, 2], [0, 2, 3]], np.uint32)
 
 
 def _round_trip():
-    # K3D's own exports are already z up
     return {obj.name: obj for obj in _read_back()}
 
 
 def _read_back():
     pytest.headless.sync(hold_until_refreshed=True)
 
-    return list(k3d.glb(pytest.headless.get_gltf(), up="z"))
+    return list(k3d.glb(pytest.headless.get_gltf()))
 
 
 def _render():
@@ -130,3 +129,14 @@ def test_points_of_countless_colours_stay_a_file_one_can_open():
 
     assert len(back) == 1000
     assert 100 < len({obj.color for obj in back}) <= 256
+
+
+def test_the_model_stands_upright_in_the_file():
+    prepare()
+    # K3D's z up has to land on glTF's y up, whatever reads the file
+    pytest.plot += k3d.points(np.array([[0, 0, 5]], np.float32), point_size=0.1, shader="mesh", name="top")
+    pytest.headless.sync(hold_until_refreshed=True)
+    (top,) = list(k3d.glb(pytest.headless.get_gltf(), up="z"))
+    boxes = np.asarray(top.get_bounding_box(), float)
+
+    np.testing.assert_allclose((boxes[0::2] + boxes[1::2]) / 2, [0, 5, 0], atol=1e-5)
