@@ -1,6 +1,7 @@
 const loader = require('../lib/Loader');
 const objectsGUIProvider = require('../lib/objectsGUIprovider');
 const timeSeries = require('../lib/timeSeries');
+const serialize = require('../lib/helpers/serialize');
 const { hasColorRange } = require('../lib/colorMapLegend');
 const _ = require('../../lodash');
 
@@ -278,6 +279,32 @@ module.exports = function objectsApi(self, context) {
      */
     self.setChunkList = function (json) {
         world.chunkList = json;
+    };
+
+    /**
+     * Add a voxel chunk, for the groups that name it in chunks_ids, or replace the one of its id
+     * @memberof K3D.Core
+     * @param {Object} chunk as serialized
+     */
+    self.setChunk = function (chunk) {
+        const attributes = Object.keys(chunk).reduce((prev, key) => {
+            prev[key] = serialize.deserialize(chunk[key]);
+
+            return prev;
+        }, {});
+        const isKnown = Boolean(world.chunkList[attributes.id]);
+
+        world.chunkList[attributes.id] = { attributes };
+
+        if (isKnown) {
+            Object.keys(world.ObjectsListJson).forEach((id) => {
+                const object = self.getObjectById(id);
+
+                if (object && object.updateChunk) {
+                    object.updateChunk(attributes);
+                }
+            });
+        }
     };
 
     /**

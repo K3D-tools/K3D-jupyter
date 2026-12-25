@@ -762,7 +762,8 @@ def voxels_group(
         List of `chunks` in format {voxels 'np.array, coord' [x,y,z], multiple: number}. Default
         is None.
     chunks_ids : list, optional
-        Ids of the VoxelChunk objects the group is assembled from. Default is None.
+        Ids of the VoxelChunk objects the group is assembled from. A snapshot and the headless
+        browser take those objects from the list `plot.voxel_chunks`. Default is None.
     color_map : list, optional
         A list of float quadruplets (attribute value, R, G, B), sorted by attribute value. The
         first quadruplet should have value 0.0, the last 1.0; R, G, B are RGB color components in

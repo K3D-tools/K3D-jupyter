@@ -120,6 +120,19 @@ function prepareChunk(group, idx) {
     };
 }
 
+// the chunks among `ids` the browser holds: one it never got is left out, not the whole group
+function knownChunks(K3D, ids) {
+    const { chunkList } = K3D.getWorld();
+
+    return ids.filter((id) => {
+        if (!chunkList[id]) {
+            console.warn(`K3D: a voxels group names chunk ${id}, which is not among the plot's voxel_chunks`);
+        }
+
+        return Boolean(chunkList[id]);
+    });
+}
+
 /**
  * Loader strategy to handle SparseVoxels object
  * @method Voxel
@@ -138,7 +151,7 @@ module.exports = {
         }
 
         if (typeof (config.chunks_ids) !== 'undefined') {
-            config.chunks_ids.forEach((chunkId, idx) => {
+            knownChunks(K3D, config.chunks_ids).forEach((chunkId, idx) => {
                 chunkList.push(prepareChunk(K3D.getWorld().chunkList[chunkId].attributes, idx));
             });
         }
@@ -193,8 +206,10 @@ module.exports = {
                     idsMap[id] = null;
                 });
 
+                const added = knownChunks(K3D, _.difference(changes.chunks_ids, ids));
+
                 // Add new
-                _.difference(changes.chunks_ids, ids).forEach((id) => {
+                added.forEach((id) => {
                     const chunk = prepareChunk(K3D.getWorld().chunkList[id].attributes, obj.voxelsChunks.length);
                     const mesh = obj.addChunk(chunk);
 
@@ -206,7 +221,7 @@ module.exports = {
                     chunk.voxels.setNeighbours(obj.voxelsChunks, chunk);
                 });
 
-                _.difference(changes.chunks_ids, ids).forEach((id) => {
+                added.forEach((id) => {
                     const { chunk } = idsMap[id].voxel;
 
                     affectedIds.add(chunk.id);

@@ -172,6 +172,9 @@
           // the wrong scene, and the first sync of a session used to do exactly that
           let objectPromises = [];
 
+          // and the voxel chunks before the groups that name them
+          data.chunks_diff.forEach(function (chunk) { K3DInstance.setChunk(chunk); });
+
           Object.keys(data.objects_diff).forEach(function (k) {
             let diff = data.objects_diff[k];
 
