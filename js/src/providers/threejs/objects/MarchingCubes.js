@@ -6,6 +6,7 @@ const yieldingLoop = require('../../../core/lib/helpers/yieldingLoop');
 const { isChunked, createChunkedField } = require('../../../core/lib/helpers/chunkedField');
 const { polygoniseCell, scratchFor, concat } = require('../../../core/lib/helpers/marchingCubesChunked');
 const marchingCubesCompute = require('../helpers/marchingCubesCompute');
+const { checkTexture3DSize } = require('../helpers/volumeField');
 const {
     areAllChangesResolve, typedArrayToThree,
 } = require('../helpers/Fn');
@@ -146,6 +147,8 @@ module.exports = {
             const peel = K3D.parameters.depthPeels !== 0;
 
             if (colored) {
+                checkTexture3DSize(config.attribute.shape, K3D);
+
                 const colormap = createColormap(config);
                 const texture = new THREE.Data3DTexture(
                     filterableScalarData(config.attribute.data),

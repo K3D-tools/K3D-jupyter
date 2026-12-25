@@ -5,6 +5,7 @@ const { areAllChangesResolve } = require('../helpers/Fn');
 const { applyModelMatrix, commonUpdate } = require('../helpers/Fn');
 const { getSide } = require('../helpers/Fn');
 const { guardIndices } = require('../helpers/Fn');
+const { checkTexture3DSize } = require('../helpers/volumeField');
 const {
     scaleToRange, colormapAt, filterableScalarData, uniform,
 } = require('../helpers/nodes');
@@ -25,6 +26,8 @@ module.exports = {
     create(config, K3D) {
         config.color = typeof (config.color) !== 'undefined' ? config.color : 255;
         config.opacity = typeof (config.opacity) !== 'undefined' ? config.opacity : 1.0;
+
+        checkTexture3DSize(config.volume.shape, K3D);
 
         const colorRange = config.color_range;
         const vertices = (config.vertices && config.vertices.data) || null;
