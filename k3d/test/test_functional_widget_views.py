@@ -1,6 +1,8 @@
 """A change made in the page - panel, gizmo, pointer - reaches the kernel, the page's own
 description of the object and every other view of the plot, once each.
 """
+import base64
+import time
 from io import BytesIO
 
 import numpy as np
@@ -351,3 +353,130 @@ def test_a_slice_through_a_volume_series_has_its_panel(bridge):
     assert bridge.js("return Boolean(plot('view').getObjectById(arguments[0]))", cut.id)
     assert bridge.js(limits, cut.id) == [7, 5, 3]
     assert bridge.errors() == []
+
+
+def _play(bridge, seconds, name="view"):
+    """Seconds of the plot against seconds of the clock while it plays."""
+    now = "var p = plot(arguments[0]); return [p.parameters.time, performance.now() / 1000];"
+    start = bridge.js(now, name)
+    deadline = time.time() + seconds
+
+    while time.time() < deadline:
+        bridge._exchange()
+        time.sleep(0.02)
+
+    end = bridge.js(now, name)
+
+    return (end[0] - start[0]) / (end[1] - start[1])
+
+
+def test_two_views_play_at_the_speed_of_one(bridge):
+    mesh = triangle()
+    mesh.vertices = {t: mesh.vertices * (1 + t / 100) for t in (0, 50)}
+    plot = bridge.plot(mesh, fps=10)
+    bridge.show(plot, "a")
+    bridge.show(plot, "b")
+    plot.start_auto_play()
+
+    assert _play(bridge, 3, "a") == pytest.approx(1.0, abs=0.2)
+
+    # the other one takes over from the view that led
+    bridge.js("hide('a')")
+    assert _play(bridge, 2, "b") == pytest.approx(1.0, abs=0.3)
+
+    plot.stop_auto_play()
+    bridge.pump()
+    assert not bridge.js("return plot('b').autoPlayed")
+
+
+def test_a_plot_started_before_it_is_shown_plays(bridge):
+    mesh = triangle()
+    mesh.vertices = {t: mesh.vertices * (1 + t / 100) for t in (0, 50)}
+    plot = bridge.plot(mesh, fps=10)
+    plot.start_auto_play()
+    bridge._exchange()
+    bridge.js("show(arguments[0], 'view')", plot.comm.comm_id)
+    bridge.pump(until=lambda: bridge.js("return Boolean(plot('view') && plot('view').autoPlayed)"))
+    assert _play(bridge, 1) > 0.5
+
+    # stopped in the panel, the next view stays still
+    bridge.js("plot('view').stopAutoPlay()")
+    bridge.pump()
+    assert plot._auto_play is False
+
+
+def test_custom_data_set_live_reaches_the_page(bridge):
+    plot = bridge.plot(triangle(), custom_data={"a": 1})
+    bridge.show(plot)
+    plot.custom_data = {"a": np.arange(2)}
+    bridge.pump()
+
+    assert bridge.js("return plot('view').parameters.customData") == {"a": [0, 1]}
+
+
+def _picture(plot):
+    return np.asarray(Image.open(BytesIO(base64.b64decode(plot.screenshot))).convert("RGB")).astype(int)
+
+
+def test_yielded_screenshots_come_one_for_one_with_two_views(bridge):
+    mesh = triangle()
+    plot = bridge.plot(mesh)
+    bridge.show(plot, "a")
+    bridge.show(plot, "b")
+    seen = []
+
+    @plot.yield_screenshots
+    def film():
+        for color in (0xFF0000, 0x00FF00, 0x0000FF):
+            mesh.color = color
+            plot.fetch_screenshot(only_canvas=True)
+            seen.append((yield))
+
+    film()
+    bridge.pump(until=lambda: len(seen) == 3)
+
+    for i, data in enumerate(seen):
+        image = np.asarray(Image.open(BytesIO(data)).convert("RGB")).astype(int)
+        drawn = image[image.min(axis=2) < 100]
+        assert drawn.mean(axis=0).argmax() == i
+
+
+def test_a_screenshot_has_what_was_added_before_it(bridge):
+    plot = bridge.plot(triangle(color=0xFF0000))
+    bridge.show(plot)
+    plot += triangle(color=0x0000FF, translation=[-1, 0, 0])
+    plot.fetch_screenshot(only_canvas=True)
+    bridge.pump(until=lambda: plot.screenshot)
+    first = _picture(plot)
+    bridge.pump()
+    plot.fetch_screenshot(only_canvas=True)
+    bridge.pump()
+
+    assert np.abs(first - _picture(plot)).max() <= 8
+
+
+def test_a_plot_opens_at_the_first_frame_of_its_camera_animation(bridge):
+    for fit in (False, True):
+        plot = bridge.plot(triangle())
+        plot.camera_auto_fit = fit
+        plot.camera_animation = {0: [3, -3, 1, 0, 0, 0, 0, 0, 1], 1: [0, -5, 2, 0, 0, 0, 0, 0, 1]}
+        bridge.show(plot, "fit%d" % fit)
+        position = bridge.js("return plot(arguments[0]).getWorld().camera.position.toArray()", "fit%d" % fit)
+
+        assert position == pytest.approx([3, -3, 1], abs=1e-4)
+
+
+def test_a_snapshot_of_the_page_loads_in_python(bridge):
+    mesh = triangle(color=0x123456)
+    mesh.vertices = {0: mesh.vertices, 1: mesh.vertices * 2}
+    plot = bridge.plot(mesh)
+    bridge.show(plot)
+    data = bridge.js("var s = plot('view').getSnapshot(1); var t = ''; s.forEach(function (b) {"
+                     " t += String.fromCharCode(b); }); return btoa(t);")
+    loaded = k3d.plot()
+    loaded.load_binary_snapshot(base64.b64decode(data))
+    copy = loaded.objects[0]
+
+    assert copy.color == 0x123456
+    np.testing.assert_array_equal(copy.vertices["1"], mesh.vertices[1])
+    np.testing.assert_array_equal(copy.indices, mesh.indices)

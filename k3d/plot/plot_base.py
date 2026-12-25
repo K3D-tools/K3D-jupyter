@@ -1,3 +1,4 @@
+import uuid
 import warnings
 from typing import Any, Optional
 from typing import Dict as TypingDict
@@ -5,12 +6,12 @@ from typing import List as TypingList
 
 import ipywidgets as widgets
 from traitlets import Any as TraitAny
-from traitlets import Bool, Dict, List, TraitError, Unicode, validate
+from traitlets import Bool, Dict, List, TraitError, Unicode, default, validate
 
 from .._version import __version__ as version
 from .._widget import K3DAnyWidget
 from ..environments import load as load_environment
-from ..helpers import Float, Int, environment_from_json, environment_to_json, json_to_array
+from ..helpers import Float, Int, environment_from_json, environment_to_json, json_to_array, to_plain
 from ..objects import Drawable, ListOrArray, TimeSeries
 
 
@@ -40,6 +41,14 @@ class PlotBase(K3DAnyWidget):
     menu_visibility = Bool(True).tag(sync=True)
     screenshot_scale = Float().tag(sync=True)
     time = Float().tag(sync=True)
+    _auto_play = Bool(False).tag(sync=True)
+    # what the views of one plot know each other by: every view gets a model object of its own
+    _plot_id = Unicode(read_only=True).tag(sync=True)
+
+    @default("_plot_id")
+    def _default_plot_id(self):
+        return uuid.uuid4().hex
+
     time_speed = Float().tag(sync=True)
     time_interpolation = Bool(True).tag(sync=True)
     grid = ListOrArray((-1, -1, -1, 1, 1, 1), minlen=6, maxlen=6).tag(sync=True)
@@ -48,7 +57,7 @@ class PlotBase(K3DAnyWidget):
     background_color = Int().tag(sync=True)
     voxel_paint_color = Int().tag(sync=True)
     camera = ListOrArray(minlen=9, maxlen=9, empty_ok=True).tag(sync=True)
-    camera_animation = TimeSeries(List(default_value=[])).tag(sync=True)
+    camera_animation = TimeSeries(ListOrArray(default_value=[])).tag(sync=True)
     camera_no_rotate = Bool(False).tag(sync=True)
     camera_no_zoom = Bool(False).tag(sync=True)
     camera_no_pan = Bool(False).tag(sync=True)
@@ -225,7 +234,9 @@ class PlotBase(K3DAnyWidget):
     additional_js_code = Unicode().tag(sync=True)
     manipulate_mode = Unicode().tag(sync=True)
     hidden_object_ids = List(default_value=[]).tag(sync=True)
-    custom_data = Dict(default_value=None, allow_none=True).tag(sync=True)
+    custom_data = Dict(default_value=None, allow_none=True).tag(
+        sync=True, to_json=lambda value, obj: to_plain(value), from_json=lambda value, obj: value
+    )
 
     objects: TypingList[Drawable] = []
 

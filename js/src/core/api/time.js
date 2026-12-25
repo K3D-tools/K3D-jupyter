@@ -14,6 +14,9 @@ module.exports = function timeApi(self, context) {
         changeParameters,
     } = context;
 
+    // of several views playing one plot a single one moves the time: the widget says which
+    self.leadsTime = () => true;
+
     self.startAutoPlay = function () {
         timeSeries.startAutoPlay(self, changeParameters);
     };

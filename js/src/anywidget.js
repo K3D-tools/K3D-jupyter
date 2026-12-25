@@ -32,6 +32,11 @@ function runOnEveryPlot(id, cb) {
     });
 }
 
+// the views of one plot on this page, oldest first
+function viewsOf(model) {
+    return REG.plots.filter((v) => v.K3DInstance && v.model.get('_plot_id') === model.get('_plot_id'));
+}
+
 function deserialized(model, key) {
     return serialize.deserialize(model.get(key));
 }
@@ -341,6 +346,9 @@ const PLOT_HANDLERS = {
             trackRender(v, v.K3DInstance.setTime(v.model.get('time')));
         }
     },
+    custom_data: (v) => {
+        v.K3DInstance.parameters.customData = v.model.get('custom_data');
+    },
     fps: (v) => v.K3DInstance.setFps(v.model.get('fps')),
     time_speed: (v) => v.K3DInstance.setTimeSpeed(v.model.get('time_speed')),
     time_interpolation: (v) => v.K3DInstance.setTimeInterpolation(v.model.get('time_interpolation')),
@@ -436,6 +444,33 @@ const PLOT_HANDLERS = {
     additional_js_code: (v) => {
         v.K3DInstance.setAdditionalJsCode(v.model.get('additional_js_code'));
         v.evalInContext();
+    },
+};
+
+const ANSWERS = {
+    fetch_screenshot(view, { mime = 'image/png', quality, only_canvas: onlyCanvas }) {
+        const { K3DInstance } = view;
+
+        return K3DInstance.getScreenshot(K3DInstance.parameters.screenshotScale, onlyCanvas).then((canvas) => {
+            const url = canvas.toDataURL(mime, quality === null ? undefined : quality);
+
+            // a browser that cannot encode the format quietly hands back a PNG
+            if (!url.startsWith(`data:${mime}`)) {
+                console.warn(`K3D: this browser cannot encode ${mime} screenshots, sending PNG.`);
+            }
+
+            saveAnswer(view, 'screenshot', url.split(',')[1]);
+        });
+    },
+    fetch_snapshot(view, obj) {
+        saveAnswer(view, 'snapshot', view.K3DInstance.getHTMLSnapshot(obj.compression_level));
+    },
+    fetch_gltf(view) {
+        return view.K3DInstance.getGLTF().then((glb) => {
+            saveAnswer(view, 'gltf', buffer.arrayBufferToBase64(glb));
+        }, (e) => {
+            console.error('Failed to export glTF.', e);
+        });
     },
 };
 
@@ -541,33 +576,10 @@ function renderPlot({ model, el }) {
                 }
             }
 
-            if (obj.msg_type === 'fetch_screenshot') {
-                const mime = obj.mime || 'image/png';
-                const quality = obj.quality === null || obj.quality === undefined ? undefined : obj.quality;
-
-                view.K3DInstance.getScreenshot(view.K3DInstance.parameters.screenshotScale, obj.only_canvas)
-                    .then((canvas) => {
-                        const url = canvas.toDataURL(mime, quality);
-
-                        // a browser that cannot encode the format quietly hands back a PNG
-                        if (!url.startsWith(`data:${mime}`)) {
-                            console.warn(`K3D: this browser cannot encode ${mime} screenshots, sending PNG.`);
-                        }
-
-                        saveAnswer(view, 'screenshot', url.split(',')[1]);
-                    });
-            }
-
-            if (obj.msg_type === 'fetch_snapshot') {
-                saveAnswer(view, 'snapshot', view.K3DInstance.getHTMLSnapshot(obj.compression_level));
-            }
-
-            if (obj.msg_type === 'fetch_gltf') {
-                view.K3DInstance.getGLTF().then((glb) => {
-                    saveAnswer(view, 'gltf', buffer.arrayBufferToBase64(glb));
-                }, (e) => {
-                    console.error('Failed to export glTF.', e);
-                });
+            // one answer to one question, however many views show the plot
+            if (ANSWERS[obj.msg_type] && viewsOf(model)[0] === view) {
+                // what was sent before the question is part of the answer
+                Promise.allSettled(view.renderPromises).then(() => ANSWERS[obj.msg_type](view, obj));
             }
 
             if (obj.msg_type === 'start_auto_play') {
@@ -688,6 +700,7 @@ function renderPlot({ model, el }) {
 
             if (model.get('camera_auto_fit') === false) {
                 view.K3DInstance.setCamera(model.get('camera'));
+                view.K3DInstance.applyCameraAnimation();
             }
         } catch (e) {
             console.error(e);
@@ -771,6 +784,19 @@ function renderPlot({ model, el }) {
             (change) => saveChanges(model, change.key, change.value, { owner: view }),
         );
 
+        const playing = () => viewsOf(model).filter((v) => v.K3DInstance.autoPlayed);
+
+        view.K3DInstance.leadsTime = () => playing()[0] === view;
+
+        view.autoPlayChange = view.K3DInstance.on(view.K3DInstance.events.AUTO_PLAY_CHANGE, () => {
+            saveChanges(model, '_auto_play', playing().length > 0, { owner: view });
+        });
+
+        // started before this view was there to hear it
+        if (model.get('_auto_play')) {
+            view.K3DInstance.startAutoPlay();
+        }
+
         // a relayed object has no model in this context, so its callback travels over the
         // plot comm carrying the id the kernel needs to find the object
         const sendCallback = (id, message) => {
@@ -826,6 +852,7 @@ function renderPlot({ model, el }) {
             view.K3DInstance.off(view.K3DInstance.events.CAMERA_CHANGE, view.cameraChangeId);
             view.K3DInstance.off(view.K3DInstance.events.OBJECT_CHANGE, view.GUIObjectChanges);
             view.K3DInstance.off(view.K3DInstance.events.PARAMETERS_CHANGE, view.GUIParametersChanges);
+            view.K3DInstance.off(view.K3DInstance.events.AUTO_PLAY_CHANGE, view.autoPlayChange);
             view.K3DInstance.off(view.K3DInstance.events.VOXELS_CALLBACK, view.voxelsCallback);
             view.K3DInstance.off(view.K3DInstance.events.OBJECT_HOVERED, view.objectHoverCallback);
             view.K3DInstance.off(view.K3DInstance.events.OBJECT_CLICKED, view.objectClickCallback);

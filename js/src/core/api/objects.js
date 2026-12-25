@@ -182,6 +182,7 @@ module.exports = function objectsApi(self, context) {
         if (self.parameters.renderOnChange || force) {
             if (!isUpdate) {
                 self.getWorld().setCameraToFitScene();
+                self.applyCameraAnimation();
             }
 
             if (GUI.controls) {

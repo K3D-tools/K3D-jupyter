@@ -213,7 +213,10 @@ function startAutoPlay(K3D, changeParameters) {
 
         const { fps, timeSpeed } = K3D.parameters;
 
-        if (Math.round((time * fps) / 1000.0) !== Math.round((lastTick * fps) / 1000.0)) {
+        if (!K3D.leadsTime()) {
+            // the time comes from another view of the same plot
+            lastTick = time;
+        } else if (Math.round((time * fps) / 1000.0) !== Math.round((lastTick * fps) / 1000.0)) {
             // on from the current time, so that a time or a speed set meanwhile is kept
             const { min, max } = getObjectsWithTimeSeriesAndMinMax(K3D);
             let newT = K3D.parameters.time + ((time - lastTick) / 1000.0) * timeSpeed;
