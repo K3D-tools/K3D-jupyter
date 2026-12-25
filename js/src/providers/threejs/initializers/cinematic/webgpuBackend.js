@@ -239,6 +239,14 @@ module.exports = function createWebGPUBackend(renderer) {
         ));
     }
 
+    // three builds a kernel over several turns, and a scene handed over between two of them left the
+    // kernel half old, half new - and unbuildable from then on. Only the GPU's part stays asynchronous
+    function buildKernelsInOneTurn() {
+        const nodes = renderer._nodes;
+
+        nodes.getForComputeAsync = async (computeNode) => nodes.getForCompute(computeNode);
+    }
+
     return {
         isSupported() {
             return this.unsupportedReason() === null;
@@ -267,6 +275,7 @@ module.exports = function createWebGPUBackend(renderer) {
         },
 
         init() {
+            buildKernelsInOneTurn();
             tracer = new WebGPUPathTracer(renderer);
             // one kernel per sample round rather than the wavefront's logic/material/trace chain:
             // on an RTX 4070 the wavefront reached 67 spp/s on a mesh and 59 on a CT volume at
