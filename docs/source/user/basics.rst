@@ -189,8 +189,8 @@ for every ``fetch_screenshot()`` it calls without one of its own.
 The size of that PNG is the plot's own ``width`` and ``height`` times
 ``plot.screenshot_scale`` (2.0 by default), and nothing else -- not the resolution the
 interactive view happens to be drawing at. That view lowers its own resolution to hold
-``plot.minimum_fps`` when you set one, and a browser on a HiDPI screen raises it whether
-you set one or not; before 3.1.0 both reached the file, so a screenshot came out smaller because
+``plot.minimum_fps`` when you set one, and a HiDPI screen raises it, up to twice the plot's
+own size, whether you set one or not; before 3.1.0 both reached the file, so a screenshot came out smaller because
 the last few frames had been slow, and the same notebook produced different sizes on
 different machines.
 

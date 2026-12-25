@@ -156,6 +156,8 @@ function createControls(self, K3D) {
 const MIN_QUALITY = 0.25;
 // a display paces the frames unevenly: a frame this much late still keeps the rate
 const FRAME_TOLERANCE = 1.1;
+// beyond two device pixels to a CSS pixel the eye gains little and the GPU pays for all of them
+const MAX_PIXEL_RATIO = 2;
 
 /**
  * Canvas initializer for Three.js library
@@ -172,8 +174,18 @@ module.exports = function (K3D) {
     let intervalsPtr = 0;
     let qualityFactor = 1.0;
 
-    function changeQuality(quality) {
-        self.renderer.setPixelRatio(window.devicePixelRatio * quality);
+    /** @returns {Boolean} whether the resolution changed: by quality, a zoom or another display */
+    function updatePixelRatio() {
+        const display = self.targetDOMNode.ownerDocument.defaultView || window;
+        const ratio = Math.max(1, Math.min(MAX_PIXEL_RATIO, display.devicePixelRatio)) * qualityFactor;
+
+        if (self.renderer.getPixelRatio() === ratio) {
+            return false;
+        }
+
+        self.renderer.setPixelRatio(ratio);
+
+        return true;
     }
 
     function guessQualityFactor(time) {
@@ -242,7 +254,7 @@ module.exports = function (K3D) {
             }
 
             if (oldQualityFactor !== qualityFactor) {
-                changeQuality(qualityFactor);
+                updatePixelRatio();
                 K3D.render();
                 intervals.fill(1000.0 / (1.5 * K3D.parameters.minimumFps));
 
@@ -255,7 +267,9 @@ module.exports = function (K3D) {
         } else if (qualityFactor !== 1.0) {
             qualityFactor = 1.0;
             lastFrameTime = null;
-            changeQuality(qualityFactor);
+        }
+
+        if (updatePixelRatio()) {
             K3D.render();
         }
 
@@ -313,6 +327,7 @@ module.exports = function (K3D) {
         K3D.dispatch(K3D.events.MOUSE_LEAVE);
     }
 
+    updatePixelRatio();
     this.renderer.setSize(this.width, this.height);
     this.targetDOMNode.appendChild(this.renderer.domElement);
 
