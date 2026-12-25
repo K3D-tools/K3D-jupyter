@@ -104,6 +104,8 @@ function sanitizeMaterial(material, json) {
             roughness: 1.0,
             metalness: 0.0,
         });
+        // an unlit material has no such parameters: an edit must not bring them in
+        clean.userData.k3dFixedSurface = true;
 
         if (material.map) {
             clean.map = material.map;
@@ -1031,12 +1033,14 @@ module.exports = function createSceneProxy(K3D) {
                         return;
                     }
 
-                    if (typeof json.roughness !== 'undefined'
+                    const fixed = node.material.userData.k3dFixedSurface === true;
+
+                    if (!fixed && typeof json.roughness !== 'undefined'
                         && node.material.roughness !== undefined) {
                         node.material.roughness = json.roughness;
                     }
 
-                    if (typeof json.metalness !== 'undefined'
+                    if (!fixed && typeof json.metalness !== 'undefined'
                         && node.material.metalness !== undefined) {
                         node.material.metalness = json.metalness;
                     }
