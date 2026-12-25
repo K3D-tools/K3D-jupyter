@@ -49,6 +49,7 @@ class PlotCameraMixin:
         """
         if bounds is None:
             bounds = self.get_auto_grid()
+        bounds = np.asarray(bounds, dtype=np.float64)
         center = (bounds[::2] + bounds[1::2]) / 2.0
         radius = 0.5 * np.sum(np.abs(bounds[::2] - bounds[1::2]) ** 2) ** 0.5
         if not radius > 0.0:

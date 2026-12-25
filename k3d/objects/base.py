@@ -169,6 +169,9 @@ def volume_dtype(value, rgb=True):
     if value.shape == (0,):
         return value.astype(np.float32)
 
+    if value.ndim < 3:
+        raise TraitError("a volume needs three axes, not the shape %s" % (value.shape,))
+
     # colour per voxel is measured, and uint8 is how it is measured; casting it to float32
     # would quadruple a photographic volume and add no precision that exists in the data
     if rgb and rgb_volume_channels(value) and value.dtype == np.uint8:
@@ -256,6 +259,24 @@ class Drawable(K3DModelWidget):
 
     def __getitem__(self, name):
         return getattr(self, name)
+
+    _transform = None
+
+    @property
+    def transform(self):
+        """The Transform giving the object its model_matrix, None when there is none."""
+        return self._transform
+
+    @transform.setter
+    def transform(self, value):
+        if self._transform is not None:
+            self._transform.remove_drawable(self)
+
+        self._transform = value
+
+        if value is not None:
+            value.add_drawable(self)
+            self.model_matrix = value.model_matrix
 
     # traits a colormap reads; one set live fills in an empty color_range, as the factories do
     _color_range_sources = ()
@@ -505,6 +526,18 @@ class Group(Drawable):
         return arg
 
 
+def _own_copy(value: TypingAny) -> TypingAny:
+    """Arrays copied, those of a list or of keyframes too: an edit in place stays in one object."""
+    if isinstance(value, np.ndarray):
+        return value.copy()
+    if isinstance(value, dict):
+        return {k: _own_copy(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_own_copy(v) for v in value]
+
+    return value
+
+
 def clone_object(obj: TypingAny) -> TypingAny:
     """Clone an existing object.
 
@@ -522,6 +555,6 @@ def clone_object(obj: TypingAny) -> TypingAny:
 
     for k, _v in obj.traits().items():
         if k in obj._synced_props and k not in ["id", "type"]:
-            param[k] = obj[k]
+            param[k] = _own_copy(obj[k])
 
     return type(obj)(**param)

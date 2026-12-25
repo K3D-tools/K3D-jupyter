@@ -110,6 +110,13 @@ class Points(DrawableWithCallback):
 
         self.set_trait("type", "Points")
 
+    @validate("positions")
+    def _validate_positions(self, proposal):
+        shape = proposal["value"].shape
+        if (len(shape) > 1 and shape[-1] != 3 and proposal["value"].size) or proposal["value"].size % 3:
+            raise TraitError("positions has wrong shape: %s ((n, 3) required)" % (shape,))
+        return proposal["value"]
+
     @validate("colors")
     def _validate_colors(self, proposal):
         if type(self.positions) is dict:

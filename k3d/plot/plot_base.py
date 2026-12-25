@@ -82,6 +82,20 @@ class PlotBase(K3DAnyWidget):
         sync=True, to_json=environment_to_json, from_json=environment_from_json
     )
 
+    @validate("camera_fov")
+    def _validate_camera_fov(self, proposal):
+        if not 0.0 < proposal["value"] < 180.0:
+            raise TraitError("camera_fov must be between 0 and 180 degrees")
+
+        return proposal["value"]
+
+    @validate("screenshot_scale")
+    def _validate_screenshot_scale(self, proposal):
+        if not proposal["value"] > 0.0:
+            raise TraitError("screenshot_scale must be greater than 0")
+
+        return proposal["value"]
+
     @validate("backend")
     def _validate_backend(self, proposal):
         if proposal["value"] not in ("auto", "webgpu", "webgl2"):

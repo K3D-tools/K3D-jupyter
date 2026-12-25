@@ -125,6 +125,12 @@ class MarchingCubes(ChunkedVolume, DrawableWithCallback):
         sync=True, **array_serialization_wrap("model_matrix")
     )
 
+    @validate("scalar_field")
+    def _validate_scalar_field(self, proposal):
+        if proposal["value"].size and proposal["value"].ndim != 3:
+            raise TraitError("scalar_field needs three axes, not the shape %s" % (proposal["value"].shape,))
+        return proposal["value"]
+
     def get_bounding_box(self):
         return get_bounding_box(self.model_matrix)
 

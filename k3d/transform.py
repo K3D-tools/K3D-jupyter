@@ -1,3 +1,4 @@
+import warnings
 import weakref
 from functools import reduce
 from typing import Any, Optional
@@ -6,6 +7,7 @@ from typing import List as TypingList
 import numpy as np
 
 _epsilon = 1e-6
+_PLACEMENT = ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax", "translation", "rotation", "scaling", "model_matrix")
 _MATRICES = ("parent_matrix", "custom_matrix", "model_matrix")
 
 
@@ -281,7 +283,12 @@ class Transform:
 
     def add_drawable(self, drawable: Any) -> None:
         """Register a Drawable to have its model_matrix overwritten after changes to the transform or its parent."""
-        self.drawables.append(weakref.ref(drawable))
+        if not any(ref() is drawable for ref in self.drawables):
+            self.drawables.append(weakref.ref(drawable))
+
+    def remove_drawable(self, drawable: Any) -> None:
+        """Stop overwriting the model_matrix of a Drawable, which keeps the one it has."""
+        self.drawables[:] = [ref for ref in self.drawables if ref() is not drawable]
 
     def parent_updated(self) -> None:
         """Read updated parent transform matrix and update own model_matrix.
@@ -355,8 +362,18 @@ def process_transform_arguments(drawable: Any, **kwargs: Any) -> Any:
     ------
     ValueError
         Provided transform argument is not a Transform object.
+    TypeError
+        An argument none of the above, a misspelled one for example.
     """
+    unknown = sorted(set(kwargs) - {"transform", "bounds", *_PLACEMENT})
+    if unknown:
+        raise TypeError("unexpected keyword argument(s): %s" % ", ".join(unknown))
+
     if "transform" in kwargs:
+        ignored = [name for name in _PLACEMENT if kwargs.get(name) is not None]
+        if ignored:
+            warnings.warn("transform is given, so these are ignored: %s" % ", ".join(ignored), stacklevel=3)
+
         transform = kwargs["transform"]
         if not isinstance(transform, Transform):
             raise ValueError("Provided transform argument is not a Transform object")
@@ -379,7 +396,6 @@ def process_transform_arguments(drawable: Any, **kwargs: Any) -> Any:
         }
         transform = Transform(**transform_kwargs)
 
-    transform.add_drawable(drawable)
     transform.parent_updated()
     drawable.transform = transform
 

@@ -140,6 +140,8 @@ def array_to_json(
     if ar.dtype == np.float64:  # WebGL does not support float64
         logger.debug("Converting float64 array to float32 for WebGL compatibility.")
         ar = ar.astype(np.float32)
+    elif ar.dtype.kind == "f" and ar.dtype.itemsize > 8:  # np.longdouble
+        ar = ar.astype(np.float32)
     elif ar.dtype == np.int64:  # JS does not support int64
         logger.debug("Converting int64 array to int32 for JS compatibility.")
         ar = ar.astype(np.int32)
@@ -662,6 +664,7 @@ def map_colors(
 
     The attribute represents the data on which the colormap will be applied.
     The color range allows to constraint the colormap between two values.
+    A NaN, which has no color of its own, gets the lowest one.
 
     Parameters
     ----------
@@ -690,6 +693,7 @@ def map_colors(
         attribute = np.full(np.shape(attribute), 0.5, dtype=np.float64)
     else:
         attribute = (np.asarray(attribute, dtype=np.float64) - a_min) / span
+        attribute = np.where(np.isnan(attribute), 0.0, attribute)
 
     # the renderer stretches the stop positions over the color range
     positions = map_array[:, 0].astype(np.float64)
