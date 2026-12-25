@@ -10,6 +10,7 @@ const { cameraModeGUI } = require('../lib/cameraMode');
 const { cameraUpAxisGUI } = require('../lib/cameraUpAxis');
 const manipulate = require('../lib/manipulate');
 const objectsGUIProvider = require('../lib/objectsGUIprovider');
+const clippingPlanesGUIProvider = require('../lib/clippingPlanesGUIProvider');
 const timeSeries = require('../lib/timeSeries');
 
 /**
@@ -59,10 +60,10 @@ module.exports = function menuApi(self, context) {
             }
         }
 
-        GUI.controls.add(self.parameters, 'cameraAutoFit').onChange(changeParameters.bind(
-            self,
-            'camera_auto_fit',
-        ));
+        GUI.controls.add(self.parameters, 'cameraAutoFit').onChange((value) => {
+            self.setCameraAutoFit(value);
+            changeParameters.call(self, 'camera_auto_fit', value);
+        });
         GUI.controls.add(self.parameters, 'gridAutoFit').onChange((value) => {
             self.setGridAutoFit(value);
             changeParameters.call(self, 'grid_auto_fit', value);

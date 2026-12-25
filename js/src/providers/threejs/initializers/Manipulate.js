@@ -9,7 +9,43 @@ const { changeParameter } = require('../../../core/lib/objectsGUIprovider');
  */
 module.exports = function (K3D) {
     const world = K3D.getWorld();
-    let draggingState = false;
+    let dragged = null;
+
+    function startDragging(control) {
+        dragged = control;
+        world.controls.enabled = false;
+
+        world.K3DObjects.children.forEach((o) => {
+            if (o.transformControls && o.transformControls !== control) {
+                o.transformControls.enabled = false;
+            }
+        });
+    }
+
+    function stopDragging() {
+        dragged = null;
+        world.controls.enabled = true;
+
+        world.K3DObjects.children.forEach((o) => {
+            if (o.transformControls) {
+                o.transformControls.enabled = true;
+            }
+        });
+    }
+
+    world.removeGizmo = function (obj) {
+        const control = obj.transformControls;
+
+        // rebuilt or removed under the cursor: its end of the drag would never come
+        if (dragged === control) {
+            stopDragging();
+        }
+
+        control.detach();
+        world.scene.remove(control.getHelper());
+        control.dispose();
+        delete obj.transformControls;
+    };
 
     function applyViewMode(mode) {
         if (mode === viewModes.manipulate) {
@@ -22,26 +58,10 @@ module.exports = function (K3D) {
                     });
 
                     control.addEventListener('dragging-changed', (event) => {
-                        world.controls.enabled = !event.value;
-
-                        if (draggingState === false && event.value) {
-                            draggingState = true;
-
-                            world.K3DObjects.children.forEach((o) => {
-                                if (o.transformControls && o.transformControls !== event.target) {
-                                    o.transformControls.enabled = false;
-                                }
-                            });
-                        }
-
-                        if (draggingState === true && !event.value) {
-                            draggingState = false;
-
-                            world.K3DObjects.children.forEach((o) => {
-                                if (o.transformControls) {
-                                    o.transformControls.enabled = true;
-                                }
-                            });
+                        if (event.value) {
+                            startDragging(event.target);
+                        } else if (dragged === event.target) {
+                            stopDragging();
 
                             obj.updateMatrix();
 
@@ -79,10 +99,7 @@ module.exports = function (K3D) {
         } else {
             world.K3DObjects.children.forEach((obj) => {
                 if (obj.transformControls) {
-                    obj.transformControls.detach();
-                    world.scene.remove(obj.transformControls.getHelper());
-                    obj.transformControls.dispose();
-                    delete obj.transformControls;
+                    world.removeGizmo(obj);
                 }
             });
         }

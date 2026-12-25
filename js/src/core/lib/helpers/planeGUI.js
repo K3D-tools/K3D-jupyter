@@ -85,7 +85,8 @@ function init(K3D, gui, planes, prefix, dispatch) {
     }
 
     let index = 0;
-    Object.keys(gui[prefix].map).sort().forEach((key) => {
+    // not sorted: number keys come in their order already, and as texts 10 would come before 2
+    Object.keys(gui[prefix].map).forEach((key) => {
         if (key !== 'addNew') {
             if (parseInt(key, 10) !== index) {
                 gui[prefix].map[index] = gui[prefix].map[key];

@@ -152,6 +152,11 @@ function createControls(self, K3D) {
     return controls;
 }
 
+// the coarsest picture minimum_fps may ask for, as a fraction of the full resolution
+const MIN_QUALITY = 0.25;
+// a display paces the frames unevenly: a frame this much late still keeps the rate
+const FRAME_TOLERANCE = 1.1;
+
 /**
  * Canvas initializer for Three.js library
  * @this K3D.Core~world
@@ -176,7 +181,10 @@ module.exports = function (K3D) {
             return Math.min(qualityFactor * 1.5, 1);
         }
 
-        return qualityFactor / Math.min((1.25 * time) / (1000.0 / K3D.parameters.minimumFps), 5);
+        return Math.max(
+            qualityFactor / Math.min((1.25 * time) / (1000.0 / K3D.parameters.minimumFps), 5),
+            MIN_QUALITY,
+        );
     }
 
     function refresh(time, skipFrameCount) {
@@ -227,7 +235,7 @@ module.exports = function (K3D) {
 
             if (K3D.frameInterval > (2.0 * 1000.0) / K3D.parameters.minimumFps) {
                 qualityFactor = guessQualityFactor(K3D.frameInterval);
-            } else if (shortAverageTime > 1000.0 / K3D.parameters.minimumFps) {
+            } else if (shortAverageTime > (FRAME_TOLERANCE * 1000.0) / K3D.parameters.minimumFps) {
                 qualityFactor = guessQualityFactor(shortAverageTime);
             } else if (longAverageTime < 1000.0 / (2.0 * K3D.parameters.minimumFps)) {
                 qualityFactor = guessQualityFactor(longAverageTime);
@@ -244,6 +252,11 @@ module.exports = function (K3D) {
 
                 return;
             }
+        } else if (qualityFactor !== 1.0) {
+            qualityFactor = 1.0;
+            lastFrameTime = null;
+            changeQuality(qualityFactor);
+            K3D.render();
         }
 
         const { targetDOMNode } = K3D.getWorld();

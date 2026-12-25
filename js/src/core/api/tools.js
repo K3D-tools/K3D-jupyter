@@ -11,6 +11,15 @@ const objectsGUIProvider = require('../lib/objectsGUIprovider');
 module.exports = function toolsApi(self, context) {
     const { world, GUI, changeParameters } = context;
 
+    // by id: a folder may sit in a group, not in the tree's root
+    function refreshCheckboxes(property) {
+        Object.values(self.gui_map || {}).forEach(({ controllersMap }) => {
+            if (controllersMap[property]) {
+                controllersMap[property].updateDisplay();
+            }
+        });
+    }
+
     self.setSliceViewerMaskObjects = function (objectIds) {
         objectIds = _.cloneDeep(objectIds);
         self.parameters.sliceViewerMaskObjectIds.length = 0;
@@ -85,15 +94,7 @@ module.exports = function toolsApi(self, context) {
                 world.ObjectsListJson[newValue].sliceViewer = true;
             }
 
-            if (GUI.objects) {
-                Object.keys(GUI.objects.folders).forEach((k) => {
-                    GUI.objects.folders[k].controllers.forEach((controller) => {
-                        if (controller.property === 'sliceViewer') {
-                            controller.updateDisplay();
-                        }
-                    });
-                });
-            }
+            refreshCheckboxes('sliceViewer');
 
             world.controls.update();
             self.render();
@@ -121,15 +122,7 @@ module.exports = function toolsApi(self, context) {
                 world.ObjectsListJson[newValue].colorLegend = true;
             }
 
-            if (GUI.objects) {
-                Object.keys(GUI.objects.folders).forEach((k) => {
-                    GUI.objects.folders[k].controllers.forEach((controller) => {
-                        if (controller.property === 'colorLegend') {
-                            controller.updateDisplay();
-                        }
-                    });
-                });
-            }
+            refreshCheckboxes('colorLegend');
         }
 
         getColorLegend(self, world.ObjectsListJson[self.parameters.colorbarObjectId] || v);

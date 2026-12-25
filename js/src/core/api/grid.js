@@ -61,6 +61,13 @@ module.exports = function gridApi(self, context) {
                 }
             });
         }
+
+        if (self.sceneDataOutdated()) {
+            self.rebuildSceneData().then(() => {
+                self.refreshGrid();
+                self.render();
+            });
+        }
     };
 
     /**

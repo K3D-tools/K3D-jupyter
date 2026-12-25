@@ -108,10 +108,7 @@ module.exports = function objectsApi(self, context) {
 
         // Deleting an object in manipulate mode would otherwise leave its gizmo in the scene.
         if (object.transformControls) {
-            object.transformControls.detach();
-            world.scene.remove(object.transformControls.getHelper());
-            object.transformControls.dispose();
-            delete object.transformControls;
+            world.removeGizmo(object);
         }
 
         // Voxels, vectors and labels nest their meshes in a group, which carries no geometry

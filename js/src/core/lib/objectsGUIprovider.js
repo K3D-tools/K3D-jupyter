@@ -1,6 +1,11 @@
 const planeHelper = require('./helpers/planeGUI');
 const { volumeShape } = require('./helpers/chunkedField');
 
+// an array arrives as {data, shape}, an empty one too
+function isEmpty(value) {
+    return !value || (value.data || value).length === 0;
+}
+
 // every change made in the page goes this way: the json, the scene, then whoever listens
 function changeParameter(K3D, json, key, value, timeSeriesReload) {
     const change = {};
@@ -28,6 +33,12 @@ function slicedShape(json) {
     }
 
     return volumeShape(json);
+}
+
+const SLICES = { slice_x: 2, slice_y: 1, slice_z: 0 };
+
+function lastSlice(json, param) {
+    return slicedShape(json)[SLICES[param]] - 1;
 }
 
 function update(K3D, json, GUI, changes) {
@@ -337,38 +348,31 @@ function update(K3D, json, GUI, changes) {
                 .onChange(changeParameter.bind(this, K3D, json, param));
         }
 
+        if (json[param] !== null && json[param].timeSeries) {
+            return;
+        }
+
         // special dependencies
         if (param === 'color') {
-            if (['Line', 'Points', 'VectorField', 'Vectors'].indexOf(json.type) === -1) {
+            // colours of their own leave the one colour of the object unused
+            const own = {
+                Points: ['colors'],
+                VectorField: ['colors'],
+                Vectors: ['colors'],
+                Line: ['colors', 'attribute'],
+            }[json.type] || [];
+
+            if (own.every((key) => isEmpty(json[key]))) {
                 addColorController(K3D.gui_map[json.id], json, param).onChange(
                     changeParameter.bind(this, K3D, json, param),
                 );
-            } else if (['Points', 'VectorField', 'Vectors'].indexOf(json.type) !== -1) {
-                if (typeof (json.colors) === 'undefined' || json.colors.length === 0) {
-                    addColorController(K3D.gui_map[json.id], json, param).onChange(
-                        changeParameter.bind(this, K3D, json, param),
-                    );
-                }
-            } else if (json.type === 'Line') {
-                if ((typeof (json.colors) === 'undefined' || json.colors.length === 0)
-                    && (typeof (json.attribute) === 'undefined' || json.attribute.length === 0)
-                    && (typeof (json.color_range) === 'undefined' || json.color_range.length === 0)
-                    && (typeof (json.color_map) === 'undefined' || json.color_map.length === 0)) {
-                    addColorController(K3D.gui_map[json.id], json, param).onChange(
-                        changeParameter.bind(this, K3D, json, param),
-                    );
-                }
             }
-        }
-
-        if (json[param] !== null && json[param].timeSeries) {
-            return;
         }
 
         switch (param) {
             case 'origin_color':
             case 'head_color':
-                if (typeof (json.colors) === 'undefined') {
+                if (isEmpty(json.colors)) {
                     addColorController(K3D.gui_map[json.id], json, param).onChange(
                         changeParameter.bind(this, K3D, json, param),
                     );
@@ -475,28 +479,10 @@ function update(K3D, json, GUI, changes) {
                 }
                 break;
             case 'slice_x':
-                if (json.type === 'VolumeSlice') {
-                    const shape = slicedShape(json);
-
-                    addController(K3D.gui_map[json.id], json, param, -1, shape[2] - 1, 1).onChange(
-                        changeParameter.bind(this, K3D, json, param),
-                    );
-                }
-                break;
             case 'slice_y':
-                if (json.type === 'VolumeSlice') {
-                    const shape = slicedShape(json);
-
-                    addController(K3D.gui_map[json.id], json, param, -1, shape[1] - 1, 1).onChange(
-                        changeParameter.bind(this, K3D, json, param),
-                    );
-                }
-                break;
             case 'slice_z':
                 if (json.type === 'VolumeSlice') {
-                    const shape = slicedShape(json);
-
-                    addController(K3D.gui_map[json.id], json, param, -1, shape[0] - 1, 1).onChange(
+                    addController(K3D.gui_map[json.id], json, param, -1, lastSlice(json, param), 1).onChange(
                         changeParameter.bind(this, K3D, json, param),
                     );
                 }
@@ -568,6 +554,12 @@ function update(K3D, json, GUI, changes) {
                 break;
         }
     });
+
+    if (json.type === 'VolumeSlice' && params.includes('volume')) {
+        Object.keys(SLICES).forEach((param) => {
+            findControllers(param).forEach((controller) => controller.max(lastSlice(json, param)).updateDisplay());
+        });
+    }
 
     if (json.type === 'Mesh') {
         if (typeof (K3D.gui_map[json.id].controllersMap.volumeSliceMask) === 'undefined') {

@@ -376,6 +376,7 @@ const PLOT_HANDLERS = {
     screenshot_scale: (v) => v.K3DInstance.setScreenshotScale(v.model.get('screenshot_scale')),
     voxel_paint_color: (v) => v.K3DInstance.setVoxelPaint(v.model.get('voxel_paint_color')),
     background_color: (v) => v.K3DInstance.setClearColor(v.model.get('background_color')),
+    height: (v) => { v.containerEnvelope.style.height = `${v.model.get('height')}px`; },
     grid: (v) => v.K3DInstance.setGrid(v.model.get('grid')),
     render_on_change: (v) => v.K3DInstance.setRenderOnChange(v.model.get('render_on_change')),
     camera: (v) => v.K3DInstance.setCamera(v.model.get('camera')),
@@ -498,6 +499,7 @@ function renderPlot({ model, el }) {
 
     const view = {
         model,
+        containerEnvelope,
         K3DInstance: null,
         renderPromises: [],
         objectIds: model.get('object_ids'),

@@ -248,7 +248,10 @@ function getColorLegend(K3D, json) {
     K3D.getWorld().targetDOMNode.appendChild(svg);
 
     function tryPosLabels() {
-        if (K3D.getWorld().width < 10 || K3D.getWorld().height < 10) {
+        // the node, not the world: a plot shown in a hidden tab is given a size of its own
+        const { offsetWidth, offsetHeight } = K3D.getWorld().targetDOMNode;
+
+        if (offsetWidth < 10 || offsetHeight < 10) {
             if (resizeListenerId === null) {
                 resizeListenerId = K3D.on(K3D.events.RESIZED, () => {
                     tryPosLabels();
