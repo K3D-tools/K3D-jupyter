@@ -11,28 +11,8 @@ from PIL import Image
 
 import k3d
 
-from .widget_bridge import Bridge
-
 QUAD = np.array([[-1, 0, -1], [1, 0, -1], [1, 0, 1], [-1, 0, 1]], np.float32)
 FACES = np.array([[0, 1, 2], [0, 2, 3]], np.uint32)
-
-
-@pytest.fixture(scope="module")
-def browser(bundle, request):
-    if request.config.getoption("--no-browser"):
-        pytest.skip("needs a browser")
-
-    bridge = Bridge()
-    yield bridge
-    bridge.close()
-
-
-@pytest.fixture
-def bridge(browser):
-    browser.sent.clear()
-    browser.errors()
-    yield browser
-    browser.hide(*browser.js("return Object.keys(views)"))
 
 
 def triangle(**kwargs):

@@ -62,8 +62,9 @@ module.exports = function gridApi(self, context) {
             });
         }
 
-        if (self.sceneDataOutdated()) {
-            self.rebuildSceneData().then(() => {
+        // switched off, it goes back to `grid`
+        if (!state || self.sceneDataOutdated()) {
+            self.rebuildSceneData(!state).then(() => {
                 self.refreshGrid();
                 self.render();
             });

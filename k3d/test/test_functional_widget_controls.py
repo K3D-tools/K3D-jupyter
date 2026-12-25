@@ -242,6 +242,37 @@ def test_the_grid_fits_as_soon_as_it_is_told_to(bridge):
     np.testing.assert_array_equal(bridge.image("a"), bridge.image("b"))
 
 
+def test_the_grid_goes_back_to_its_box_when_told_not_to_fit(bridge):
+    cloud = k3d.points([[0, 0, 0], [3, 3, 3]], point_size=0.2)
+    plot = bridge.plot(cloud)
+    fixed = bridge.plot(cloud, grid_auto_fit=False)
+    plot.grid_visible = fixed.grid_visible = True
+    bridge.show(plot, "a")
+    bridge.show(fixed, "b")
+
+    plot.grid_auto_fit = False
+    bridge.pump()
+
+    np.testing.assert_array_equal(bridge.image("a"), bridge.image("b"))
+
+
+def test_a_plane_follows_the_camera_only_while_the_menu_shows_it_does(bridge):
+    follow = "plot('view').GUI.clippingPlanes.clippingPlanes.map[0].folder.controllers[4].getValue()()"
+    plot = bridge.plot(triangle(), clipping_planes=[[1, 0, 0, 0.5]])
+    bridge.show(plot)
+    bridge.js(follow)
+    bridge.pump()
+    followed = list(plot.clipping_planes[0])
+
+    plot.menu_visibility = False
+    bridge.pump()
+    plot.camera = [5, 1, 2, 0, 0, 0, 0, 0, 1]
+    bridge.pump()
+
+    assert followed != [1, 0, 0, 0.5]
+    assert list(plot.clipping_planes[0]) == followed
+
+
 def test_the_height_changes_a_plot_on_screen(bridge):
     plot = bridge.plot(triangle())
     bridge.show(plot)

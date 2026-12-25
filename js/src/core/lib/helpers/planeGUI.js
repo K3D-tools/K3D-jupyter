@@ -58,6 +58,13 @@ function init(K3D, gui, planes, prefix, dispatch) {
         change(render);
     }
 
+    function stopFollowing(current) {
+        if (current.eventId) {
+            K3D.off(K3D.events.CAMERA_CHANGE, current.eventId);
+            current.eventId = null;
+        }
+    }
+
     if (typeof (gui[prefix]) === 'undefined') {
         gui[prefix] = {};
     }
@@ -109,6 +116,14 @@ function init(K3D, gui, planes, prefix, dispatch) {
                 },
             };
 
+            const { destroy } = current.folder;
+
+            // with the whole menu too, which destroys its folders
+            current.folder.destroy = () => {
+                stopFollowing(current);
+                destroy.call(current.folder);
+            };
+
             gui[prefix].map[i] = current;
 
             current.folder.add(current.obj, 'x').step(0.001).onChange(change.bind(this, true));
@@ -119,8 +134,7 @@ function init(K3D, gui, planes, prefix, dispatch) {
                 fromCamera() {
                     if (current.eventId) {
                         current.folder.controllers[4].name('From camera [start]');
-                        K3D.off(K3D.events.CAMERA_CHANGE, current.eventId);
-                        current.eventId = null;
+                        stopFollowing(current);
                     } else {
                         current.folder.controllers[4].name('From camera [stop]');
                         current.eventId = K3D.on(K3D.events.CAMERA_CHANGE, refresh.bind(this, current));
@@ -143,11 +157,6 @@ function init(K3D, gui, planes, prefix, dispatch) {
                             const { folder } = gui[prefix].map[key];
 
                             folder.destroy();
-
-                            if (current.eventId) {
-                                K3D.off(K3D.events.CAMERA_CHANGE, current.eventId);
-                                current.eventId = null;
-                            }
 
                             delete gui[prefix].map[key];
                         }
