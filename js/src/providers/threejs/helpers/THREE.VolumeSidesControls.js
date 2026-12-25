@@ -480,6 +480,9 @@ module.exports = function (THREE) {
             let change = false;
 
             if (typeof (json) === 'undefined') {
+                // no slice named yet: the scene as the camera was put, not a view past it
+                _this.object.lookAt(_this.target);
+
                 return;
             }
 

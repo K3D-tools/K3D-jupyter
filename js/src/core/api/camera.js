@@ -148,6 +148,9 @@ module.exports = function cameraApi(self, context) {
         if (GUI.controls) {
             timeSeries.refreshTimeScale(self, GUI);
         }
+
+        self.applyCameraAnimation();
+        self.render();
     };
 
     /**

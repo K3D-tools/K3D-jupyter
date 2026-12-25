@@ -611,6 +611,9 @@ module.exports = {
     },
 
     recalculateFrustum(camera) {
+        // three refreshes the inverse only while rendering
+        camera.updateMatrixWorld();
+
         // in the camera's own clip space: WebGPU's z range, and reversed when the buffer is
         camera.frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(
             camera.projectionMatrix,

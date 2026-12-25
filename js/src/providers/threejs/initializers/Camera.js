@@ -55,9 +55,10 @@ module.exports = function (K3D) {
         this.camera.updateProjectionMatrix();
         this.axesHelper.camera.updateProjectionMatrix();
 
-        recalculateFrustum(this.camera);
-
         this.controls.update(silent);
+
+        // after the controls, which turn the camera towards its target
+        recalculateFrustum(this.camera);
     };
 
     this.setCameraToFitScene = function (force, factor) {

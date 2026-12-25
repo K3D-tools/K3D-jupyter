@@ -211,6 +211,9 @@ module.exports = function (THREE) {
             axis = K3D.parameters.sliceViewerDirection;
 
             if (typeof (json) === 'undefined') {
+                // no slice named yet: the scene as the camera was put, not a view past it
+                _this.object.lookAt(_this.target);
+
                 return;
             }
 
