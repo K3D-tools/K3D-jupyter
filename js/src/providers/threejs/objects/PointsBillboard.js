@@ -37,7 +37,7 @@ function setShape(geometry, points, shader) {
     }
 
     // a dot is sized in pixels
-    geometry.boundingSphere = setBounds(geometry, points, shader === 'dot' ? 0.0 : points.size * 0.5);
+    geometry.boundingSphere = setBounds(geometry, points, shader === 'dot');
 }
 
 /**

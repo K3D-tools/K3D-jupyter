@@ -61,3 +61,15 @@ def test_impostors_are_as_big_as_meshed_points(scene, mode):
         pytest.plot -= points
 
     np.testing.assert_allclose(shares, shares[0], rtol=0.06)
+
+
+@pytest.mark.parametrize("shader", ["mesh", "3d", "flat", "dot"])
+@pytest.mark.parametrize("sizes", [[0.1, 0.2, 0.05], [3.0, 0.5, 1.0]], ids=["small", "large"])
+def test_the_scene_is_as_big_as_the_points_with_their_sizes(scene, shader, sizes):
+    points = k3d.points(POSITIONS, point_sizes=sizes, shader=shader)
+    pytest.plot += points
+    pytest.headless.sync(hold_until_refreshed=True)
+
+    box = pytest.headless.browser.execute_script(
+        "var b = K3DInstance.getSceneBoundingBox(); return [b.min.x, b.max.x, b.min.y, b.max.y, b.min.z, b.max.z];")
+    np.testing.assert_allclose(box, points.get_bounding_box(), atol=1e-6)

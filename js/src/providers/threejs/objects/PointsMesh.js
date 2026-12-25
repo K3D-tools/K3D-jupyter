@@ -25,7 +25,7 @@ function placeInstances(object, points) {
     object.boundingBox = null;
     object.boundingSphere = null;
 
-    setBounds(object.geometry, points, size * 0.5);
+    setBounds(object.geometry, points);
 }
 
 /**

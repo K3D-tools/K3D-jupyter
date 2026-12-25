@@ -119,16 +119,17 @@ function setBlending(material, opacity, points) {
 }
 
 /**
- * Bounds of the cloud, grown by the radius of a point when that is a length in the world.
+ * Bounds of the cloud, grown by the radius of the largest point when that is a length in the world.
  */
-function setBounds(geometry, points, radius) {
+function setBounds(geometry, points, inPixels) {
     const cloud = new THREE.BufferGeometry();
+    const largest = points.sizes ? points.sizes.reduce((a, b) => (b > a ? b : a), 0.0) : points.size;
 
     cloud.setAttribute('position', new THREE.BufferAttribute(points.positions, 3));
     Fn.computeFiniteBounds(cloud);
 
     if (!cloud.boundingBox.isEmpty()) {
-        Fn.expandBoundingBox(cloud.boundingBox, radius);
+        Fn.expandBoundingBox(cloud.boundingBox, inPixels ? 0.0 : largest * 0.5);
     }
 
     geometry.boundingBox = cloud.boundingBox;
