@@ -9,6 +9,7 @@ from ..helpers import (
     Int,
     array_serialization_wrap,
     get_bounding_box,
+    nested_volume,
     shape_validation,
     sparse_voxels_validation,
 )
@@ -237,19 +238,16 @@ class VolumeSlice(ChunkedVolume, DrawableWithCallback):
 
     @validate("volume")
     def _validate_volume(self, proposal):
+        value = nested_volume(proposal["value"])
+
         # one entry per channel, each held to the same dtype rule as a single volume
-        if type(proposal["value"]) is list:
-            return [volume_dtype(channel) for channel in _channels(proposal["value"])]
+        if type(value) is list:
+            return [volume_dtype(channel) for channel in _channels(value)]
 
-        if type(proposal["value"]) is np.ndarray and proposal[
-            "value"
-        ].dtype is np.dtype(object):
-            return [
-                volume_dtype(channel)
-                for channel in _channels(proposal["value"].tolist())
-            ]
+        if type(value) is np.ndarray and value.dtype is np.dtype(object):
+            return [volume_dtype(channel) for channel in _channels(value.tolist())]
 
-        return volume_dtype(proposal["value"])
+        return volume_dtype(value)
 
     def get_bounding_box(self):
         return get_bounding_box(self.model_matrix)

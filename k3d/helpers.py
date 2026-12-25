@@ -69,6 +69,9 @@ class Array(_TraitArray):
     """
 
     def validate(self, obj, value):
+        if isinstance(value, dict):
+            raise TraitError("%s does not take a time series" % self.name)
+
         if self.dtype is not None and isinstance(value, np.ndarray):
             target = np.dtype(self.dtype)
 
@@ -515,6 +518,21 @@ def download(url: str) -> str:
         logger.error(f"Failed to download {url}: {e}")
         raise
     return basename
+
+
+def nested_volume(value: Any) -> Any:
+    """One volume written out as nested lists, as an array; anything else as it is.
+
+    A list of volumes means channels, so what tells them apart is the depth of the items: the items
+    of a single volume are its planes.
+    """
+    if isinstance(value, dict):
+        return {t: nested_volume(frame) for t, frame in value.items()}
+
+    if isinstance(value, (list, tuple)) and len(value) > 0 and all(np.ndim(plane) == 2 for plane in value):
+        return np.stack([np.asarray(plane) for plane in value])
+
+    return value
 
 
 def rgb_volume_channels(value: Any) -> int:

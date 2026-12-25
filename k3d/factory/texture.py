@@ -101,6 +101,9 @@ def texture(
     if color_map is None:
         color_map = default_colormap
     color_map = np.array(color_map, np.float32)
+    if isinstance(attribute, dict):
+        raise TypeError("a texture attribute does not take a time series")
+
     attribute = np.array(attribute, np.float32)
     color_range = check_attribute_color_range(attribute, color_range)
 

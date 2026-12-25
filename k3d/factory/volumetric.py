@@ -8,7 +8,7 @@ from typing import List as TypingList
 import numpy as np
 
 from ..chunked import chunked_bounds, chunked_color_range, chunked_traits, has_bounds, is_chunked
-from ..helpers import check_attribute_color_range, check_unsigned_range, rgb_volume_channels
+from ..helpers import check_attribute_color_range, check_unsigned_range, nested_volume, rgb_volume_channels
 from ..objects import MIP, MarchingCubes, SparseVoxels, Volume, VolumeSlice, VoxelChunk, Voxels, VoxelsGroup
 from ..transform import process_transform_arguments
 from .common import _default_color, default_colormap, nice_colors
@@ -474,6 +474,7 @@ def volume_slice(
         color_map_masks = nice_colors
 
     chunked = _EMPTY_CHUNKED
+    volume = nested_volume(volume)
 
     if is_chunked(volume):
         # an empty array, not a list: the browser reads a list as one volume per channel
