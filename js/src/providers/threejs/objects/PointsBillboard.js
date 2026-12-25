@@ -240,6 +240,8 @@ module.exports = {
 
         object.userData.pointSizeInPixels = (shader === 'dot');
 
+        // the bounds know the centres, not how far the quads reach from them
+        object.frustumCulled = false;
         object.k3dPoints = points;
         preparePicking(config, object, K3D);
         Fn.skipWhenEmpty(object);

@@ -2,6 +2,7 @@
 const THREE = require('three');
 let katex = require('katex');
 const { hasChanged } = require('./Fn');
+const { cameraModes } = require('../../../core/lib/cameraMode');
 
 katex = katex.default || katex;
 
@@ -32,6 +33,17 @@ function fill(domElement, config, text) {
 const textAt = (text, index) => (Array.isArray(text) ? text[index] : text);
 
 module.exports = {
+    /** Where on the overlay the 3D view is: volume_sides gives it the lower right quarter. */
+    sceneViewport(world, K3D) {
+        const { width, height } = world;
+
+        return K3D.parameters.cameraMode === cameraModes.volumeSides ? {
+            width: width / 2, height: height / 2, offsetX: width / 2, offsetY: height / 2,
+        } : {
+            width, height, offsetX: 0, offsetY: 0,
+        };
+    },
+
     createElements(config, text, count, world) {
         const color = colorToHex(config.color);
         const domElements = [];

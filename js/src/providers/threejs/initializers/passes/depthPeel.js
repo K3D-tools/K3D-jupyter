@@ -219,6 +219,10 @@ module.exports = function createDepthPeel(K3D, self, shared) {
     const peelViewport = new THREE.Vector4();
 
     function depthPeelRender(scene, camera, rt) {
+        if (self.refreshUserLights) {
+            self.refreshUserLights(camera);
+        }
+
         const destination = rt || self.frameTarget();
 
         if (typeof (rt) === 'undefined' || rt === null) {

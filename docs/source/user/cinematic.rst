@@ -285,7 +285,7 @@ post: what the lens did not resolve was never traced.
 Environments are the light
 --------------------------
 
-There are no light objects in ``cinematic``. The environment map is the only
+Unless you add lights of your own with ``k3d.light``, the environment map is the only
 source of illumination, and it is what every reflective surface reflects, so
 choosing it is the single biggest decision about how a plot looks - more than any
 material parameter.

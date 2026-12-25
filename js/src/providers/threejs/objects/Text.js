@@ -68,12 +68,7 @@ module.exports = {
                     coord = toScreenPosition(
                         object,
                         index,
-                        {
-                            width: world.width,
-                            height: world.height,
-                            offsetX: 0,
-                            offsetY: 0,
-                        },
+                        Labels.sceneViewport(world, K3D),
                         world.camera,
                     );
                 }
@@ -151,6 +146,7 @@ module.exports = {
 
         if (typeof (changes.position) !== 'undefined' && !changes.position.timeSeries) {
             obj.positions = changes.position.data || changes.position;
+            obj.boundingBox.setFromArray(obj.positions);
 
             resolvedChanges.position = null;
         }

@@ -21,8 +21,8 @@ module.exports = {
         const material = new THREE.MeshBasicMaterial({
             color: config.color,
         });
-        const text = config.text || '\\KaTeX';
-        const maxLength = config.max_length || 1.0;
+        const text = typeof (config.text) !== 'undefined' ? config.text : '\\KaTeX';
+        const maxLength = typeof (config.max_length) !== 'undefined' ? config.max_length : 1.0;
         const { position } = config;
         const object = new THREE.LineSegments(geometry, material);
         const world = K3D.getWorld();
@@ -66,6 +66,8 @@ module.exports = {
 
             const toLocal = new THREE.Matrix4().copy(object.matrixWorld).invert();
 
+            const viewport = Labels.sceneViewport(world, K3D);
+
             Labels.refreshBoxes(domElements, config, world);
 
             domElements.forEach((domElement, index) => {
@@ -76,7 +78,7 @@ module.exports = {
                 const widthHalf = 0.5 * world.width;
                 const heightHalf = 0.5 * world.height;
 
-                const coord = toScreenPosition(object, index, world);
+                const coord = toScreenPosition(object, index, world.camera, viewport);
 
                 if (!coord.out) {
                     domElement.style.display = 'block';
@@ -190,8 +192,8 @@ module.exports = {
                     }
 
                     v = new THREE.Vector3(
-                        (coord.x / world.width - 0.5) * 2.0,
-                        -(coord.y / world.height - 0.5) * 2.0,
+                        ((coord.x - viewport.offsetX) / viewport.width - 0.5) * 2.0,
+                        -((coord.y - viewport.offsetY) / viewport.height - 0.5) * 2.0,
                         coord.z,
                     );
                     // the leader ends at a point of the world, its vertices are the object's
@@ -209,6 +211,8 @@ module.exports = {
                     });
                 } else {
                     domElement.style.display = 'none';
+                    // no text, no leader: it ends where it starts
+                    object.positions.copyWithin(index * 6 + 3, index * 6, index * 6 + 3);
                 }
             });
 
@@ -248,6 +252,8 @@ module.exports = {
                 obj.positions[i * 2 + 2] = newData[i + 2];
             }
 
+            obj.geometry.boundingBox.setFromArray(newData);
+
             resolvedChanges.position = null;
         }
 
@@ -261,13 +267,13 @@ module.exports = {
     },
 };
 
-function toScreenPosition(obj, index, world) {
+function toScreenPosition(obj, index, camera, viewport) {
     const vector = new THREE.Vector3();
 
     vector.fromArray(obj.positions, index * 6);
     vector.applyMatrix4(obj.matrixWorld);
 
-    if (world.camera.frustum && !world.camera.frustum.containsPoint(vector)) {
+    if (camera.frustum && !camera.frustum.containsPoint(vector)) {
         return {
             x: -10000,
             y: -10000,
@@ -276,10 +282,10 @@ function toScreenPosition(obj, index, world) {
         };
     }
 
-    vector.project(world.camera);
+    vector.project(camera);
 
-    vector.x = (vector.x + 1) * 0.5 * world.width;
-    vector.y = (-vector.y + 1) * 0.5 * world.height;
+    vector.x = (vector.x + 1) * 0.5 * viewport.width + viewport.offsetX;
+    vector.y = (-vector.y + 1) * 0.5 * viewport.height + viewport.offsetY;
 
     return {
         x: vector.x,

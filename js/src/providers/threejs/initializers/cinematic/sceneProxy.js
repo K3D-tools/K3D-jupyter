@@ -8,6 +8,7 @@ const { uniqueEdges, tubeGeometry } = require('../../helpers/LineData');
 const { createMediumOwner } = require('./medium');
 const colorMapHelper = require('../../../../core/lib/helpers/colorMap');
 const timeSeries = require('../../../../core/lib/timeSeries');
+const trilinearSampler = require('../../../../core/lib/helpers/trilinearSampler');
 
 // Ceiling on real sphere geometry in one BVH: leaves the default mesh_detail intact for
 // ~66k points at detail 2 and ~20k at detail 3, and only lowers detail beyond that.
@@ -36,39 +37,6 @@ function colorMapSampler(colorMap, opacityFunction) {
         const i = Math.max(0, Math.min(1023, Math.round(t * 1023))) * 4;
 
         return [pixels[i] / 255.0, pixels[i + 1] / 255.0, pixels[i + 2] / 255.0, pixels[i + 3] / 255.0];
-    };
-}
-
-// LinearFilter-equivalent trilinear sample of a [z, y, x] scalar grid at normalized coords
-function trilinearSampler(data, shape) {
-    const depth = shape[0];
-    const height = shape[1];
-    const width = shape[2];
-
-    function at(x, y, z) {
-        return data[z * width * height + y * width + x];
-    }
-
-    return function sample(u, v, w) {
-        const x = Math.min(Math.max(u * width - 0.5, 0), width - 1);
-        const y = Math.min(Math.max(v * height - 0.5, 0), height - 1);
-        const z = Math.min(Math.max(w * depth - 0.5, 0), depth - 1);
-        const x0 = Math.floor(x);
-        const y0 = Math.floor(y);
-        const z0 = Math.floor(z);
-        const x1 = Math.min(x0 + 1, width - 1);
-        const y1 = Math.min(y0 + 1, height - 1);
-        const z1 = Math.min(z0 + 1, depth - 1);
-        const fx = x - x0;
-        const fy = y - y0;
-        const fz = z - z0;
-
-        const c00 = at(x0, y0, z0) * (1 - fx) + at(x1, y0, z0) * fx;
-        const c10 = at(x0, y1, z0) * (1 - fx) + at(x1, y1, z0) * fx;
-        const c01 = at(x0, y0, z1) * (1 - fx) + at(x1, y0, z1) * fx;
-        const c11 = at(x0, y1, z1) * (1 - fx) + at(x1, y1, z1) * fx;
-
-        return (c00 * (1 - fy) + c10 * fy) * (1 - fz) + (c01 * (1 - fy) + c11 * fy) * fz;
     };
 }
 
@@ -283,6 +251,19 @@ function pointColors(json, count) {
     return colors !== null ? Fn.tintedColors(colors, tint) : null;
 }
 
+// Points, thick lines and shafts have sizes of the world: model_matrix places them, it does not
+// scale them. Their geometry is built in the world, and the proxy needs no matrix.
+function inWorld(positions, matrix) {
+    const world = new Float32Array(positions.length);
+    const v = new THREE.Vector3();
+
+    for (let i = 0; i + 2 < positions.length; i += 3) {
+        v.fromArray(positions, i).applyMatrix4(matrix).toArray(world, i);
+    }
+
+    return { data: world, shape: [world.length / 3, 3] };
+}
+
 // the tracer handles no instances and no point primitives: N points become one merged mesh
 function buildPoints(json) {
     const positions = json.positions.data;
@@ -456,10 +437,10 @@ function buildVectors(json, sourceObj) {
             for (let k = 0; k < segments; k++) {
                 const o = 4 * k;
                 const t = 4 * k + 2;
-                const points = [
+                const { data: points } = inWorld([
                     pos.getX(o), pos.getY(o), pos.getZ(o),
                     pos.getX(t), pos.getY(t), pos.getZ(t),
-                ];
+                ], sourceObj.matrixWorld);
                 const verticesColors = col
                     ? [
                         col.getX(o), col.getY(o), col.getZ(o),
@@ -493,13 +474,13 @@ function buildVectors(json, sourceObj) {
 
         if (child.material && child.material.isMeshBasicMaterial
             && child.geometry.attributes.color) {
-            group.add(new THREE.Mesh(child.geometry, new THREE.MeshStandardMaterial({
+            group.add(bakeWorldMatrix(new THREE.Mesh(child.geometry, new THREE.MeshStandardMaterial({
                 roughness: 0.4, metalness: 0.0, vertexColors: true,
-            })));
+            })), sourceObj));
         }
     });
 
-    return group.children.length > 0 ? bakeWorldMatrix(group, sourceObj) : null;
+    return group.children.length > 0 ? group : null;
 }
 
 // texture_text sprites become camera-facing quads frozen at prepare() time
@@ -815,15 +796,18 @@ function buildProxyForObject(sourceObj, json, camera) {
     }
 
     if (type === 'Points') {
-        const mesh = buildPoints(json);
+        // spheres of 'mesh' are geometry, and scale as any other
+        if (json.shader === 'mesh') {
+            const mesh = buildPoints(json);
 
-        return mesh !== null ? bakeWorldMatrix(mesh, sourceObj) : null;
+            return mesh !== null ? bakeWorldMatrix(mesh, sourceObj) : null;
+        }
+
+        return buildPoints({ ...json, positions: inWorld(json.positions.data, sourceObj.matrixWorld) });
     }
 
     if ((type === 'Line' || type === 'Lines') && json.shader !== 'mesh') {
-        const mesh = buildLine(json);
-
-        return mesh !== null ? bakeWorldMatrix(mesh, sourceObj) : null;
+        return buildLine({ ...json, vertices: inWorld(json.vertices.data, sourceObj.matrixWorld) });
     }
 
     if (type === 'Vectors' || type === 'VectorField') {

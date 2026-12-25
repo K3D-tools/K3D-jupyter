@@ -409,6 +409,11 @@ function create(config, K3D) {
     if (vertexColorMapped) {
         colorMapValues = attribute;
     } else if (triangleColorMapped) {
+        if (config.flat_shading === false && !hasNormals) {
+            // while the triangles still share their vertices
+            geometry.computeVertexNormals();
+        }
+
         geometry = geometry.toNonIndexed();
         colorMapValues = new Float32Array(geometry.attributes.position.count);
 
@@ -450,7 +455,7 @@ function create(config, K3D) {
 
         material.needsUpdate = true;
 
-        if (config.flat_shading === false && !hasNormals) {
+        if (config.flat_shading === false && !geometry.attributes.normal) {
             geometry.computeVertexNormals();
         }
 

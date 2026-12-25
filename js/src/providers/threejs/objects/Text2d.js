@@ -15,7 +15,7 @@ module.exports = {
         config.visible = typeof (config.visible) !== 'undefined' ? config.visible : true;
         config.color = typeof (config.color) !== 'undefined' ? config.color : 0;
 
-        const text = config.text || '\\KaTeX';
+        const text = typeof (config.text) !== 'undefined' ? config.text : '\\KaTeX';
         const referencePoint = config.reference_point || 'lb';
         const { position } = config;
         const object = new THREE.Object3D();
