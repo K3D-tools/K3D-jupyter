@@ -9,7 +9,7 @@ const {
     Fn, If, Loop, Break, Continue, vec2, vec3, vec4, float, int, uniform, uniformArray, texture,
     texture3D, select, max, min, dot, cross, normalize, length, clamp, mix, pow, floor, ceil, mod,
     screenUV, screenCoordinate, screenSize, positionWorld, cameraPosition, modelViewMatrix,
-    cameraProjectionMatrix, varying,
+    cameraProjectionMatrix, cameraViewMatrix, varying,
 } = TSL;
 
 const RECIPROCAL_PI = 0.3183098861837907;
@@ -279,13 +279,17 @@ function maskedScalar(u, pos, opts) {
     return opts.mask ? fadeScalar(u, v, maskOpacityAt(u, pos), opts) : v;
 }
 
-// minus the gradient; zero on a saturated plateau, where normalize(0) would be NaN
+// minus the gradient; zero on a saturated plateau, where normalize(0) would be NaN. A maximum
+// falls off both ways: there only the difference across it (opts.central) favours no side
 function volumeNormal(u, px, pos, opts) {
-    const step = u.gradientStep;
+    // a fraction of the mean edge, so the same length in the world along every axis
+    const step = dot(TSL.abs(u.scale), vec3(1.0 / 3.0)).mul(u.gradientStep).div(u.scale).toVar();
+    const slope = (o) => (opts.central ? maskedScalar(u, pos.sub(o), opts) : px)
+        .sub(maskedScalar(u, pos.add(o), opts));
     const gradient = vec3(
-        px.sub(maskedScalar(u, pos.add(vec3(step, 0.0, 0.0)), opts)),
-        px.sub(maskedScalar(u, pos.add(vec3(0.0, step, 0.0)), opts)),
-        px.sub(maskedScalar(u, pos.add(vec3(0.0, 0.0, step)), opts)),
+        slope(vec3(step.x, 0.0, 0.0)),
+        slope(vec3(0.0, step.y, 0.0)),
+        slope(vec3(0.0, 0.0, step.z)),
     ).toVar();
     const normal = vec3(0.0).toVar();
 
@@ -433,17 +437,31 @@ function fragCoordGL() {
     return vec2(screenCoordinate.x, screenSize.y.sub(screenCoordinate.y));
 }
 
-// the kit's directional lights (view space) and the environment's, as both marchers sum them
+// a direction of the marching space in the spaces lights are given in: the environment's in the
+// world, the kit's and the plot's own in view space
+function lightSpaces(u, direction) {
+    const unrotate = vec4(u.rotation.xyz.negate(), u.rotation.w);
+    const world = rotateVertexPosition(direction, vec3(0.0), unrotate).toVar();
+
+    return { world, view: cameraViewMatrix.mul(vec4(world, 0.0)).xyz.toVar() };
+}
+
+// eachLight(direction, colour, normal, viewDir): the three vectors are in the space of that light;
 // unrolled: statements after a TSL Loop with a uniform bound were lost from the shader
-function sumLights(lights, normal, eachDir, envLight) {
+function sumLights(lights, normal, viewDir, eachLight) {
     for (let i = 0; i < MAX_DIR_LIGHTS; i++) {
         If(lights.dirCount.greaterThan(i), () => {
-            eachDir(lights.dirDirections.element(i), lights.dirColors.element(i).mul(RECIPROCAL_PI));
+            eachLight(
+                lights.dirDirections.element(i),
+                lights.dirColors.element(i).mul(RECIPROCAL_PI),
+                normal.view,
+                viewDir.view,
+            );
         });
     }
 
     If(lights.envOn.equal(int(1)), () => {
-        envLight(lights.envLightDir, lights.envLightColor.mul(RECIPROCAL_PI));
+        eachLight(lights.envLightDir, lights.envLightColor.mul(RECIPROCAL_PI), normal.world, viewDir.world);
     });
 }
 
@@ -511,6 +529,7 @@ function createVolumeMarch(K3D, u, clip, opts) {
         const shadow = float(0.0).toVar();
         const sliceCount = opts.shadow ? u.lightMapRenderTargetSize.div(u.lightMapSize.xy) : null;
 
+        const viewDir = aoPass ? null : lightSpaces(u, ray.direction.negate());
         // one sample; stop() ends the march
         const sampleAt = (stop) => {
             If(clip.isClipped(textcoord.sub(0.5)), () => {
@@ -558,8 +577,8 @@ function createVolumeMarch(K3D, u, clip, opts) {
                     if (!aoPass) {
                         If(pxColor.a.greaterThan(0.0), () => {
                             const shaded = opts.mask ? fadeScalar(u, px, maskOpacity, opts) : px;
-                            const normal = volumeNormal(u, shaded, textcoord, opts).toVar();
-                            const irradiance = lights.ambient.add(envIrradianceAt(lights, normal));
+                            const normal = lightSpaces(u, volumeNormal(u, shaded, textcoord, opts));
+                            const irradiance = lights.ambient.add(envIrradianceAt(lights, normal.world));
                             const added = irradiance.mul(RECIPROCAL_PI).toVar();
                             const specular = vec3(0.0).toVar();
                             // vars, not expressions: TSL builds a shared expression once, inside
@@ -569,19 +588,16 @@ function createVolumeMarch(K3D, u, clip, opts) {
                             const lit = float(1.0).sub(shadow).toVar();
                             const specularWeight = scaledPx.mul(0.01).div(lightStep).mul(pxColor.a).mul(lit)
                                 .toVar();
-                            const viewDir = ray.direction.negate().toVar();
 
-                            const addLight = (dir, color) => {
-                                const intensity = clamp(dot(dir, normal), 0.0, 1.0).toVar();
+                            sumLights(lights, normal, viewDir, (dir, color, n, v) => {
+                                const intensity = clamp(dot(dir, n), 0.0, 1.0).toVar();
 
                                 added.addAssign(color.mul(intensity.mul(0.8).add(0.2)).mul(lit));
-                                const ggx = brdfGGX(dir, viewDir, normal, f0, 1.0, rough);
+                                const ggx = brdfGGX(dir, v, n, f0, 1.0, rough);
 
                                 specular.addAssign(color.mul(intensity).mul(ggx)
                                     .mul(specularWeight));
-                            };
-
-                            sumLights(lights, normal, addLight, addLight);
+                            });
 
                             // no (1 - metalness) on the body: metalness tints and strengthens
                             // the highlights instead of going black
@@ -779,22 +795,20 @@ function createMIPMarch(K3D, u, clip, opts) {
             return vec2(TSL.select(found, 1.0, 0.0), outDepth);
         }
 
-        const normal = volumeNormal(u, px, maxTextcoord, opts).toVar();
-        const irradiance = lights.ambient.add(envIrradianceAt(lights, normal));
+        const normal = lightSpaces(u, volumeNormal(u, px, maxTextcoord, { ...opts, central: true }));
+        const irradiance = lights.ambient.add(envIrradianceAt(lights, normal.world));
         const added = irradiance.mul(RECIPROCAL_PI).toVar();
         const specular = vec3(0.0).toVar();
         const f0 = mix(vec3(0.04), pxColor.rgb, u.metalness).toVar();
         const rough = max(u.roughness, 0.0525).toVar();
-        const viewDir = ray.direction.negate().toVar();
+        const viewDir = lightSpaces(u, ray.direction.negate());
 
-        const addLight = (dir, color) => {
-            const intensity = clamp(dot(dir, normal), 0.0, 1.0).toVar();
+        sumLights(lights, normal, viewDir, (dir, color, n, v) => {
+            const intensity = clamp(dot(dir, n), 0.0, 1.0).toVar();
 
             added.addAssign(color.mul(intensity.mul(0.95).add(0.05)));
-            specular.addAssign(color.mul(intensity).mul(brdfGGX(dir, viewDir, normal, f0, 1.0, rough)).mul(pxColor.a));
-        };
-
-        sumLights(lights, normal, addLight, addLight);
+            specular.addAssign(color.mul(intensity).mul(brdfGGX(dir, v, n, f0, 1.0, rough)).mul(pxColor.a));
+        });
 
         return vec4(pxColor.rgb.mul(added).add(specular), pxColor.a);
     });

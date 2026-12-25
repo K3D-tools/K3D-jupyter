@@ -230,6 +230,9 @@ module.exports = {
                     );
                 }
 
+                // the light map is marched in the volume's unrotated space
+                lightMap.lightDirection.value.applyQuaternion(rotation.clone().invert());
+
                 K3D.getWorld().camera.updateMatrixWorld();
                 clip.refresh(object);
 
