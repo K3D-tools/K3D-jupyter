@@ -40,7 +40,8 @@ module.exports = {
 
             const longestLineWidth = getLongestLineWidth(text, context);
 
-            canvas.width = closestPowOfTwo(longestLineWidth);
+            // a text with nothing in it still needs a texture
+            canvas.width = closestPowOfTwo(Math.max(longestLineWidth, 1));
             canvas.height = ~~canvas.width;
 
             context.font = fontSpec;
