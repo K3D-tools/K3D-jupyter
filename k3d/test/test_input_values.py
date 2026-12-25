@@ -1,5 +1,7 @@
 """What Python makes of the values it is given: masks, numpy scalars, turning parents, sizes."""
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -104,3 +106,18 @@ def test_snapshots_loaded_one_after_another_keep_their_chunks():
         assert [c.id for c in loaded] == [chunk.id]
 
     assert [c.id for c in plot.voxel_chunks] == ids
+
+
+@pytest.mark.parametrize("make", [
+    lambda **kw: k3d.volume(np.zeros((2, 2, 2), np.float32), **kw),
+    lambda **kw: k3d.voxels(np.zeros((2, 2, 2), np.uint8), **kw),
+], ids=["volume", "voxels"])
+def test_bounds_next_to_a_transform_are_named_only_when_given(make):
+    place = k3d.transform(translation=[1, 2, 3])
+
+    with pytest.warns(UserWarning, match="ignored: bounds"):
+        make(transform=place, bounds=[0, 1, 0, 1, 0, 1])
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        make(transform=place)

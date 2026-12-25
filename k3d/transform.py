@@ -413,7 +413,7 @@ def process_transform_arguments(drawable: Any, **kwargs: Any) -> Any:
         raise TypeError("unexpected keyword argument(s): %s" % ", ".join(unknown))
 
     if "transform" in kwargs:
-        ignored = [name for name in _PLACEMENT if kwargs.get(name) is not None]
+        ignored = [name for name in ("bounds", *_PLACEMENT) if kwargs.get(name) is not None]
         if ignored:
             warnings.warn("transform is given, so these are ignored: %s" % ", ".join(ignored), stacklevel=3)
 

@@ -609,7 +609,7 @@ def voxels(
     # did) shadowed those arguments even when the caller passed them and not bounds.
     if bounds is not None:
         kwargs["bounds"] = bounds
-    elif not any(k in kwargs for k in ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax")):
+    elif not any(k in kwargs for k in ("transform", "xmin", "xmax", "ymin", "ymax", "zmin", "zmax")):
         max_z, max_y, max_x = np.shape(voxels)
         kwargs["bounds"] = np.array([0, max_x, 0, max_y, 0, max_z])
 
