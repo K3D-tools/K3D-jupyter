@@ -91,6 +91,15 @@ const emptyStrip = new THREE.DataTexture(new Uint8Array(4), 1, 1);
 
 emptyStrip.needsUpdate = true;
 
+function replaceStrip(node, data) {
+    if (node.value && node.value !== emptyStrip) {
+        node.value.dispose();
+    }
+
+    node.value = getTexture(data);
+    node.value.needsUpdate = true;
+}
+
 // a uniform whose value is a texture and may be replaced or cleared: the node keeps a placeholder
 function textureUniform(node, placeholder) {
     return {
@@ -412,16 +421,14 @@ module.exports = {
         }
 
         if (typeof (changes.active_masks) !== 'undefined' && !changes.active_masks.timeSeries) {
-            obj.material.uniforms.activeMasks.value = getTexture(changes.active_masks.data);
-            obj.material.uniforms.activeMasks.value.needsUpdate = true;
+            replaceStrip(obj.material.uniforms.activeMasks, changes.active_masks.data);
             obj.material.uniforms.activeMasksCount.value = changes.active_masks.data.length;
 
             resolvedChanges.active_masks = null;
         }
 
         if (typeof (changes.color_map_masks) !== 'undefined' && !changes.color_map_masks.timeSeries) {
-            obj.material.uniforms.maskColors.value = getTexture(changes.color_map_masks.data);
-            obj.material.uniforms.maskColors.value.needsUpdate = true;
+            replaceStrip(obj.material.uniforms.maskColors, changes.color_map_masks.data);
 
             resolvedChanges.color_map_masks = null;
         }

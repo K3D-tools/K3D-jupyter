@@ -129,6 +129,10 @@ module.exports = function objectsApi(self, context) {
                         material.map.dispose();
                     }
 
+                    if (material.uniforms && material.uniforms.colormap && material.uniforms.colormap.value) {
+                        material.uniforms.colormap.value.dispose();
+                    }
+
                     material.dispose();
                 });
             }

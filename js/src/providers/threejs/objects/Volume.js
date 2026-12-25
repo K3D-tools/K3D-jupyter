@@ -289,6 +289,8 @@ module.exports = {
             jitterTexture = undefined;
 
             if (sceneRTT) {
+                quadRTT.geometry.dispose();
+                quadRTT.material.dispose();
                 sceneRTT = undefined;
             }
 

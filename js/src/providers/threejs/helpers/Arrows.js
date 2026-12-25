@@ -15,7 +15,7 @@ const Fn = require('./Fn');
  * @param {Boolean} arrows.useHead
  * @param {Number} arrows.headSize
  * @param {Number} arrows.lineWidth
- * @return {Function} to call when the object is removed
+ * @return {Function} to call when the object is removed; takes the arrows' GPU resources with it
  */
 module.exports = function addArrows(object, K3D, {
     origins, vectors, colors, useHead, headSize, lineWidth,
@@ -25,6 +25,7 @@ module.exports = function addArrows(object, K3D, {
         .translate(0, -0.1 * headSize, 0) : null;
     const lineVertices = [];
     const lineColors = [];
+    const meshes = [];
     let heads = null;
 
     for (let i = 0; i < vectors.length; i += 3) {
@@ -56,7 +57,7 @@ module.exports = function addArrows(object, K3D, {
         const geometry = BufferGeometryUtils.mergeGeometries(heads);
 
         Fn.computeFiniteBounds(geometry);
-        object.add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ vertexColors: true })));
+        meshes.push(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ vertexColors: true })));
     }
 
     const line = new MeshLine.MeshLine();
@@ -72,12 +73,20 @@ module.exports = function addArrows(object, K3D, {
 
     line.setGeometry(new Float32Array(lineVertices), true, null, lineColors);
     Fn.computeFiniteBounds(line.geometry);
-    object.add(new THREE.Mesh(line.geometry, material));
+    meshes.push(new THREE.Mesh(line.geometry, material));
+    object.add(...meshes);
 
     const resizelistenerId = K3D.on(K3D.events.RESIZED, () => {
         material.uniforms.resolution.value.x = K3D.getWorld().width;
         material.uniforms.resolution.value.y = K3D.getWorld().height;
     });
 
-    return () => K3D.off(K3D.events.RESIZED, resizelistenerId);
+    return () => {
+        K3D.off(K3D.events.RESIZED, resizelistenerId);
+
+        meshes.forEach((mesh) => {
+            mesh.geometry.dispose();
+            mesh.material.dispose();
+        });
+    };
 };

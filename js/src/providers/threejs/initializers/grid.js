@@ -237,6 +237,7 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
         });
 
         if (axesHelper.arrows) {
+            axesHelper.arrows.onRemove();
             axesHelper.scene.remove(axesHelper.arrows);
             axesHelper.arrows = null;
         }

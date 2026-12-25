@@ -157,7 +157,10 @@ module.exports = {
         this.scene.add(this.camera);
         this.scene.add(this.K3DObjects);
 
-        this.cleanup = cleanup.bind(this, grids, this.gridScene);
+        this.cleanup = () => {
+            cleanup(grids, this.gridScene);
+            this.disposeEnvironment();
+        };
 
         K3D.rebuildSceneData = rebuildSceneData.bind(this, K3D, grids, this.axesHelper);
         K3D.sceneDataOutdated = sceneDataOutdated.bind(this, K3D, grids);
