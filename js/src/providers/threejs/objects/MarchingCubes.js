@@ -219,7 +219,8 @@ module.exports = {
                 geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
 
                 if (config.flat_shading === false) {
-                    geometry = BufferGeometryUtils.mergeVertices(geometry);
+                    // the spacings set the units here: the default 1e-4 would weld small cells together
+                    geometry = BufferGeometryUtils.mergeVertices(geometry, 1e-4 * Math.min(sizeX, sizeY, sizeZ));
                     geometry.computeVertexNormals();
                 }
 
