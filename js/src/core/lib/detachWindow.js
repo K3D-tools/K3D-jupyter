@@ -38,10 +38,15 @@ function detachWindowGUI(gui, K3D) {
         _.assign(K3D, newK3D);
     }
 
+    function closeWindow() {
+        clearInterval(intervalID);
+        newWindow.close();
+        newWindow = null;
+    }
+
     function attach() {
         if (newWindow) {
-            newWindow.close();
-            newWindow = null;
+            closeWindow();
             originalDom.removeChild(detachedDom);
             reinitializeK3D(originalDom);
         }
@@ -49,7 +54,6 @@ function detachWindowGUI(gui, K3D) {
 
     function checkWindow() {
         if (newWindow && newWindow.closed) {
-            clearInterval(intervalID);
             attach();
         }
     }
@@ -78,6 +82,17 @@ function detachWindowGUI(gui, K3D) {
 
             setTimeout(() => {
                 reinitializeK3D(newWindow.document.getElementById('canvasTarget'));
+
+                const { disable } = K3D;
+
+                // the plot closed while its window is open takes the window with it
+                K3D.disable = function () {
+                    if (newWindow) {
+                        closeWindow();
+                    }
+
+                    disable.call(K3D);
+                };
 
                 removeByTagName(originalDom, 'canvas');
                 removeByTagName(originalDom, 'div');

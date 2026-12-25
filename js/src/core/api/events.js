@@ -1,3 +1,6 @@
+// one count for every instance: an adopted listener keeps its id, which must be free here too
+let listenersIndex = 0;
+
 /**
  * Listeners of the plot: on/off, and handing them over to a detached window.
  * @memberof K3D.Core
@@ -9,10 +12,10 @@ module.exports = function eventsApi(self, context) {
 
     self.on = function (eventName, listener) {
         shared.listeners[eventName] = shared.listeners[eventName] || {};
-        shared.listeners[eventName][shared.listenersIndex] = listener;
+        shared.listeners[eventName][listenersIndex] = listener;
 
-        shared.listenersIndex += 1;
-        return shared.listenersIndex - 1;
+        listenersIndex += 1;
+        return listenersIndex - 1;
     };
 
     self.off = function (eventName, id) {
@@ -28,7 +31,7 @@ module.exports = function eventsApi(self, context) {
      * @returns {Object}
      */
     self.getListeners = function () {
-        return { listeners: shared.listeners, listenersIndex: shared.listenersIndex };
+        return { listeners: shared.listeners, internal: shared.internalListeners };
     };
 
     /**
@@ -42,10 +45,14 @@ module.exports = function eventsApi(self, context) {
         }
 
         Object.keys(state.listeners).forEach((eventName) => {
-            shared.listeners[eventName] = Object.assign(shared.listeners[eventName] || {}, state.listeners[eventName]);
-        });
+            shared.listeners[eventName] = shared.listeners[eventName] || {};
 
-        // Keep handing out fresh ids so an adopted id is never reused.
-        shared.listenersIndex = Math.max(shared.listenersIndex, state.listenersIndex);
+            Object.keys(state.listeners[eventName]).forEach((id) => {
+                // what the previous instance registered for itself serves its own dead world
+                if (!state.internal.has(id)) {
+                    shared.listeners[eventName][id] = state.listeners[eventName][id];
+                }
+            });
+        });
     };
 };

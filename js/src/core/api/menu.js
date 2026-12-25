@@ -315,7 +315,37 @@ module.exports = function menuApi(self, context) {
         Object.keys(world.ObjectsListJson).forEach((id) => {
             objectsGUIProvider.update(self, world.ObjectsListJson[id], GUI.objects, null);
         });
+
+        clippingPlanesGUIProvider(self, GUI.clippingPlanes);
+        manipulate.refreshManipulateGUI(self, GUI);
     }
 
-    return { initializeGUI };
+    function destroyGUI() {
+        if (!self.gui) {
+            return;
+        }
+
+        if (shared.removeFullscreenListener) {
+            shared.removeFullscreenListener();
+            shared.removeFullscreenListener = null;
+        }
+
+        Object.keys(self.gui_map || {}).forEach((id) => {
+            const folder = self.gui_map[id];
+
+            if (folder && folder.listenersId) {
+                self.off(self.events.OBJECT_REMOVED, folder.listenersId);
+            }
+        });
+
+        self.gui_map = {};
+        self.gui_groups = {};
+        self.gui_counts = {};
+        self.gui.destroy();
+        self.gui.domElement.remove();
+
+        self.gui = null;
+    }
+
+    return { initializeGUI, destroyGUI };
 };
