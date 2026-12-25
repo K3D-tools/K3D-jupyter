@@ -1,5 +1,6 @@
 const THREE = require('three');
 const { decodeFloat16 } = require('../../../core/lib/helpers/math');
+const { volumeChannels } = require('../helpers/Fn');
 
 /**
  * Interactions handlers for VolumeSlice object
@@ -14,22 +15,26 @@ function prepareParam(param) {
         ? { width: field.size.x, height: field.size.y, depth: field.size.z }
         : field.texture.source.data;
 
+    // voxel i fills i/N to (i + 1)/N of the box
     const local = param.object.worldToLocal(param.point.clone()).addScalar(0.5);
     const coord = local.multiply(
-        new THREE.Vector3(volumeData.width - 1, volumeData.height - 1, volumeData.depth - 1),
-    ).round();
+        new THREE.Vector3(volumeData.width, volumeData.height, volumeData.depth),
+    ).floor();
 
     coord.x = Math.min(Math.max(coord.x, 0), volumeData.width - 1);
     coord.y = Math.min(Math.max(coord.y, 0), volumeData.height - 1);
     coord.z = Math.min(Math.max(coord.z, 0), volumeData.depth - 1);
 
-    let value = field.sparse
-        ? field.field.at(coord.x, coord.y, coord.z)
-        : volumeData.data[coord.z * volumeData.width * volumeData.height + coord.y * volumeData.width + coord.x];
+    const index = (coord.z * volumeData.height + coord.y) * volumeData.width + coord.x;
+    const channels = volumeChannels(field.shape);
+    let value = field.sparse ? field.field.at(coord.x, coord.y, coord.z) : volumeData.data[index];
 
     if (field.sparse && typeof (value) === 'undefined') {
         // no chunk here
         value = field.field.fill;
+    } else if (channels > 1) {
+        // the texture is RGBA whatever the volume came as
+        value = Array.from(volumeData.data.subarray(index * 4, index * 4 + channels));
     } else if (isFloat16) {
         value = decodeFloat16(value);
     }
