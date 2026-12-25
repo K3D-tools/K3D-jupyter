@@ -1,4 +1,7 @@
 const objectsGUIprovider = require('../../../core/lib/objectsGUIprovider');
+const {
+    createMasks, currentSlices, moveSlice, moveLevels,
+} = require('./sliceView');
 
 module.exports = function (THREE) {
     THREE.VolumeSidesControls = function (object, domElement, K3D) {
@@ -48,6 +51,8 @@ module.exports = function (THREE) {
 
         this.minDistance = 0;
         this.maxDistance = Infinity;
+
+        this.masks = createMasks(K3D);
 
         // internals
         this.target = new THREE.Vector3();
@@ -169,18 +174,21 @@ module.exports = function (THREE) {
                 jsonMask.originalOpacity = jsonMask.opacity;
             });
 
+            const slices = currentSlices(json, K3D);
+            const noSlices = { slice_x: -1, slice_y: -1, slice_z: -1 };
+
             switch (scene) {
                 case 0:
                     _this.prepareView(json, 'z');
-                    objectProvider.update(json, { slice_x: -1, slice_y: -1, slice_z: json.slice_z }, volumeSlice, K3D);
+                    objectProvider.update(json, { ...noSlices, slice_z: slices.slice_z }, volumeSlice, K3D);
                     break;
                 case 1:
                     _this.prepareView(json, 'y');
-                    objectProvider.update(json, { slice_x: -1, slice_y: json.slice_y, slice_z: -1 }, volumeSlice, K3D);
+                    objectProvider.update(json, { ...noSlices, slice_y: slices.slice_y }, volumeSlice, K3D);
                     break;
                 case 2:
                     _this.prepareView(json, 'x');
-                    objectProvider.update(json, { slice_x: json.slice_x, slice_y: -1, slice_z: -1 }, volumeSlice, K3D);
+                    objectProvider.update(json, { ...noSlices, slice_x: slices.slice_x }, volumeSlice, K3D);
                     break;
                 case 3:
                     cameraTrackball.far = _this.object.far;
@@ -245,11 +253,7 @@ module.exports = function (THREE) {
 
             if (scene === 2) {
                 objectProvider = K3D.Provider.Objects[json.type];
-                objectProvider.update(json, {
-                    slice_x: json.slice_x,
-                    slice_y: json.slice_y,
-                    slice_z: json.slice_z,
-                }, volumeSlice, K3D);
+                objectProvider.update(json, currentSlices(json, K3D), volumeSlice, K3D);
             }
 
             if (scene === 3) {
@@ -274,50 +278,30 @@ module.exports = function (THREE) {
             const shape = objectsGUIprovider.slicedShape(json);
 
             if (_mouseCurrent.x < 0.5 && _mouseCurrent.y < 0.5) {
-                json.slice_z += change;
-                json.slice_z = Math.max(-1, Math.min(json.slice_z, shape[0] - 1));
+                return moveSlice(json, 'z', change, shape[0]);
             }
 
             if (_mouseCurrent.x < 0.5 && _mouseCurrent.y > 0.5) {
-                json.slice_y += change;
-                json.slice_y = Math.max(-1, Math.min(json.slice_y, shape[1] - 1));
+                return moveSlice(json, 'y', change, shape[1]);
             }
 
             if (_mouseCurrent.x > 0.5 && _mouseCurrent.y < 0.5) {
-                json.slice_x += change;
-                json.slice_x = Math.max(-1, Math.min(json.slice_x, shape[2] - 1));
-            }
-
-            return change !== 0;
-        };
-
-        this.changeLevels = function (json) {
-            const change = _mouseCurrent.clone().sub(_mouseLast);
-            const range = Array.from(json.color_range);
-            const mag = (range[1] - range[0]) * 0.5;
-
-            if (change.length() > 0) {
-                if (Math.abs(change.y) > EPS) {
-                    range[0] += change.y * mag;
-                    range[1] += change.y * mag;
-                }
-
-                if (Math.abs(change.x) > EPS) {
-                    range[0] += change.x * mag;
-                    range[1] -= change.x * mag;
-
-                    if (range[0] >= range[1]) {
-                        range[0] = (range[0] + range[1]) * 0.5 - 1;
-                        range[1] = range[0] + 2;
-                    }
-                }
-
-                objectsGUIprovider.changeParameter(K3D, json, 'color_range', range, true);
-
-                return true;
+                return moveSlice(json, 'x', change, shape[2]);
             }
 
             return false;
+        };
+
+        this.changeLevels = function (json) {
+            const range = moveLevels(json.color_range, _mouseCurrent.clone().sub(_mouseLast), 0.5);
+
+            if (range === null) {
+                return false;
+            }
+
+            objectsGUIprovider.changeParameter(K3D, json, 'color_range', range, true);
+
+            return true;
         };
 
         this.changeZoom = function (json) {
@@ -392,7 +376,8 @@ module.exports = function (THREE) {
                 y: 1,
                 z: 0,
             };
-            let sliceDistance = json[`slice_${axis}`];
+            const slices = currentSlices(json, K3D);
+            let sliceDistance;
             const shape = objectsGUIprovider.slicedShape(json);
 
             if (!obj) {
@@ -406,19 +391,19 @@ module.exports = function (THREE) {
             if (axis === 'x') {
                 // up = up.negate();
                 ray = ray.negate();
-                sliceDistance = shape[2] - 1 - json.slice_x;
+                sliceDistance = shape[2] - 1 - slices.slice_x;
             }
 
             if (axis === 'y') {
                 // up = up.negate();
                 ray = ray.negate();
-                sliceDistance = shape[1] - 1 - json.slice_y;
+                sliceDistance = shape[1] - 1 - slices.slice_y;
             }
 
             if (axis === 'z') {
                 up = up.negate();
                 ray = ray.negate();
-                sliceDistance = shape[0] - 1 - json.slice_z;
+                sliceDistance = shape[0] - 1 - slices.slice_z;
             }
 
             const slicePosition = obj.position.clone().sub(ray.multiplyScalar(0.5)).add(
@@ -465,10 +450,11 @@ module.exports = function (THREE) {
                     return;
                 }
 
-                const slicePlane = jsonConfig.slice_planes;
+                // not sectioned yet when the id came a moment ago
+                const slicePlane = jsonConfig.slice_planes[index];
 
                 if (o) {
-                    objectProvider.update(jsonConfig, { slice_planes: [slicePlane[index]] }, o, K3D);
+                    objectProvider.update(jsonConfig, { slice_planes: slicePlane ? [slicePlane] : [] }, o, K3D);
                 }
             });
 
@@ -523,53 +509,34 @@ module.exports = function (THREE) {
                 }
 
                 // update slice?
-                const planes = [];
+                const slices = currentSlices(json, K3D);
+                const shown = Boolean(K3D.getObjectById(json.id));
                 let update = false;
                 ['x', 'y', 'z'].forEach((axis) => {
-                    if (json[`slice_${axis}`] !== lastSlices[axis]) {
-                        const changes = {};
+                    const key = `slice_${axis}`;
+
+                    if (shown && slices[key] !== lastSlices[axis]) {
                         update = true;
 
-                        changes[`slice_${axis}`] = json[`slice_${axis}`];
+                        if (!json[key].timeSeries) {
+                            objectsGUIprovider.update(K3D, json, K3D.GUI.objects, { [key]: json[key] });
+                            objectsGUIprovider.changeParameter(K3D, json, key, json[key], true);
+                        }
 
-                        objectsGUIprovider.update(K3D, json, K3D.GUI.objects, changes);
-                        objectsGUIprovider.changeParameter(K3D, json, `slice_${axis}`, json[`slice_${axis}`], true);
-                        lastSlices[axis] = json[`slice_${axis}`];
+                        lastSlices[axis] = slices[key];
                     }
                 });
 
                 if (K3D.parameters.sliceViewerMaskObjectIds.length > 0 && update) {
-                    ['x', 'y', 'z'].forEach((axis) => {
+                    _this.masks.cut(['x', 'y', 'z'].map((axis) => {
                         const data = _this.prepareView(json, axis, true);
-
-                        planes.push(new THREE.Plane().setFromNormalAndCoplanarPoint(
+                        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
                             data.ray.clone().normalize(),
                             data.slicePosition,
-                        ));
-                    });
-
-                    K3D.parameters.sliceViewerMaskObjectIds.forEach((objId) => {
-                        const sliceJson = K3D.getWorld().ObjectsListJson[objId];
-                        const sliceChange = {};
-
-                        if (!sliceJson) {
-                            return;
-                        }
-
-                        if (sliceJson.opacity === 1.0) {
-                            sliceChange.opacity = 0.95;
-                            sliceJson.opacity = 0.95;
-                        }
-
-                        sliceChange.slice_planes = planes.map(
-                            (plane) => [plane.normal.x, plane.normal.y, plane.normal.z, plane.constant],
                         );
-                        sliceJson.slice_planes = sliceChange.slice_planes;
 
-                        if (sliceJson.visible) {
-                            K3D.reload(sliceJson, sliceChange, true);
-                        }
-                    });
+                        return [plane.normal.x, plane.normal.y, plane.normal.z, plane.constant];
+                    }));
                 }
 
                 // discard change
@@ -812,6 +779,8 @@ module.exports = function (THREE) {
         }
 
         this.dispose = function () {
+            _this.masks.release();
+
             scope.domElement.removeEventListener('contextmenu', contextmenu);
 
             scope.domElement.removeEventListener('pointerdown', onPointerDown);
@@ -839,7 +808,7 @@ module.exports = function (THREE) {
 
         trackBall.update();
 
-        // the locks live on the inner trackball; Core writes them on this object, so forward
+        // the locks and the speeds live on the inner trackball; Core writes them on this object, so forward
         ['noRotate', 'noZoom', 'noPan'].forEach((lock) => {
             Object.defineProperty(_this, lock, {
                 get: () => trackBall[lock],
@@ -849,9 +818,16 @@ module.exports = function (THREE) {
         trackBall.noRotate = K3D.parameters.cameraNoRotate;
         trackBall.noZoom = K3D.parameters.cameraNoZoom;
         trackBall.noPan = K3D.parameters.cameraNoPan;
-        trackBall.rotateSpeed = K3D.parameters.cameraRotateSpeed * 2;
-        trackBall.zoomSpeed = K3D.parameters.cameraZoomSpeed * 2;
-        trackBall.panSpeed = K3D.parameters.cameraPanSpeed * 2;
+        // the trackball answers for a quarter of the canvas, so everything runs twice as fast
+        ['rotateSpeed', 'zoomSpeed', 'panSpeed'].forEach((speed) => {
+            Object.defineProperty(_this, speed, {
+                get: () => trackBall[speed] / 2,
+                set: (value) => { trackBall[speed] = value * 2; },
+            });
+        });
+        _this.rotateSpeed = K3D.parameters.cameraRotateSpeed;
+        _this.zoomSpeed = K3D.parameters.cameraZoomSpeed;
+        _this.panSpeed = K3D.parameters.cameraPanSpeed;
         trackBall.staticMoving = true;
         trackBall.dynamicDampingFactor = 0.1;
         trackBall.initialized = false;

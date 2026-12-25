@@ -19,6 +19,10 @@ module.exports = function toolsApi(self, context) {
             self.parameters.sliceViewerMaskObjectIds.push(o);
         });
 
+        if (world.controls.masks) {
+            world.controls.masks.release(objectIds);
+        }
+
         Object.keys(world.ObjectsListJson).forEach((id) => {
             const flag = self.parameters.sliceViewerMaskObjectIds.indexOf(parseInt(id, 10)) !== -1;
 

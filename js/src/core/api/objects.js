@@ -294,6 +294,10 @@ module.exports = function objectsApi(self, context) {
             self.setColorMapLegend(-1);
         }
 
+        if (id === self.parameters.sliceViewerObjectId) {
+            self.setSliceViewer(Object.values(world.ObjectsListJson).find((json) => json.type === 'VolumeSlice') || -1);
+        }
+
         dispatch(self.events.OBJECT_REMOVED, id);
         self.refreshAfterObjectsChange(false);
 
@@ -313,6 +317,12 @@ module.exports = function objectsApi(self, context) {
                 if (!object || !register(object)) { return; }
 
                 objectsGUIProvider.update(self, object.json, GUI.objects, null);
+
+                // a mask that arrives after the slices were set is sectioned with the next frame
+                if (world.controls.reslice
+                    && self.parameters.sliceViewerMaskObjectIds.indexOf(object.json.id) !== -1) {
+                    world.controls.reslice();
+                }
 
                 if ((self.parameters.colorbarObjectId === -1 && hasColorRange(object.json))
                     || self.parameters.colorbarObjectId === object.json.id) { // auto
