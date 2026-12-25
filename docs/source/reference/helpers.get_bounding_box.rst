@@ -18,8 +18,8 @@ Set boundary
     import k3d
     import numpy as np
 
-    # twice as large, and 4 further along x
-    model_matrix = np.array([[2, 0, 0, 4],
+    # scale by 2 and move by 1 along x
+    model_matrix = np.array([[2, 0, 0, 1],
                              [0, 2, 0, 0],
                              [0, 0, 2, 0],
                              [0, 0, 0, 1]])
@@ -27,7 +27,7 @@ Set boundary
     box = k3d.helpers.get_bounding_box(model_matrix, boundary=[-3, 3, -1, 1, 0, 5])
 
     """
-    array([-2., 10., -2.,  2.,  0., 10.])
+    array([-5.,  7., -2.,  2.,  0., 10.])
     """
 
 No set boundaries
@@ -38,13 +38,10 @@ No set boundaries
     import k3d
     import numpy as np
 
-    model_matrix = np.array([[2, 0, 0, 4],
-                             [0, 2, 0, 0],
-                             [0, 0, 2, 0],
-                             [0, 0, 0, 1]])
+    model_matrix = np.identity(4)
 
     box = k3d.helpers.get_bounding_box(model_matrix)
 
     """
-    array([ 3.,  5., -1.,  1., -1.,  1.])
+    array([-0.5,  0.5, -0.5,  0.5, -0.5,  0.5])
     """
