@@ -644,10 +644,13 @@ module.exports = function (K3D) {
             // rows run top-down: the compass sits in the bottom-right corner
             const top = height - rtAxesHelper.height;
 
-            for (let y = 0; y < rtAxesHelper.height; y++) {
+            // what a picture smaller than the compass has no room for
+            const cut = Math.max(rtAxesHelper.width - width, 0);
+
+            for (let y = Math.max(-top, 0); y < rtAxesHelper.height; y++) {
                 axesHelper.set(
-                    result.subarray(y * rtAxesHelper.width * 4, (y + 1) * rtAxesHelper.width * 4),
-                    ((top + y) * width + width - rtAxesHelper.width) * 4,
+                    result.subarray((y * rtAxesHelper.width + cut) * 4, (y + 1) * rtAxesHelper.width * 4),
+                    ((top + y + 1) * width - rtAxesHelper.width + cut) * 4,
                 );
             }
 
