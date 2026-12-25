@@ -99,6 +99,18 @@ The parameters
     cinematic render looks hot where ``advanced`` looked fine, reach for
     ``plot.tone_mapping`` before ``plot.lighting``.
 
+Looking inside a mesh
+~~~~~~~~~~~~~~~~~~~~~
+
+A closed mesh with ``side='back'`` is black here. The other renderers draw its inner side lit;
+the tracer follows the light, and the walls let the camera in but none of the light, which would
+have to come through them from outside. Cut the mesh open instead:
+
+.. code::
+
+    plot += k3d.mesh(vertices, indices, side='double')
+    plot.clipping_planes = [[0, 1, 0, 0]]
+
 Anti-aliasing
 ~~~~~~~~~~~~~
 
