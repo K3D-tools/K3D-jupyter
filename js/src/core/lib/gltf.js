@@ -1,6 +1,8 @@
 const THREE = require('three');
 const FileSaver = require('file-saver');
 const { GLTFExporter } = require('three/examples/jsm/exporters/GLTFExporter.js');
+const timeSeries = require('./timeSeries');
+const trilinearSampler = require('./helpers/trilinearSampler');
 
 // Text is drawn as DOM over the canvas and TextureText as camera-facing sprites, so neither has
 // geometry to hand over. Label is listed because it also keeps a stub line for its leader, which
@@ -62,11 +64,49 @@ function withV(attribute) {
     return new THREE.BufferAttribute(uv, 2);
 }
 
-function exportGeometry(source) {
+// every edge of the triangles once, as pairs of vertices
+function edgesOf(source) {
+    const { index } = source;
+    const count = index ? index.count : source.attributes.position.count;
+    const at = (i) => (index ? index.getX(i) : i);
+    const edges = new Map();
+
+    for (let i = 0; i + 2 < count; i += 3) {
+        for (let k = 0; k < 3; k++) {
+            const a = at(i + k);
+            const b = at(i + ((k + 1) % 3));
+
+            edges.set(`${Math.min(a, b)},${Math.max(a, b)}`, [a, b]);
+        }
+    }
+
+    return Array.from(edges.values()).flat();
+}
+
+// marching_cubes reads its colour out of a 3D texture: the same value, a vertex at a time
+function fieldCoordinate(at, { attribute, color_range: [low, high] }) {
+    const sample = trilinearSampler(attribute.data, attribute.shape);
+    const u = new Float32Array(at.count);
+
+    for (let i = 0; i < at.count; i++) {
+        const t = high !== low ? (sample(at.getX(i), at.getY(i), at.getZ(i)) - low) / (high - low) : 0.5;
+
+        // the margins of the shader
+        u[i] = Math.min(Math.max(t, 0.01), 0.99);
+    }
+
+    return withV(new THREE.BufferAttribute(u, 1));
+}
+
+function exportGeometry(source, { flat, wireframe, field }) {
     const geometry = new THREE.BufferGeometry();
 
-    geometry.setIndex(source.index);
-    geometry.groups = source.groups;
+    if (wireframe) {
+        geometry.setIndex(edgesOf(source));
+    } else {
+        geometry.setIndex(source.index);
+        geometry.groups = source.groups;
+    }
     geometry.setDrawRange(source.drawRange.start, source.drawRange.count);
     geometry.morphAttributes = source.morphAttributes;
     geometry.morphTargetsRelative = source.morphTargetsRelative;
@@ -74,7 +114,15 @@ function exportGeometry(source) {
     Object.keys(source.attributes).forEach((name) => {
         let attribute = source.attributes[name];
 
-        if (attribute.isInstancedBufferAttribute) {
+        // a mesh without normals is flat in glTF, and the ones a flat one carries are not drawn with
+        if (attribute.isInstancedBufferAttribute || (name === 'normal' && flat)) {
+            return;
+        }
+        if (name === 'k3dFieldCoord') {
+            if (field) {
+                geometry.setAttribute('uv', fieldCoordinate(attribute, field));
+            }
+
             return;
         }
         if (name === 'color') {
@@ -189,17 +237,20 @@ function exportInstances(mesh, geometry) {
  * @param {THREE.Object3D} root
  * @param {Map<THREE.Object3D, String>} names what the nodes are called in the file
  * @param {Set<THREE.Object3D>} excluded nodes to leave out
+ * @param {Function} jsonOf the description of the object a node belongs to
  * @return {THREE.Object3D}
  */
-function exportScene(root, names, excluded) {
-    const cache = new Map();
-    const cached = (key, make) => {
+function exportScene(root, names, excluded, jsonOf) {
+    const cached = (cache, key, make) => {
         if (!cache.has(key)) {
-            cache.set(key, make(key));
+            cache.set(key, make());
         }
 
         return cache.get(key);
     };
+    const geometries = new Map();
+    const materials = new Map();
+    const cachedMaterial = (source, overrides) => cached(materials, source, () => exportMaterial(source, overrides));
 
     const copy = (node) => {
         const children = node.children.filter((child) => child.visible && !excluded.has(child))
@@ -207,7 +258,14 @@ function exportScene(root, names, excluded) {
         let result = new THREE.Group();
 
         if (isExportable(node)) {
-            const geometry = cached(node.geometry, exportGeometry);
+            const { flatShading: flat, wireframe, uniforms } = Array.isArray(node.material) ? {} : node.material;
+            const field = node.geometry.attributes.k3dFieldCoord && uniforms && uniforms.colormap ? jsonOf(node) : null;
+            // shared by objects drawn the same way, which only a plain one can be
+            const geometry = cached(
+                geometries,
+                flat || wireframe || field ? node.material : node.geometry,
+                () => exportGeometry(node.geometry, { flat, wireframe, field }),
+            );
 
             if (node.isInstancedMesh) {
                 const parts = exportInstances(node, geometry);
@@ -220,17 +278,26 @@ function exportScene(root, names, excluded) {
                 }
             } else {
                 const material = Array.isArray(node.material)
-                    ? node.material.map((m) => cached(m, exportMaterial)) : cached(node.material, exportMaterial);
+                    ? node.material.map((m) => cachedMaterial(m)) : cachedMaterial(node.material, {
+                        ...(wireframe && { wireframe: false }),
+                        ...(field && { map: uniforms.colormap.value }),
+                    });
 
-                result = new node.constructor(geometry, material);
+                result = wireframe
+                    ? new THREE.LineSegments(geometry, material) : new node.constructor(geometry, material);
             }
         } else if (children.length === 0 && node !== root) {
             return null;
         }
 
         result.name = names.get(node) || node.name;
-        result.matrix.copy(node.matrixAutoUpdate
-            ? new THREE.Matrix4().compose(node.position, node.quaternion, node.scale) : node.matrix);
+
+        if (node.matrixAutoUpdate) {
+            // the object's own, which knows of a shear
+            node.updateMatrix();
+        }
+
+        result.matrix.copy(node.matrix);
         result.matrixAutoUpdate = false;
 
         if (children.length > 0) {
@@ -293,7 +360,11 @@ function getGLTF(K3D) {
         );
     }
 
-    const scene = exportScene(world.K3DObjects, names, excluded);
+    const scene = exportScene(world.K3DObjects, names, excluded, (node) => timeSeries.interpolateTimeSeries(
+        world.ObjectsListJson[node.K3DIdentifier],
+        K3D.parameters.time,
+        K3D.parameters.timeInterpolation,
+    ).json);
 
     // K3D's z up is glTF's y up: -90 degrees about x, exact
     scene.matrix.premultiply(new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1));

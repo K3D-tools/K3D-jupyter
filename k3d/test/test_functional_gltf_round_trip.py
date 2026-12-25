@@ -140,3 +140,51 @@ def test_the_model_stands_upright_in_the_file():
     boxes = np.asarray(top.get_bounding_box(), float)
 
     np.testing.assert_allclose((boxes[0::2] + boxes[1::2]) / 2, [0, 5, 0], atol=1e-5)
+
+
+def test_a_sheared_matrix_comes_back():
+    prepare()
+
+    matrix = np.array([[1, 0.7, 0, 0.5], [0, 1, 0, 0], [0, 0.3, 2, 0], [0, 0, 0, 1]], np.float32)
+    pytest.plot += k3d.mesh(VERTICES, INDICES, name="sheared", model_matrix=matrix)
+
+    np.testing.assert_allclose(_round_trip()["sheared"].model_matrix, matrix, atol=1e-5)
+
+
+def test_a_wireframe_is_the_edges_of_its_triangles():
+    prepare()
+
+    pytest.plot += k3d.mesh(VERTICES, INDICES, name="wires", wireframe=True)
+    wires = _round_trip()["wires"]
+
+    assert wires.type == "Lines"
+    edges = {tuple(sorted(map(int, edge))) for edge in np.asarray(wires.indices).reshape(-1, 2)}
+    points = {tuple(np.round(np.asarray(wires.vertices).reshape(-1, 3)[i], 5)) for edge in edges for i in edge}
+    assert len(edges) == 5
+    assert points == {tuple(v) for v in VERTICES.tolist()}
+
+
+def test_marching_cubes_keep_the_colours_of_their_attribute():
+    prepare()
+
+    z, y, x = np.mgrid[-1:1:12j, -1:1:12j, -1:1:12j].astype(np.float32)
+    pytest.plot += k3d.marching_cubes(0.8 - np.sqrt(x * x + y * y + z * z), level=0.0, name="ball", attribute=x,
+                                      color_range=[-1, 1], color_map=k3d.matplotlib_color_maps.Viridis,
+                                      flat_shading=False)
+    ball = _round_trip()["ball"]
+    u = np.asarray(ball.uvs).reshape(-1, 2)[:, 0]
+    across = np.asarray(ball.vertices).reshape(-1, 3)[:, 0]
+
+    assert len(ball.texture) > 0
+    assert np.corrcoef(u, across)[0, 1] > 0.99
+
+
+def test_a_flat_mesh_carries_no_normals():
+    prepare()
+
+    facets = b"solid a\n" + b"".join(
+        b"facet normal 0 0 0\nouter loop\n" + b"".join(b"vertex %f %f %f\n" % tuple(VERTICES[i]) for i in face)
+        + b"endloop\nendfacet\n" for face in INDICES) + b"endsolid a\n"
+    pytest.plot += k3d.stl(facets.decode(), name="stl")
+
+    assert np.size(_round_trip()["stl"].normals) == 0
