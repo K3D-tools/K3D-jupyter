@@ -14,7 +14,7 @@ import k3d
 
 from .plot_compare import prepare
 
-START = dict(scattering_anisotropy=0.85, alpha_coef=5.0, color_range=[0.0, 1.0], light_scale=1.0)
+START = {"scattering_anisotropy": 0.85, "alpha_coef": 5.0, "color_range": [0.0, 1.0], "light_scale": 1.0}
 VALUES = np.linspace(0, 1, 4 ** 3, dtype=np.float32).reshape(4, 4, 4)
 
 
