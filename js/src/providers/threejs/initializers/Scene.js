@@ -56,6 +56,15 @@ function getSceneBoundingBox(K3D) {
     return sceneBoundingBox.isEmpty() ? null : sceneBoundingBox;
 }
 
+// what the cursor was over takes its marker back; true when there was one to take
+function hoverOver(world, interactions) {
+    const previous = world.hovered;
+
+    world.hovered = interactions;
+
+    return Boolean(previous && previous !== interactions && previous.onLeave && previous.onLeave());
+}
+
 function raycast(K3D, x, y, camera, click, viewMode) {
     const meshes = [];
     let intersects = [];
@@ -92,6 +101,10 @@ function raycast(K3D, x, y, camera, click, viewMode) {
 
     if (intersects.length > 1) {
         intersects.sort((a, b) => a.distance - b.distance);
+    }
+
+    if (!click) {
+        needRender |= hoverOver(this, intersects.length > 0 ? intersects[0].object.interactions : null);
     }
 
     if (intersects.length > 0) {
@@ -243,6 +256,10 @@ module.exports = {
             // without this the RENDERED pass below keeps hovering the last position under a
             // cursor that is no longer over the canvas
             self.lastMouseCoord = null;
+
+            if (hoverOver(self, null)) {
+                K3D.render();
+            }
         });
 
         K3D.on(K3D.events.MOUSE_MOVE, cb.bind(this, false));

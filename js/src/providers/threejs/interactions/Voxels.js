@@ -1,31 +1,75 @@
 const THREE = require('three');
 const { viewModes } = require('../../../core/lib/viewMode');
+
+function updateObject(object, chunk) {
+    const newMesh = chunk.voxel.getVoxelChunkObject(chunk.voxel.generate());
+    let i;
+
+    for (i = 0; i < chunk.children.length; i++) {
+        const previous = chunk.children[i].geometry;
+
+        chunk.children[i].geometry = newMesh.children[i].geometry;
+
+        // the old buffers stay on the GPU otherwise, and the tree describes them
+        if (previous && previous !== chunk.children[i].geometry) {
+            previous.boundsTree = null;
+            previous.dispose();
+        }
+    }
+
+    if (object.outlineBatches) {
+        object.outlineBatches.set(chunk, newMesh.outlines);
+    }
+}
+
+function findChunk(object, { x, y, z }) {
+    return object.children.find(({ voxel }) => voxel
+        && [x, y, z].every((v, i) => v >= voxel.chunk.offset[i] && v < voxel.chunk.offset[i] + voxel.chunk.size[i]));
+}
+
+/**
+ * Writes one voxel and remeshes what shows it. Safe to repeat on data another view has edited already.
+ */
+function paint(object, coordinate, value) {
+    const { x, y, z } = coordinate;
+    const chunk = findChunk(object, coordinate);
+
+    if (!chunk) {
+        return;
+    }
+
+    const { voxels, offset, size } = chunk.voxel.chunk;
+
+    if (voxels instanceof Uint8Array) {
+        voxels[x + (y + z * object.voxelSize.height) * object.voxelSize.width] = value;
+    } else {
+        // setEdited, not set(..., true): the fifth argument means "skip the neighbouring
+        // chunks" in a voxel group and "also update the sparse array" in sparse voxels, so
+        // one flag could not be right for both and a voxel on a chunk border was dropped
+        voxels.setEdited(x, y, z, value);
+    }
+
+    updateObject(object, chunk);
+
+    // a voxel on a chunk face changes what the neighbour's mesher sees across it
+    ['x', 'y', 'z'].forEach((axis, i) => {
+        [[offset[i], -1], [offset[i] + size[i] - 1, 1]].forEach(([face, step]) => {
+            if (coordinate[axis] === face) {
+                const neighbour = findChunk(object, { ...coordinate, [axis]: face + step });
+
+                if (neighbour) {
+                    updateObject(object, neighbour);
+                }
+            }
+        });
+    });
+}
+
 /**
  * Interactions handlers for Voxels object
  * @memberof K3D.Providers.ThreeJS.Interactions
  */
 module.exports = function (object, mesh, rollOverMesh, K3D) {
-    function updateObject(obj) {
-        const newMesh = obj.voxel.getVoxelChunkObject(obj.voxel.generate());
-        let i;
-
-        for (i = 0; i < obj.children.length; i++) {
-            const previous = obj.children[i].geometry;
-
-            obj.children[i].geometry = newMesh.children[i].geometry;
-
-            // the old buffers stay on the GPU otherwise, and the tree describes them
-            if (previous && previous !== obj.children[i].geometry) {
-                previous.boundsTree = null;
-                previous.dispose();
-            }
-        }
-
-        if (object.outlineBatches) {
-            object.outlineBatches.set(obj, newMesh.outlines);
-        }
-    }
-
     function getVoxelCoordinate(intersect, outside) {
         const matrix = (new THREE.Matrix4()).copy(mesh.matrixWorld).invert();
         const normalMatrix = new THREE.Matrix3().getNormalMatrix(matrix);
@@ -55,34 +99,6 @@ module.exports = function (object, mesh, rollOverMesh, K3D) {
         };
     }
 
-    function findMesh(coordinate) {
-        return object.children.find((obj) => {
-            if (obj.voxel
-                && coordinate.x >= obj.voxel.chunk.offset[0]
-                && coordinate.x < obj.voxel.chunk.offset[0] + obj.voxel.chunk.size[0]
-                && coordinate.y >= obj.voxel.chunk.offset[1]
-                && coordinate.y < obj.voxel.chunk.offset[1] + obj.voxel.chunk.size[1]
-                && coordinate.z >= obj.voxel.chunk.offset[2]
-                && coordinate.z < obj.voxel.chunk.offset[2] + obj.voxel.chunk.size[2]) {
-                return obj;
-            }
-
-            return false;
-        });
-    }
-
-    function updateChunk(voxelCoordinate, offset) {
-        const nextMesh = findMesh({
-            x: voxelCoordinate.x + offset.x,
-            y: voxelCoordinate.y + offset.y,
-            z: voxelCoordinate.z + offset.z,
-        });
-
-        if (nextMesh) {
-            updateObject(nextMesh);
-        }
-    }
-
     // true only when the marker moved: every frame hovers again, and would ask for the next one
     function onHover(intersect, outside) {
         const voxelCoordinate = getVoxelCoordinate(intersect, outside);
@@ -107,45 +123,6 @@ module.exports = function (object, mesh, rollOverMesh, K3D) {
         return true;
     }
 
-    function onClickAdd(intersect) {
-        const voxelCoordinate = getVoxelCoordinate(intersect, true);
-
-        if (!voxelCoordinate) {
-            return false;
-        }
-
-        const i = voxelCoordinate.x
-            + voxelCoordinate.y * object.voxelSize.width
-            + voxelCoordinate.z * object.voxelSize.width * object.voxelSize.height;
-
-        if (mesh.voxel.chunk.voxels instanceof Uint8Array) {
-            mesh.voxel.chunk.voxels[i] = K3D.parameters.voxelPaintColor;
-        } else {
-            // setEdited, not set(..., true): the fifth argument means "skip the neighbouring
-            // chunks" in a voxel group and "also update the sparse array" in sparse voxels, so
-            // one flag could not be right for both and a voxel on a chunk border was dropped
-            mesh.voxel.chunk.voxels.setEdited(
-                voxelCoordinate.x,
-                voxelCoordinate.y,
-                voxelCoordinate.z,
-                K3D.parameters.voxelPaintColor,
-            );
-        }
-
-        updateObject(mesh);
-
-        // we should handle case when voxelCoordinate is in another chunk
-        const nextMesh = findMesh(voxelCoordinate);
-
-        if (nextMesh && mesh.uuid !== nextMesh.uuid) {
-            updateObject(nextMesh);
-        }
-
-        rollOverMesh.visible = false;
-
-        return true;
-    }
-
     function onHoverCallback(intersect) {
         const moved = onHover(intersect, false);
 
@@ -159,59 +136,17 @@ module.exports = function (object, mesh, rollOverMesh, K3D) {
         return moved;
     }
 
-    function onClickChange(intersect) {
-        const voxelCoordinate = getVoxelCoordinate(intersect, false);
+    function onClickPaint(intersect, outside) {
+        const coord = getVoxelCoordinate(intersect, outside);
 
-        if (!voxelCoordinate) {
+        if (!coord) {
             return false;
         }
 
-        const i = voxelCoordinate.x
-            + voxelCoordinate.y * object.voxelSize.width
-            + voxelCoordinate.z * object.voxelSize.width * object.voxelSize.height;
+        const value = K3D.parameters.voxelPaintColor;
 
-        if (mesh.voxel.chunk.voxels instanceof Uint8Array) {
-            mesh.voxel.chunk.voxels[i] = K3D.parameters.voxelPaintColor;
-        } else {
-            // setEdited, not set(..., true): the fifth argument means "skip the neighbouring
-            // chunks" in a voxel group and "also update the sparse array" in sparse voxels, so
-            // one flag could not be right for both and a voxel on a chunk border was dropped
-            mesh.voxel.chunk.voxels.setEdited(
-                voxelCoordinate.x,
-                voxelCoordinate.y,
-                voxelCoordinate.z,
-                K3D.parameters.voxelPaintColor,
-            );
-        }
-
-        updateObject(mesh);
-
-        // a voxel on a chunk face changes what the neighbour's mesher sees across it
-        const { offset, size } = mesh.voxel.chunk;
-
-        if (voxelCoordinate.x === offset[0]) {
-            updateChunk(voxelCoordinate, { x: -1, y: 0, z: 0 });
-        }
-
-        if (voxelCoordinate.x === offset[0] + size[0] - 1) {
-            updateChunk(voxelCoordinate, { x: 1, y: 0, z: 0 });
-        }
-
-        if (voxelCoordinate.y === offset[1]) {
-            updateChunk(voxelCoordinate, { x: 0, y: -1, z: 0 });
-        }
-
-        if (voxelCoordinate.y === offset[1] + size[1] - 1) {
-            updateChunk(voxelCoordinate, { x: 0, y: 1, z: 0 });
-        }
-
-        if (voxelCoordinate.z === offset[2]) {
-            updateChunk(voxelCoordinate, { x: 0, y: 0, z: -1 });
-        }
-
-        if (voxelCoordinate.z === offset[2] + size[2] - 1) {
-            updateChunk(voxelCoordinate, { x: 0, y: 0, z: 1 });
-        }
+        paint(object, coord, value);
+        K3D.dispatch(K3D.events.VOXELS_PAINTED, { id: object.K3DIdentifier, coord, value });
 
         rollOverMesh.visible = false;
 
@@ -241,12 +176,19 @@ module.exports = function (object, mesh, rollOverMesh, K3D) {
                     return false;
             }
         },
+        onLeave() {
+            const { visible } = rollOverMesh;
+
+            rollOverMesh.visible = false;
+
+            return visible;
+        },
         onClick(intersect, viewMode) {
             switch (viewMode) {
                 case viewModes.add:
-                    return onClickAdd(intersect);
+                    return onClickPaint(intersect, true);
                 case viewModes.change:
-                    return onClickChange(intersect);
+                    return onClickPaint(intersect, false);
                 case viewModes.callback:
                     return onClickCallback(intersect);
                 default:
@@ -255,3 +197,5 @@ module.exports = function (object, mesh, rollOverMesh, K3D) {
         },
     };
 };
+
+module.exports.paint = paint;

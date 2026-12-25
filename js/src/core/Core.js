@@ -393,6 +393,7 @@ K3D.prototype.events = {
     TIME_CHANGE: 'timeChange',
     AUTO_PLAY_CHANGE: 'autoPlayChange',
     VOXELS_CALLBACK: 'voxelsCallback',
+    VOXELS_PAINTED: 'voxelsPainted',
     MOUSE_MOVE: 'mouseMove',
     MOUSE_CLICK: 'mouseClick',
     MOUSE_LEAVE: 'mouseLeave',

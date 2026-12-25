@@ -339,6 +339,7 @@ module.exports = {
                 object.outlineBatches = createOutlineBatches(K3D, config, object);
             }
             object.voxelsChunks = voxelsChunks;
+            object.paint = interactionsVoxels.paint.bind(null, object);
             object.addChunk = function (chunk) {
                 const generate = voxelMeshGenerator.initializeGreedyVoxelMesh(
                     chunk,

@@ -817,6 +817,15 @@ function renderPlot({ model, el }) {
             sendCallback(param.object.K3DIdentifier, { msg_type: 'click_callback', coord: param.coord });
         });
 
+        view.voxelsPainted = view.K3DInstance.on(view.K3DInstance.events.VOXELS_PAINTED, ({ id, coord, value }) => {
+            runOnEveryPlot(id, (plot, objInstance) => {
+                if (plot !== view && objInstance && objInstance.paint) {
+                    objInstance.paint(coord, value);
+                    plot.K3DInstance.render();
+                }
+            });
+        });
+
         view.objectHoverCallback = view.K3DInstance.on(view.K3DInstance.events.OBJECT_HOVERED, (param) => {
             if (view.K3DInstance.parameters.viewMode === viewModes.callback) {
                 sendCallback(param.K3DIdentifier, _.extend({ msg_type: 'hover_callback' }, param));
@@ -854,6 +863,7 @@ function renderPlot({ model, el }) {
             view.K3DInstance.off(view.K3DInstance.events.PARAMETERS_CHANGE, view.GUIParametersChanges);
             view.K3DInstance.off(view.K3DInstance.events.AUTO_PLAY_CHANGE, view.autoPlayChange);
             view.K3DInstance.off(view.K3DInstance.events.VOXELS_CALLBACK, view.voxelsCallback);
+            view.K3DInstance.off(view.K3DInstance.events.VOXELS_PAINTED, view.voxelsPainted);
             view.K3DInstance.off(view.K3DInstance.events.OBJECT_HOVERED, view.objectHoverCallback);
             view.K3DInstance.off(view.K3DInstance.events.OBJECT_CLICKED, view.objectClickCallback);
         }
