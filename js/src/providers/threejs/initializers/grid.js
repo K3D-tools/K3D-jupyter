@@ -135,6 +135,42 @@ function cleanup(grids, gridScene) {
     });
 }
 
+// the box the grid is drawn for: the scene's, out to the grid's own steps
+function gridBox(box) {
+    const { min, max } = box;
+    const size = box.getSize(new THREE.Vector3());
+    const majorScale = pow10ceil(Math.max(size.x, size.y, size.z)) / 10.0;
+    const minorScale = majorScale / 10.0;
+
+    ['x', 'y', 'z'].forEach((axis) => {
+        if (min[axis] === max[axis]) {
+            min[axis] -= majorScale / 2.0;
+            max[axis] += majorScale / 2.0;
+        }
+
+        min[axis] = Math.floor(min[axis] / minorScale) * minorScale;
+        max[axis] = Math.ceil(max[axis] / minorScale) * minorScale;
+    });
+
+    return { box, majorScale, minorScale };
+}
+
+function sceneBox(K3D) {
+    return K3D.getSceneBoundingBox() || new THREE.Box3().setFromArray(K3D.parameters.grid);
+}
+
+// whether an edit took the scene out of the box the grid and the camera planes were made for
+function sceneDataOutdated(K3D, grids) {
+    if (!K3D.parameters.gridAutoFit || !grids.box) {
+        return false;
+    }
+
+    const { box } = gridBox(sceneBox(K3D));
+
+    // a box that is not a number equals nothing, and would be rebuilt for ever
+    return !box.equals(grids.box) && Number.isFinite(box.getSize(new THREE.Vector3()).lengthSq());
+}
+
 function rebuildSceneData(K3D, grids, axesHelper, force) {
     const that = this;
 
@@ -227,38 +263,15 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
 
         // only with auto fit: otherwise the box stays the grid the user asked for
         if (K3D.parameters.gridAutoFit) {
-            sceneBoundingBox = K3D.getSceneBoundingBox() || sceneBoundingBox;
+            sceneBoundingBox = sceneBox(K3D);
         }
 
         // cleanup previous data
         cleanup(grids, this.gridScene);
 
         // generate new one
-        size = sceneBoundingBox.getSize(new THREE.Vector3());
-
-        majorScale = pow10ceil(Math.max(size.x, size.y, size.z)) / 10.0;
-        minorScale = majorScale / 10.0;
-
-        ['x', 'y', 'z'].forEach((axis) => {
-            if (sceneBoundingBox.min[axis] === sceneBoundingBox.max[axis]) {
-                sceneBoundingBox.min[axis] -= majorScale / 2.0;
-                sceneBoundingBox.max[axis] += majorScale / 2.0;
-            }
-        });
-        size = sceneBoundingBox.getSize(new THREE.Vector3());
-
-        sceneBoundingBox.min = new THREE.Vector3(
-            Math.floor(sceneBoundingBox.min.x / minorScale) * minorScale,
-            Math.floor(sceneBoundingBox.min.y / minorScale) * minorScale,
-            Math.floor(sceneBoundingBox.min.z / minorScale) * minorScale,
-        );
-
-        sceneBoundingBox.max = new THREE.Vector3(
-            Math.ceil(sceneBoundingBox.max.x / minorScale) * minorScale,
-            Math.ceil(sceneBoundingBox.max.y / minorScale) * minorScale,
-            Math.ceil(sceneBoundingBox.max.z / minorScale) * minorScale,
-        );
-
+        ({ majorScale, minorScale } = gridBox(sceneBoundingBox));
+        grids.box = sceneBoundingBox.clone();
         size = sceneBoundingBox.getSize(new THREE.Vector3());
 
         grids.planes = {
@@ -525,6 +538,7 @@ function refreshGrid(K3D, grids) {
 module.exports = {
     cleanup,
     rebuildSceneData,
+    sceneDataOutdated,
     refreshGrid,
     followScene,
 };

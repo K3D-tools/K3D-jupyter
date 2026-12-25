@@ -149,6 +149,35 @@ module.exports = function objectsApi(self, context) {
         }
     }
 
+    let fittingSceneData = null;
+
+    // the grid and the camera planes follow an edit; null when they still fit the scene. Edits
+    // coming faster than the grid is built share one rebuild and at most one more after it
+    function fitSceneData() {
+        if (fittingSceneData === null && self.parameters.renderOnChange && self.sceneDataOutdated()) {
+            fittingSceneData = self.rebuildSceneData().finally(() => {
+                fittingSceneData = null;
+            }).then(fitSceneData);
+        }
+
+        return fittingSceneData;
+    }
+
+    // resolves once the grid fits: the frame itself is not waited for
+    function refreshAfterEdit() {
+        const fitting = fitSceneData();
+
+        if (fitting === null) {
+            self.refreshAfterObjectsChange(true);
+
+            return Promise.resolve();
+        }
+
+        return fitting.then(() => {
+            self.refreshAfterObjectsChange(true);
+        });
+    }
+
     self.refreshAfterObjectsChange = function (isUpdate, force) {
         if (self.parameters.renderOnChange || force) {
             if (!isUpdate) {
@@ -323,7 +352,8 @@ module.exports = function objectsApi(self, context) {
             // first leaves the object on screen until something else triggers a new one
             if (timeSeriesReload !== true) {
                 objectsGUIProvider.update(self, json, GUI.objects, changes);
-                self.refreshAfterObjectsChange(true);
+
+                return refreshAfterEdit().then(() => true);
             }
 
             return Promise.resolve(true);
@@ -374,7 +404,7 @@ module.exports = function objectsApi(self, context) {
             dispatch(self.events.OBJECT_LOADED, loaded);
 
             if (timeSeriesReload !== true) {
-                self.refreshAfterObjectsChange(true);
+                return refreshAfterEdit().then(() => objects);
             }
 
             return objects;
