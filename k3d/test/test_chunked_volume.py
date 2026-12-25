@@ -71,10 +71,17 @@ def test_chunks_carry_their_first_voxel_in_xyz():
 def test_a_chunk_that_only_repeats_the_fill_value_stays_home():
     source = Source((8, 8, 8), fill_value=7)
     source.set_chunk((0, 0, 0), 7)
-    source.set_chunk((1, 1, 1), np.nan)
     source.set_chunk((0, 1, 0), 1)
 
     assert [c["coord"].tolist() for c in chunked_traits(source)["chunks"]] == [[0, 4, 0]]
+
+
+@pytest.mark.parametrize("fill, kept", [(7, 1), (np.nan, 0)])
+def test_a_chunk_of_holes_travels_when_the_space_around_it_is_a_value(fill, kept):
+    source = Source((8, 8, 8), fill_value=fill)
+    source.set_chunk((1, 1, 1), np.nan)
+
+    assert len(chunked_traits(source)["chunks"]) == kept
 
 
 @pytest.mark.parametrize("dtype, wire", [

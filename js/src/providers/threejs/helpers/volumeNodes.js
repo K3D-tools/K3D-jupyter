@@ -16,6 +16,8 @@ const RECIPROCAL_PI = 0.3183098861837907;
 const MAX_CLIP_PLANES = 8;
 // the most samples a ray through a chunked volume is cut into
 const MAX_CHUNKED_SAMPLES = 8192;
+// under any data: a hole of a chunked volume, and what filtering makes of its rim
+const NO_DATA = -1e30;
 const LUMA = [0.2126, 0.7152, 0.0722];
 
 function dataTexture(value) {
@@ -159,7 +161,7 @@ function createClipPlanes(K3D, object) {
         }
     };
 
-    return { isClipped, refresh };
+    return { isClipped, refresh, count: countNode };
 }
 
 /**
@@ -362,7 +364,7 @@ function sampleCountOf(u, span) {
 
 /**
  * Runs body at samples first + delta * i, i < count, of a chunked volume, cell of the chunk grid
- * by cell: the samples of a cell without a chunk are left out when skipEmpty holds, and
+ * by cell: the samples of a cell without a chunk are left out when skipEmpty() holds, and
  * emptyCell (if given) runs once for it instead. body gets stop(), which ends the whole walk.
  */
 function marchChunks(field, ray, body, emptyCell) {
@@ -387,7 +389,7 @@ function marchChunks(field, ray, body, emptyCell) {
         const kEnd = int(clamp(ceil(kExit), 0.0, float(count))).toVar();
 
         If(kEnd.greaterThan(k), () => {
-            If(field.occupied(cell).greaterThan(0.5).or(skipEmpty.not()), () => {
+            If(field.occupied(cell).greaterThan(0.5).or(skipEmpty().not()), () => {
                 Loop({
                     start: k, end: kEnd, type: 'int', condition: '<', name: 'sampleIndex',
                 }, ({ sampleIndex }) => {
@@ -527,9 +529,9 @@ function createVolumeMarch(K3D, u, clip, opts) {
         const prevAlpha = float(0.0).toVar();
         const found = TSL.bool(false).toVar();
         const shadow = float(0.0).toVar();
+        const viewDir = aoPass ? null : lightSpaces(u, ray.direction.negate());
         const sliceCount = opts.shadow ? u.lightMapRenderTargetSize.div(u.lightMapSize.xy) : null;
 
-        const viewDir = aoPass ? null : lightSpaces(u, ray.direction.negate());
         // one sample; stop() ends the march
         const sampleAt = (stop) => {
             If(clip.isClipped(textcoord.sub(0.5)), () => {
@@ -541,7 +543,7 @@ function createVolumeMarch(K3D, u, clip, opts) {
             // an RGB volume has no window: the ramp spans luminance 0..1
             const scaledPx = (opts.rgb ? px : scaleToRange(px, u.low, u.high)).toVar();
 
-            If(scaledPx.greaterThan(0.0), () => {
+            If(scaledPx.greaterThan(0.0).and(px.greaterThan(NO_DATA)), () => {
                 const maskOpacity = (opts.mask ? maskOpacityAt(u, textcoord) : float(1.0)).toVar();
 
                 If(maskOpacity.greaterThan(0.0), () => {
@@ -631,13 +633,15 @@ function createVolumeMarch(K3D, u, clip, opts) {
         };
 
         if (u.field) {
+            const fillUnseen = scaleToRange(u.field.nodes.empty, u.low, u.high).lessThanEqual(0.0).toVar();
+
             // cells without a chunk hold the fill value: skipped unless the window shows it
             marchChunks(u.field, {
                 textcoord,
                 first: textcoord.add(delta).toVar(),
                 delta,
                 count: sampleCount,
-                skipEmpty: scaleToRange(u.field.nodes.empty, u.low, u.high).lessThanEqual(0.0).toVar(),
+                skipEmpty: () => fillUnseen,
             }, sampleAt);
         } else {
             Loop({
@@ -751,16 +755,21 @@ function createMIPMarch(K3D, u, clip, opts) {
         };
 
         if (u.field) {
-            // a cell without a chunk holds the fill value throughout: one candidate for the maximum
+            const { empty } = u.field.nodes;
+            // a cell without a chunk holds the fill value throughout: one candidate for the maximum,
+            // unless a plane or a mask cuts the cell and the value can still win
+            const uncut = opts.mask ? TSL.bool(false).toVar() : clip.count.equal(int(0)).toVar();
+            const best = (opts.mask ? max(empty, fadeScalar(u, empty, 0.0, opts)) : empty).toVar();
+
             marchChunks(u.field, {
                 textcoord,
                 first: textcoord.add(delta).toVar(),
                 delta,
                 count: sampleCount,
-                skipEmpty: TSL.bool(true).toVar(),
+                skipEmpty: () => uncut.or(best.lessThanEqual(px)),
             }, sampleAt, () => {
-                If(clip.isClipped(textcoord.sub(0.5)).not().and(u.field.nodes.empty.greaterThan(px)), () => {
-                    px.assign(u.field.nodes.empty);
+                If(empty.greaterThan(px).and(uncut), () => {
+                    px.assign(empty);
                     maxTextcoord.assign(textcoord);
                 });
             });
@@ -776,7 +785,7 @@ function createMIPMarch(K3D, u, clip, opts) {
         const scaledPx = (opts.rgb ? px : scaleToRange(px, u.low, u.high)).toVar();
 
         // no sample at all leaves the start value, which a reversed range would map above 0
-        If(scaledPx.greaterThan(0.0).and(px.greaterThan(-3.4e+38)), () => {
+        If(scaledPx.greaterThan(0.0).and(px.greaterThan(NO_DATA)), () => {
             scaledPx.assign(min(scaledPx, 0.99));
 
             const ramp = u.colormap.sample(vec2(scaledPx, 0.5)).level(0);
@@ -930,10 +939,10 @@ function createLightMapMaterial(u, clip, opts) {
                 Continue();
             });
 
-            const px = sampleScalar(u, textcoord, opts.rgb);
+            const px = sampleScalar(u, textcoord, opts.rgb).toVar();
             const scaledPx = (opts.rgb ? px : scaleToRange(px, u.low, u.high)).toVar();
 
-            If(scaledPx.greaterThan(0.0), () => {
+            If(scaledPx.greaterThan(0.0).and(px.greaterThan(NO_DATA)), () => {
                 scaledPx.assign(min(scaledPx, 0.99));
 
                 const alpha = u.colormap.sample(vec2(scaledPx, 0.5)).level(0).a;

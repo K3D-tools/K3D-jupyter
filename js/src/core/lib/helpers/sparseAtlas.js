@@ -1,4 +1,5 @@
 const Float16Array = require('./float16Array');
+const { decodeFloat16 } = require('./math');
 
 const f32 = new Float32Array(1);
 const u32 = new Uint32Array(f32.buffer);
@@ -51,6 +52,12 @@ function lowest(Type) {
     return Type === Float32Array || Type === Float64Array ? -3.0e38 : 0;
 }
 
+function hasHole(field) {
+    const { isHole } = storage(Float16Array, 0);
+
+    return Array.from(field.chunks.values()).some((chunk) => chunk.data.some((v) => isHole(v)));
+}
+
 /**
  * Bricks along each axis of a 3D texture holding `count` bricks, as near a cube as fits.
  */
@@ -89,6 +96,15 @@ function buildAtlas(field, options) {
             Type = Float32Array;
         }
     });
+
+    // the lowest half-float is within reach of real data once filtered with it: holes that must
+    // read as no data need the range of float32
+    if (Type === Float16Array && options && options.hole === 'lowest' && hasHole(field)) {
+        Type = Float32Array;
+        field.chunks.forEach((chunk) => {
+            chunk.data = Float32Array.from(chunk.data, (v) => decodeFloat16(v));
+        });
+    }
 
     const empty = options && Number.isFinite(options.empty) ? options.empty : field.fill;
     const stored = storage(Type, empty);

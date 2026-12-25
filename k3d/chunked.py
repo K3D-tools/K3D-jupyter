@@ -38,13 +38,22 @@ def _fill_value(source):
 _INTEGERS = (np.dtype(np.uint8), np.dtype(np.int16), np.dtype(np.int32))
 
 
-def _wire_dtype(dtype, dtypes):
-    """The dtype a chunk travels in: its own when the browser reads it, else float32."""
-    dtype = np.dtype(dtype)
+def _holds(dtype, fill):
+    """Whether a voxel of this dtype can store the fill value of the space around it."""
+    if dtype.kind == "f":
+        return abs(fill) <= np.finfo(dtype).max
 
-    if dtype.kind == "b":
-        return np.dtype(np.uint8)
-    if dtype in dtypes or dtype in _INTEGERS:
+    limits = np.iinfo(dtype)
+
+    return fill == int(fill) and limits.min <= fill <= limits.max
+
+
+def _wire_dtype(dtype, dtypes, fill):
+    """The dtype a chunk travels in: its own when the browser reads it and it holds the fill
+    value, which is packed next to the voxels; else float32."""
+    dtype = np.dtype(np.uint8) if np.dtype(dtype).kind == "b" else np.dtype(dtype)
+
+    if (dtype in dtypes or dtype in _INTEGERS) and _holds(dtype, fill):
         return dtype
 
     return np.dtype(np.float32)
@@ -74,6 +83,7 @@ def chunked_traits(source, dtypes=(np.float32,)):
         raise ValueError(f"a chunked volume is 3D: shape {shape}, chunks {size}")
 
     fill = _fill_value(source)
+    fill_is_number = fill == getattr(source, "fill_value", 0)
     chunks = []
 
     for key in sorted(tuple(int(k) for k in key) for key in source.kchunks_initialized):
@@ -82,15 +92,18 @@ def chunked_traits(source, dtypes=(np.float32,)):
         if data.shape != size:
             raise ValueError(f"chunk {key} has shape {data.shape}, expected {size}")
 
-        # a chunk that only repeats the fill value, or holds nothing but holes, draws nothing
-        if data.dtype.kind == "f":
-            if not np.any(np.isfinite(data) & (data != fill)):
-                continue
-        elif not np.any(data != fill):
+        # a chunk that only repeats the fill value says nothing the space around it does not; nor
+        # does one of holes, unless the space reads as a number: a hole in it is no data
+        repeats = data == fill
+
+        if data.dtype.kind == "f" and not fill_is_number:
+            repeats |= ~np.isfinite(data)
+
+        if np.all(repeats):
             continue
 
         chunks.append({
-            "data": np.ascontiguousarray(data, dtype=_wire_dtype(data.dtype, dtypes)),
+            "data": np.ascontiguousarray(data, dtype=_wire_dtype(data.dtype, dtypes, fill)),
             "coord": np.array([key[2] * size[2], key[1] * size[1], key[0] * size[0]], np.uint32),
         })
 
