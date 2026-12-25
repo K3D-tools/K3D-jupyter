@@ -81,6 +81,8 @@ module.exports = function createDepthPeel(K3D, self, shared) {
         // a layer lands on an empty target and is composited premultiplied: blending would
         // multiply its colour by alpha twice
         material.blending = THREE.NoBlending;
+        // translucent or not: only the depth test keeps the nearest fragment of a layer
+        material.depthWrite = true;
         material.userData.k3dPeelDepthOut = true;
     };
 
