@@ -422,12 +422,16 @@ module.exports = {
 
         if (typeof (changes.active_masks) !== 'undefined' && !changes.active_masks.timeSeries) {
             replaceStrip(obj.material.uniforms.activeMasks, changes.active_masks.data);
-            obj.material.uniforms.activeMasksCount.value = changes.active_masks.data.length;
+            // without a mask texture there is no label to be active
+            obj.material.uniforms.activeMasksCount.value = obj.material.uniforms.mask.value
+                ? changes.active_masks.data.length : 0;
 
             resolvedChanges.active_masks = null;
         }
 
-        if (typeof (changes.color_map_masks) !== 'undefined' && !changes.color_map_masks.timeSeries) {
+        // create() makes the mask only when there are colours for it: gaining or losing them rebuilds
+        if (typeof (changes.color_map_masks) !== 'undefined' && !changes.color_map_masks.timeSeries
+            && (changes.color_map_masks.data.length > 0) === (obj.material.uniforms.mask.value !== null)) {
             replaceStrip(obj.material.uniforms.maskColors, changes.color_map_masks.data);
 
             resolvedChanges.color_map_masks = null;

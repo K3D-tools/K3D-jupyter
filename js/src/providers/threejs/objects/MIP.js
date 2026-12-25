@@ -191,8 +191,9 @@ module.exports = {
 
         if (typeof (changes.mask_opacities) !== 'undefined' && !changes.mask_opacities.timeSeries) {
             // maskOpacities is always a 256-entry array; the mask texture is what says whether
-            // the shader has USE_MASK at all, and without it the object has to be rebuilt
-            if (obj.material.uniforms.mask.value !== null) {
+            // the shader has USE_MASK at all, and without it the object has to be rebuilt; so it
+            // has when the opacities are cleared: there is no mask then, not one of zeros
+            if (obj.material.uniforms.mask.value !== null && changes.mask_opacities.data.length > 0) {
                 obj.material.uniforms.maskOpacities.value = ensure256size(changes.mask_opacities.data);
 
                 resolvedChanges.mask_opacities = null;
