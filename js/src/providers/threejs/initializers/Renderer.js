@@ -602,11 +602,17 @@ module.exports = function (K3D) {
     function renderOffScreen(width, height) {
         const chunkCount = Math.max(Math.min(128, K3D.parameters.renderingSteps), 1);
         const aaLevel = Math.max(Math.min(5, K3D.parameters.antialias), 0);
-        const currentRenderMethod = K3D.parameters.depthPeels > 0 ? depthPeel.render : directRender;
+        const renderMethod = K3D.parameters.depthPeels > 0 ? depthPeel.render : directRender;
 
         self.renderer.getSize(cssSize);
 
         const scale = Math.max(width / cssSize.x, height / cssSize.y);
+        // for the call only: a frame of the screen may come between two chunks
+        const currentRenderMethod = (scene, camera, target) => {
+            self.pixelScale = scale;
+            renderMethod(scene, camera, target);
+            self.pixelScale = null;
+        };
 
         const chunksOf = (total) => Array.from({ length: chunkCount }, (unused, i) => {
             const o1 = Math.round((i * total) / chunkCount);
@@ -668,7 +674,9 @@ module.exports = function (K3D) {
             ).then((grid) => {
                 applyClippingPlanes();
 
+                self.pixelScale = scale;
                 ao.compute(width, height);
+                self.pixelScale = null;
 
                 const shot = K3D.parameters.cameraMode === cameraModes.volumeSides
                     ? renderQuadrants(width, height, chunksOf, aaLevel, currentRenderMethod)

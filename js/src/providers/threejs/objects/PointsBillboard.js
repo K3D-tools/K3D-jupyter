@@ -49,30 +49,17 @@ function createImpostor(K3D, shader, opts) {
     const world = K3D.getWorld();
     const sizeNode = uniform(opts.pointSize);
     const tint = uniform(opts.tint);
-    // three's points uniforms as WebGLRenderer refreshed them: size x pixel ratio, and half the
-    // canvas height in CSS pixels whatever the target
-    const size = sizeNode.mul(TSL.screenDPR);
-    const scale = uniform(1.0).onRenderUpdate(() => world.height * 0.5);
+    // target pixels to one CSS pixel: a screenshot has its own, whatever the screen's is
+    const pixelScale = uniform(1.0).onRenderUpdate(() => world.pixelScale || world.renderer.getPixelRatio());
     const corner = TSL.attribute('corner', 'vec2');
     const perPointSize = opts.sizes ? TSL.attribute('sizes', 'float') : null;
+    const size = perPointSize || sizeNode;
     const vColor = TSL.varyingProperty('vec4', 'vK3dPointColor');
     const vMv = TSL.varyingProperty('vec4', 'vK3dPointMv');
 
     const vertexNode = TSL.Fn(() => {
         const mv = TSL.modelViewMatrix.mul(TSL.vec4(TSL.positionGeometry, 1.0)).toVar();
         const projection = TSL.cameraProjectionMatrix;
-        let pointSize;
-
-        if (shader === 'dot') {
-            pointSize = (perPointSize || size).mul(2.0);
-        } else {
-            const p11 = projection.element(1).y;
-            const fov = TSL.atan(TSL.float(1.0).div(p11)).mul((2.0 * 180.0) / Math.PI);
-            const fovCorrection = TSL.tan(fov.mul(Math.PI / 180.0 / 2.0));
-
-            pointSize = (perPointSize || size).mul(scale.div(mv.z.negate())).div(fovCorrection);
-        }
-
         const perPointOpacity = opts.opacities ? TSL.attribute('opacities', 'float') : TSL.float(1.0);
 
         if (opts.colorMap) {
@@ -88,8 +75,13 @@ function createImpostor(K3D, shader, opts) {
 
         const clip = projection.mul(mv).toVar();
 
-        // gl_PointSize pixels of the current target, a corner at 1 being half of them
-        clip.xy.addAssign(corner.mul(pointSize).div(TSL.viewportSize).mul(clip.w));
+        if (shader === 'dot') {
+            clip.xy.addAssign(corner.mul(size.mul(2.0)).mul(pixelScale).div(TSL.viewportSize).mul(clip.w));
+        } else {
+            // the radius through the projection: no pixels, so no target to get wrong
+            clip.xy.addAssign(corner.mul(size.mul(0.5))
+                .mul(TSL.vec2(projection.element(0).x, projection.element(1).y)));
+        }
 
         return clip;
     })();
@@ -99,7 +91,7 @@ function createImpostor(K3D, shader, opts) {
     const distanceFromCenter = TSL.length(impostor);
     const normalizedDepth = TSL.sqrt(TSL.float(1.0).sub(distanceFromCenter.mul(distanceFromCenter)));
     // the sphere this fragment belongs to: with per-point sizes the uniform is the wrong radius
-    const depthOfFragment = normalizedDepth.mul(perPointSize || size).mul(0.5);
+    const depthOfFragment = normalizedDepth.mul(size).mul(0.5);
     const surfaceViewZ = shader === 'dot' ? vMv.z : vMv.z.add(depthOfFragment);
 
     return {
