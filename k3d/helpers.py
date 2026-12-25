@@ -808,8 +808,8 @@ def get_bounding_box(model_matrix, boundary=[-0.5, 0.5, -0.5, 0.5, -0.5, 0.5]):
 
     Parameters
     ----------
-    model_matrix : ndarray
-        Matrix of numbers. Must have four columns.
+    model_matrix : ndarray or dict
+        4x4 transformation matrix, or a time series of them.
     boundary : list, optional
         Array of numbers, by default [-0.5, 0.5, -0.5, 0.5, -0.5, 0.5].
         Must be of the form [min_x, max_x, min_y, max_y, min_z, max_z].
@@ -850,8 +850,8 @@ def get_bounding_box_points(arr, model_matrix):
     ----------
     arr : ndarray
         Array of vertices [x, y, z].
-    model_matrix : ndarray
-        Matrix of numbers. Must have four columns.
+    model_matrix : ndarray or dict
+        4x4 transformation matrix, or a time series of them.
 
     Returns
     -------
