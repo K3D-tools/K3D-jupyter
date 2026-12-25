@@ -753,6 +753,63 @@ module.exports = function createMedium(tracer) {
         bvhData.fns.sampleTrianglePoint = mediumSampleTrianglePoint;
     }
 
+    // what a scene and an edit of the volume's material hand over alike
+    function applyVolume(volume) {
+        pending = null;
+        params.volume.value = volume.texture;
+        params.interpolate.value = volume.texture.minFilter === THREE.NearestFilter ? 0 : 1;
+        params.transferFunction.value = volume.transferFunction;
+        params.low.value = volume.low;
+        params.high.value = volume.high;
+        params.alphaCoef.value = volume.alphaCoef;
+        params.lightScale.value = Math.max(volume.lightScale, 0.0);
+        params.g.value = volume.anisotropy === undefined ? PHASE_G : volume.anisotropy;
+        params.roughness.value = volume.roughness;
+        params.metalness.value = volume.metalness;
+
+        // one gradient step is gradient_step of the mean box edge in world units, so the
+        // differences span the same distance on every axis whatever the voxel shape;
+        // over 2 steps, scaled to one mean voxel, they become a rate per voxel
+        const size = new THREE.Vector3().setFromMatrixScale(volume.matrixWorld);
+        const stepWorld = (volume.gradientStep * (size.x + size.y + size.z)) / 3.0;
+        const image = volume.texture.image || {};
+        const voxel = new THREE.Vector3(
+            size.x / Math.max(image.width || 1, 1),
+            size.y / Math.max(image.height || 1, 1),
+            size.z / Math.max(image.depth || 1, 1),
+        );
+
+        params.gradientStep.value.set(stepWorld / size.x, stepWorld / size.y, stepWorld / size.z);
+        params.gradientScale.value = (voxel.x + voxel.y + voxel.z) / (6.0 * stepWorld);
+        params.active.value = 1;
+
+        const alpha = transferFunctionAlpha(volume.transferFunction);
+        const alphaMax = alpha.reduce((m, v) => Math.max(m, v), 0);
+        const sigmaMax = alphaToSigma(volume.alphaCoef, alphaMax) * HEADROOM;
+        const generation = ++gridGeneration;
+        const applyGrid = (g) => {
+            params.majorantGrid.value = g.texture;
+            params.majorantCells.value.copy(g.cells);
+            params.majorantScale.value.copy(g.scale);
+        };
+
+        // the global bound right away; the reduced grid when its readback lands, unless
+        // another scene took the tracer meanwhile
+        pending = grid.build({
+            source: volume.texture,
+            transferFunction: volume.transferFunction,
+            low: volume.low,
+            high: volume.high,
+            alphaCoef: volume.alphaCoef,
+            sigmaMax,
+        }).then((g) => {
+            if (g !== null && generation === gridGeneration) {
+                applyGrid(g);
+            }
+        });
+        applyGrid(grid.current());
+    }
+
     return {
         /**
          * After every setScene resolves: the BVH data is new, with the tracer's own functions.
@@ -772,58 +829,7 @@ module.exports = function createMedium(tracer) {
                 if (slot >= 0) {
                     params.ownerSlot.value = slot;
                     params.worldToLocal.value.copy(volume.matrixWorld).invert();
-                    params.volume.value = volume.texture;
-                    params.interpolate.value = volume.texture.minFilter === THREE.NearestFilter ? 0 : 1;
-                    params.transferFunction.value = volume.transferFunction;
-                    params.low.value = volume.low;
-                    params.high.value = volume.high;
-                    params.alphaCoef.value = volume.alphaCoef;
-                    params.lightScale.value = Math.max(volume.lightScale, 0.0);
-                    params.g.value = volume.anisotropy === undefined ? PHASE_G : volume.anisotropy;
-                    params.roughness.value = volume.roughness;
-                    params.metalness.value = volume.metalness;
-
-                    // one gradient step is gradient_step of the mean box edge in world units, so the
-                    // differences span the same distance on every axis whatever the voxel shape;
-                    // over 2 steps, scaled to one mean voxel, they become a rate per voxel
-                    const size = new THREE.Vector3().setFromMatrixScale(volume.matrixWorld);
-                    const stepWorld = (volume.gradientStep * (size.x + size.y + size.z)) / 3.0;
-                    const image = volume.texture.image || {};
-                    const voxel = new THREE.Vector3(
-                        size.x / Math.max(image.width || 1, 1),
-                        size.y / Math.max(image.height || 1, 1),
-                        size.z / Math.max(image.depth || 1, 1),
-                    );
-
-                    params.gradientStep.value.set(stepWorld / size.x, stepWorld / size.y, stepWorld / size.z);
-                    params.gradientScale.value = (voxel.x + voxel.y + voxel.z) / (6.0 * stepWorld);
-                    params.active.value = 1;
-
-                    const alpha = transferFunctionAlpha(volume.transferFunction);
-                    const alphaMax = alpha.reduce((m, v) => Math.max(m, v), 0);
-                    const sigmaMax = alphaToSigma(volume.alphaCoef, alphaMax) * HEADROOM;
-                    const generation = ++gridGeneration;
-                    const applyGrid = (g) => {
-                        params.majorantGrid.value = g.texture;
-                        params.majorantCells.value.copy(g.cells);
-                        params.majorantScale.value.copy(g.scale);
-                    };
-
-                    // the global bound right away; the reduced grid when its readback lands, unless
-                    // another scene took the tracer meanwhile
-                    pending = grid.build({
-                        source: volume.texture,
-                        transferFunction: volume.transferFunction,
-                        low: volume.low,
-                        high: volume.high,
-                        alphaCoef: volume.alphaCoef,
-                        sigmaMax,
-                    }).then((g) => {
-                        if (g !== null && generation === gridGeneration) {
-                            applyGrid(g);
-                        }
-                    });
-                    applyGrid(grid.current());
+                    applyVolume(volume);
                 }
             }
 
@@ -832,6 +838,20 @@ module.exports = function createMedium(tracer) {
             // the kernels bake the scene's functions in: flag them to rebuild with the hooks
             hook(tracer, '_pathTracer.setBVHData');
             tracer._pathTracer.setBVHData(bvhData);
+
+            return pending;
+        },
+
+        /**
+         * The volume's own parameters after an edit that keeps the scene.
+         * @return {Promise|null} settles when its majorant grid is in force; null without a volume
+         */
+        update(volume) {
+            if (!volume || params.active.value === 0) {
+                return null;
+            }
+
+            applyVolume(volume);
 
             return pending;
         },

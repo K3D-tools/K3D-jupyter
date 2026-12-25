@@ -319,6 +319,9 @@ module.exports = function objectsApi(self, context) {
 
         changes = withPendingChanges(json, changes);
 
+        // read before the load: a create puts its object in the registry on its own
+        const shown = world.ObjectsById[json.id];
+
         return startLoad([json], changes).then((objects) => {
             // an update in place keeps the instance, so what a renderer cached from it holds
             let rebuilt = false;
@@ -335,7 +338,7 @@ module.exports = function objectsApi(self, context) {
                     return;
                 }
 
-                if (world.ObjectsById[object.json.id] !== object.obj) {
+                if (shown !== object.obj) {
                     rebuilt = true;
                 }
 

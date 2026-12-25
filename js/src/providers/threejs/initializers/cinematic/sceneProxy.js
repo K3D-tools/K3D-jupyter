@@ -991,31 +991,27 @@ module.exports = function createSceneProxy(K3D) {
             const world = K3D.getWorld();
 
             cache.forEach((entry, id) => {
-                const json = world.ObjectsListJson[entry.source.K3DIdentifier]
+                const stored = world.ObjectsListJson[entry.source.K3DIdentifier]
                     || world.ObjectsListJson[id];
 
-                if (!json || entry.proxy === null) {
+                if (!stored || entry.proxy === null) {
                     return;
                 }
+
+                const { json } = timeSeries.interpolateTimeSeries(
+                    stored,
+                    K3D.parameters.time,
+                    K3D.parameters.timeInterpolation,
+                );
 
                 entry.proxy.traverse((node) => {
                     if (!node.material) {
                         return;
                     }
 
-                    if (typeof json.roughness !== 'undefined'
-                        && node.material.roughness !== undefined) {
-                        node.material.roughness = json.roughness;
-                    }
-
-                    if (typeof json.metalness !== 'undefined'
-                        && node.material.metalness !== undefined) {
-                        node.material.metalness = json.metalness;
-                    }
-
                     // the tracer's surface parameters come from the raster object's uniforms,
-                    // like they do in buildVolume: the proxy's own boundary material is
-                    // upstream's fog material, and json here is not time-series resolved
+                    // like they do in buildVolume: the owner's own material is what a gas
+                    // event reports, the same whatever the volume's roughness
                     if (node.userData.k3dVolume && node.userData.k3dVolumeSource.material) {
                         const source = node.userData.k3dVolumeSource.material.uniforms;
 
@@ -1031,6 +1027,18 @@ module.exports = function createSceneProxy(K3D) {
                         if (source.gradient_step) {
                             node.userData.k3dVolume.gradientStep = source.gradient_step.value;
                         }
+
+                        return;
+                    }
+
+                    if (typeof json.roughness !== 'undefined'
+                        && node.material.roughness !== undefined) {
+                        node.material.roughness = json.roughness;
+                    }
+
+                    if (typeof json.metalness !== 'undefined'
+                        && node.material.metalness !== undefined) {
+                        node.material.metalness = json.metalness;
                     }
 
                     if (typeof json.opacity !== 'undefined') {
