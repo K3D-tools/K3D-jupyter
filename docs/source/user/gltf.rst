@@ -129,7 +129,7 @@ expects; K3D keeps the values it displays and converts on the way out.
 .. versionchanged:: 3.2.0
     Colours used to be written as displayed, so the model came out brighter elsewhere.
 
-.. versionchanged:: 3.3.2
+.. versionchanged:: 3.4.0
     The model stands upright. glTF is y-up, and K3D's z-up coordinates used to be written as they
     are, so it lay on its back elsewhere; ``k3d.glb(file, up='z')`` still reads those files.
 

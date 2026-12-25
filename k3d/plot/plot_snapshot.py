@@ -227,7 +227,7 @@ class PlotSnapshotMixin:
 
         The grid, axes, lights and color legend are not part of the model and never exported.
 
-        .. versionchanged:: 3.3.2
+        .. versionchanged:: 3.4.0
             The model stands upright in the file: glTF is y up, and K3D's z up used to be written as it is.
         """
         self.send({"msg_type": "fetch_gltf"})

@@ -970,7 +970,7 @@ def glb(
     up : {'y', 'z'}, optional
         The axis pointing up in the file. glTF is 'y' up and K3D 'z' up, so by default
         the model is turned upright; 'z' keeps the coordinates as they are - for files
-        K3D itself exported before 3.3.2, which were z up.
+        K3D itself exported before 3.4.0, which were z up.
     group : str, optional
         Group of every object in the panel, by default the file name without extension.
     compression_level : int, optional
