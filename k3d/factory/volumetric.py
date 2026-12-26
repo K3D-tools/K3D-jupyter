@@ -14,6 +14,7 @@ from ..helpers import (
     float_array,
     nested_volume,
     rgb_volume_channels,
+    unmasked_voxels,
 )
 from ..objects import MIP, MarchingCubes, SparseVoxels, Volume, VolumeSlice, VoxelChunk, Voxels, VoxelsGroup
 from ..transform import process_transform_arguments
@@ -711,6 +712,10 @@ def sparse_voxels(
             and all(d > 0 for d in space_size)
     )
 
+    if np.ma.is_masked(sparse_voxels):
+        # a voxel with anything of it hidden is not there
+        sparse_voxels = sparse_voxels.filled(0)[~np.ma.getmaskarray(sparse_voxels).any(axis=-1)]
+
     coords = np.asarray(sparse_voxels)
 
     if coords.ndim == 2 and coords.shape[1] == 4 and (coords[:, :3] >= np.asarray(space_size)).any():
@@ -821,7 +826,8 @@ def voxels_group(
             "multiple": 1,
             **g,
             "coord": np.array(g["coord"]),
-            "voxels": np.array(g["voxels"], np.uint8 if np.asarray(g["voxels"]).dtype == bool else None),
+            "voxels": np.array(unmasked_voxels(g["voxels"]),
+                               np.uint8 if np.asarray(g["voxels"]).dtype == bool else None),
         }
         for g in voxels_group
     ]
@@ -1034,7 +1040,7 @@ def voxel_chunk(
     VoxelChunk
         VoxelChunk object.
     """
-    voxels = np.asarray(voxels)
+    voxels = np.asarray(unmasked_voxels(voxels))
     check_unsigned_range(voxels, np.uint8)
 
     return VoxelChunk(

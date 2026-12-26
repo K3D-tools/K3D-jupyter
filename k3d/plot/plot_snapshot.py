@@ -8,6 +8,7 @@ from typing import Dict as TypingDict
 from .._version import __version__ as version
 from ..helpers import environment_to_json, screenshot_encoding, to_plain
 from ..objects import create_object
+from ..objects.utils import object_attributes, without_series_marks
 
 # Snapshot key -> trait name. One mapping used for both saving and restoring, so the JS-facing
 # key names cannot drift apart from the Python side.
@@ -286,7 +287,17 @@ class PlotSnapshotMixin:
             self.set_plot_params(data["plot"])
         if "objects" in data:
             for o in data["objects"]:
-                self += create_object(o)
+                cls, attributes = object_attributes(o)
+                known = next((mine for mine in self.objects if mine.id == attributes.get("id")), None)
+
+                # the snapshot of this very plot: its objects go back to what they were
+                if isinstance(known, cls):
+                    with known.hold_trait_notifications():
+                        for name, value in attributes.items():
+                            if name != "id":
+                                setattr(known, name, value)
+                else:
+                    self += create_object(o)
         if "chunkList" in data:
             # a dict by id when the browser wrote it
             listed = data["chunkList"]
@@ -384,6 +395,10 @@ class PlotSnapshotMixin:
         for key, value in params.items():
             trait = by_key.get(key)
             if trait is not None:
-                if trait != "custom_data" and isinstance(value, dict):
+                if value is None and not self.traits()[trait].allow_none:
+                    continue  # older browsers wrote null for what was never set
+                if trait == "custom_data":
+                    value = without_series_marks(value)
+                elif isinstance(value, dict):
                     value = {k: v for k, v in value.items() if k != "timeSeries"}  # a mark of the browser's
                 setattr(self, trait, value)

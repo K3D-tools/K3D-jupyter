@@ -96,7 +96,14 @@ module.exports = function (THREE) {
 
                 const solid = [115, 111, 108, 105, 100];
 
-                for (let off = 0; off < 5; off++) {
+                // and text may be indented
+                let start = 0;
+
+                while (start < reader.byteLength - 10 && [9, 10, 11, 12, 13, 32].includes(reader.getUint8(start))) {
+                    start++;
+                }
+
+                for (let off = start; off < start + 5; off++) {
                     // If "solid" text is matched to the current offset, declare it to be an ASCII STL.
 
                     if (matchDataViewAt(solid, reader, off)) return false;

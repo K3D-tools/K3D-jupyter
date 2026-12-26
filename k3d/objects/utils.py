@@ -43,30 +43,38 @@ objects_map: TypingDict[str, Any] = {
 }
 
 
-def create_object(
-        obj: TypingDict[str, Any], is_chunk: bool = False
-) -> Union[VoxelChunk, Any]:
-    """Create an object from a dictionary representation.
+def without_series_marks(value: Any) -> Any:
+    """What the browser packed, without its marks: any dict of numeric keys is a series to it."""
+    if isinstance(value, list):
+        return [without_series_marks(v) for v in value]
 
-    Parameters
-    ----------
-    obj : dict
-        Dictionary containing object data.
-    is_chunk : bool, optional
-        Whether this is a voxel chunk object, by default False.
+    if isinstance(value, dict):
+        numeric = all(_is_number(k) for k in value if k != "timeSeries")
 
-    Returns
-    -------
-    object
-        The created object instance.
-    """
+        return {k: without_series_marks(v) for k, v in value.items()
+                if not (k == "timeSeries" and v is True and numeric)}
+
+    return value
+
+
+def _is_number(key: Any) -> bool:
+    try:
+        return math.isfinite(float(key))
+    except (TypeError, ValueError):
+        return False
+
+
+def object_attributes(obj: TypingDict[str, Any], is_chunk: bool = False) -> tuple:
+    """The class of an object in a snapshot, and the traits it is given there."""
     from ..helpers import from_json
 
     attributes = {k: from_json(obj[k]) for k in obj if k != "type"}
 
     # a snapshot of the browser's marks its time series
     for key, value in attributes.items():
-        if key != "custom_data" and isinstance(value, dict):
+        if key == "custom_data":
+            attributes[key] = without_series_marks(value)
+        elif isinstance(value, dict):
             value.pop("timeSeries", None)
 
     # Snapshots written before 3.0.0 carry shininess. The trait itself is a tombstone
@@ -98,6 +106,28 @@ def create_object(
         value = attributes.get(key)
         if isinstance(trait, Bytes) and value is not None and not isinstance(value, bytes):
             attributes[key] = np.asarray(value, dtype=np.uint8).tobytes()
+
+    return cls, attributes
+
+
+def create_object(
+        obj: TypingDict[str, Any], is_chunk: bool = False
+) -> Union[VoxelChunk, Any]:
+    """Create an object from a dictionary representation.
+
+    Parameters
+    ----------
+    obj : dict
+        Dictionary containing object data.
+    is_chunk : bool, optional
+        Whether this is a voxel chunk object, by default False.
+
+    Returns
+    -------
+    object
+        The created object instance.
+    """
+    cls, attributes = object_attributes(obj, is_chunk)
 
     return cls(**attributes)
 

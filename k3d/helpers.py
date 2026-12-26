@@ -69,6 +69,11 @@ def float_array(value: Any) -> np.ndarray:
     return np.array(value, np.float32)
 
 
+def unmasked_voxels(value: Any) -> Any:
+    """Voxels with 0, an empty one, where a mask hides them."""
+    return value.filled(0) if isinstance(value, np.ma.MaskedArray) else value
+
+
 class Array(_TraitArray):
     """Array trait that converts silently in three cases: masked floats become NaN, float64 is
     narrowed to the float32 the GPU takes, and a dtype differing only in byte order (legacy VTK files are big-endian),
@@ -82,6 +87,8 @@ class Array(_TraitArray):
 
         if isinstance(value, np.ma.MaskedArray) and np.dtype(self.dtype or value.dtype).kind == "f":
             value = float_array(value) if self.dtype is not None else value.filled(np.nan)
+        elif self.dtype is not None and np.dtype(self.dtype) == np.uint8:
+            value = unmasked_voxels(value)
         elif self.dtype is None and np.ma.is_masked(value) and value.ndim < 4:
             # integers have no NaN; four axes are measured colours, which have no hole to show
             value = float_array(value)
@@ -243,6 +250,16 @@ def to_plain(value: Any) -> Any:
     return value
 
 
+def _is_wide(ar: np.ndarray) -> bool:
+    """Whether an array holds integers beyond the 32 bits it would travel in."""
+    if ar.dtype.kind not in "ui" or ar.dtype.itemsize < 8 or not ar.size:
+        return False
+
+    wire = np.iinfo(np.int32 if ar.dtype.kind == "i" else np.uint32)
+
+    return ar.min() < wire.min or ar.max() > wire.max
+
+
 def to_json(
         name: str, input: Any, obj: Optional[Any] = None, compression_level: int = 0
 ) -> Any:
@@ -282,7 +299,8 @@ def to_json(
 
         return ret
     # no typed array for it in the browser: booleans, strings and objects travel as a list
-    if isinstance(input, np.ndarray) and input.dtype.kind not in "uif":
+    # and integers wider than its arrays keep their value that way
+    if isinstance(input, np.ndarray) and (input.dtype.kind not in "uif" or _is_wide(input)):
         return to_json(name, input.tolist(), obj, compression_level)
     if isinstance(input, (list, tuple)):
         property = obj[name]
@@ -320,7 +338,7 @@ def from_json(input: Any, obj: Optional[Any] = None) -> Any:
     if (
             isinstance(input, dict)
             and "dtype" in input
-            and ("data" in input or "compressed_data" in input)
+            and isinstance(input.get("data", input.get("compressed_data")), (bytes, bytearray, memoryview))
             and "shape" in input
     ):
         return json_to_array(input, obj)

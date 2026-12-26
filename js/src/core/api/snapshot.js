@@ -100,8 +100,8 @@ module.exports = function snapshotApi(self, context) {
             }
 
             // "replacing the current scene" (user/snapshots.rst): whatever is on the plot goes
-            Object.keys(world.ObjectsListJson).forEach((id) => {
-                self.removeObject(parseInt(id, 10));
+            Object.values(world.ObjectsListJson).forEach((json) => {
+                self.removeObject(json.id);
             });
 
             Object.keys(data.chunkList).forEach((k) => {
