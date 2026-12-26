@@ -99,14 +99,17 @@ class PlotSnapshotMixin:
         """Run the generator, sending it each new value of `trait`, until it ends or raises."""
 
         def step(value: Any) -> None:
+            ended = True
+
             try:
                 generator.send(value)
-            except BaseException as e:
-                self.unobserve(send_new_value, trait)
-                finished()
-
-                if not isinstance(e, StopIteration):
-                    raise
+                ended = False
+            except StopIteration:
+                pass
+            finally:
+                if ended:
+                    self.unobserve(send_new_value, trait)
+                    finished()
 
         def send_new_value(change: Any) -> None:
             step(decode(change.new))
@@ -142,9 +145,7 @@ class PlotSnapshotMixin:
 
         mime, quality = screenshot_encoding(format, quality)
 
-        self.send(
-            {"msg_type": "fetch_screenshot", "only_canvas": only_canvas, "mime": mime, "quality": quality}
-        )
+        self._ask("fetch_screenshot", "screenshot", only_canvas=only_canvas, mime=mime, quality=quality)
 
     def yield_screenshots(
             self,
@@ -189,9 +190,7 @@ class PlotSnapshotMixin:
         The result is a string: a HTML document with this plot embedded.
         This function requires a round-trip of websocket messages. The result will
         be available after the current cell finishes execution."""
-        self.send(
-            {"msg_type": "fetch_snapshot", "compression_level": compression_level}
-        )
+        self._ask("fetch_snapshot", "snapshot", compression_level=compression_level)
 
     def yield_snapshots(
             self, generator_function: Callable[[], Generator[str, None, None]]
@@ -235,7 +234,7 @@ class PlotSnapshotMixin:
         .. versionchanged:: 3.4.0
             The model stands upright in the file: glTF is y up, and K3D's z up used to be written as it is.
         """
-        self.send({"msg_type": "fetch_gltf"})
+        self._ask("fetch_gltf", "gltf")
 
     def yield_gltfs(
             self, generator_function: Callable[[], Generator[bytes, None, None]]

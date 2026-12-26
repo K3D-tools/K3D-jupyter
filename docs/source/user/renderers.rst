@@ -173,9 +173,9 @@ What you are rendering on
 The frontend draws through WebGPU, and where the browser has none it draws the
 same scene through WebGL2 instead - ``simple`` and ``advanced`` look the same on
 both, ``cinematic`` exists only on WebGPU. The plot's ``backend`` option, fixed at
-creation, is ``'auto'`` by default and takes ``'webgpu'`` or ``'webgl2'`` to insist;
-a browser that cannot provide the one asked for shows an error instead of
-drawing with the other.
+creation, is ``'auto'`` by default and takes ``'webgl2'`` for the fallback on
+purpose. ``'webgpu'`` is a wish: a browser without it draws with WebGL2, and
+``get_gpu_info()`` says which one it was.
 
 .. code-block:: python3
 

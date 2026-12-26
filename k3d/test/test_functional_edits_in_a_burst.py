@@ -188,6 +188,7 @@ def test_a_colour_hidden_by_an_attribute_leaves_the_geometry(shader):
                 "return Object.keys(a).map((name) => name + (a[name].data || a[name]).version)")
     sent = js(versions, obj.id)
     obj.color = 0x0000FF
+    obj.colors = np.full(4, 0x0000FF, np.uint32)
 
     np.testing.assert_array_equal(image(), before)
     assert js(versions, obj.id) == sent

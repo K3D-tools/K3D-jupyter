@@ -3,6 +3,7 @@
 import pathlib
 
 import anywidget
+import msgpack
 from traitlets import List, Unicode, default
 
 _STATIC = pathlib.Path(__file__).parent / "static"
@@ -184,6 +185,11 @@ export default { initialize: defer('initialize'), render: defer('render') };
 """
 
 
+def unpack(data):
+    """What the page packed: its codec marks a typed array, and the bytes of one are all K3D reads."""
+    return msgpack.unpackb(data, strict_map_key=False, ext_hook=lambda code, content: content)
+
+
 class K3DAnyWidget(anywidget.AnyWidget):
     """One shared front-end module for all K3D widgets; the JS side dispatches on _kind.
 
@@ -194,7 +200,51 @@ class K3DAnyWidget(anywidget.AnyWidget):
 
     _esm = _LOADER
 
+    def _ask(self, msg_type, trait, **content):
+        """Ask the page for the value of a trait; the first answer to the request is taken."""
+        self._requests = getattr(self, "_requests", 0) + 1
+        self._open_requests = getattr(self, "_open_requests", {})
+        self._open_requests[self._requests] = trait
+        self.send({"msg_type": msg_type, "request": self._requests, **content})
+
+    def _receive_answer(self, content, buffers):
+        """One part of an answer of the page: too long a message would not pass the server."""
+        key, request = content["key"], content.get("request")
+        requests = getattr(self, "_open_requests", {})
+
+        if key not in self._synced_props or (request is not None and requests.get(request) != key):
+            return
+
+        answers = self._answers = getattr(self, "_answers", {})
+        source = (key, request, content["sender"])
+        parts = answers.setdefault(source, [])
+        parts.append(bytes(buffers[0]) if buffers else content["part"])
+
+        if len(parts) < content["count"]:
+            return
+
+        # what other pages have sent to the same question goes too
+        for other in [other for other in answers if other[:2] == source[:2]]:
+            del answers[other]
+
+        requests.pop(request, None)
+
+        if isinstance(parts[0], bytes):
+            value = unpack(b"".join(parts))
+        else:
+            value = "".join(parts)
+
+            # an equal value would tell no one that it came; base64 and HTML ignore the newline
+            if value == getattr(self, key):
+                value += "\n"
+
+        self.set_state({key: value})
+
     def _handle_custom_msg(self, content, buffers):
+        if content.get("msg_type") == "answer":
+            self._receive_answer(content, buffers)
+            return
+
         if content.get("msg_type") == "fetch_widget_module":
             self.send({"msg_type": "widget_module"}, buffers=[_MODULE.read_bytes()])
             return

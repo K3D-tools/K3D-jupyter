@@ -18,8 +18,8 @@ def masked(data, above):
 
 
 @pytest.mark.parametrize("make, trait", [
-    (lambda data: k3d.volume(data), "volume"),
-    (lambda data: k3d.volume_slice(data), "volume"),
+    (k3d.volume, "volume"),
+    (k3d.volume_slice, "volume"),
     (lambda data: k3d.surface(data[0]), "heights"),
     (lambda data: k3d.points(POINTS, attribute=data[0, 0]), "attribute"),
     (lambda data: k3d.texture(attribute=data[0]), "attribute"),

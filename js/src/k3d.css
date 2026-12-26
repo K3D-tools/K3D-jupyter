@@ -1,8 +1,11 @@
 /* In a flex row (ipywidgets HBox) an item's width comes from its content, and the plot declares
    only a height, so it would collapse to zero. A stylesheet rule rather than an inline style, so
-   anything set through plot.layout still wins. */
+   anything set through plot.layout still wins. The canvas has the width it was last given: without
+   the two below it would hold the item open, and the plot would never narrow. */
 .k3d-plot {
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .katex-display {

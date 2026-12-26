@@ -1,6 +1,7 @@
 const THREE = require('three');
 const { decodeFloat16 } = require('../../../core/lib/helpers/math');
 const { volumeChannels } = require('../helpers/Fn');
+const { textureData } = require('../helpers/gpu');
 
 /**
  * Interactions handlers for VolumeSlice object
@@ -9,7 +10,8 @@ const { volumeChannels } = require('../helpers/Fn');
 
 function prepareParam(param) {
     const field = param.object.material.uniforms.fields[0];
-    const isFloat16 = field.texture.type === THREE.HalfFloatType;
+    const data = textureData(field.texture);
+    const isFloat16 = data instanceof Uint16Array;
     // a chunked volume has no texture of the whole space: its size is the field's
     const volumeData = field.sparse
         ? { width: field.size.x, height: field.size.y, depth: field.size.z }
@@ -27,14 +29,14 @@ function prepareParam(param) {
 
     const index = (coord.z * volumeData.height + coord.y) * volumeData.width + coord.x;
     const channels = volumeChannels(field.shape);
-    let value = field.sparse ? field.field.at(coord.x, coord.y, coord.z) : volumeData.data[index];
+    let value = field.sparse ? field.field.at(coord.x, coord.y, coord.z) : data[index];
 
     if (field.sparse && typeof (value) === 'undefined') {
         // no chunk here
         value = field.field.fill;
     } else if (channels > 1) {
         // the texture is RGBA whatever the volume came as
-        value = Array.from(volumeData.data.subarray(index * 4, index * 4 + channels));
+        value = Array.from(data.subarray(index * 4, index * 4 + channels));
     } else if (isFloat16) {
         value = decodeFloat16(value);
     }

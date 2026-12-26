@@ -4,7 +4,7 @@ const getSSAAChunkedRender = require('../../helpers/SSAAChunkedRender');
 const { unpremultiply } = require('../../helpers/SSAAChunkedRender');
 const alignAxesCamera = require('../../helpers/alignAxesCamera');
 const compassLayer = require('../../helpers/compassLayer');
-const { readTarget } = require('../../helpers/gpu');
+const { readTarget, accumulationType } = require('../../helpers/gpu');
 const { placeholder } = require('../passes/blit');
 const cinematic = require('./index');
 const createOIDN = require('./oidn');
@@ -179,6 +179,7 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
     // albedo and normals for Open Image Denoise
     const guides = createDenoiseGuides(K3D, self);
     let composeTarget = null;
+    let refusalShown = false;
     let oidn = null;
     // the last denoised accumulation, valid while the tracer still holds that accumulation
     let denoised = null;
@@ -440,9 +441,7 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
         const reason = self.cinematicUnsupportedReason();
 
         if (reason !== null) {
-            error('Cinematic Error', `The cinematic renderer cannot start: ${reason}.`, false);
-
-            return Promise.resolve([]);
+            return Promise.reject(new Error(`The cinematic renderer cannot start: ${reason}.`));
         }
 
         const mode = getCinematic();
@@ -465,7 +464,7 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
         const rtAxesHelper = new THREE.RenderTarget(
             Math.round(self.axesHelper.width * scale),
             Math.round(self.axesHelper.height * scale),
-            { type: THREE.FloatType },
+            { type: accumulationType(self.renderer) },
         );
 
         return getSSAAChunkedRender(
@@ -529,7 +528,11 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
         const reason = self.cinematicUnsupportedReason();
 
         if (reason !== null) {
-            error('Cinematic Error', `The cinematic renderer cannot start: ${reason}.`, false);
+            // stays, and once: nothing else says why the canvas is empty
+            if (!refusalShown) {
+                refusalShown = true;
+                error('Cinematic Error', `The cinematic renderer cannot start: ${reason}.`, true);
+            }
 
             return Promise.resolve(null);
         }

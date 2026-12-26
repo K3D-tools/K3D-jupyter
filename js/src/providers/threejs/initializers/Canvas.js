@@ -348,6 +348,7 @@ module.exports = function (K3D) {
     this.renderer.domElement.addEventListener('pointerup', onDocumentMouseUp, false);
     this.renderer.domElement.addEventListener('pointerleave', onDocumentMouseLeave, false);
 
+    this.upOutsideSlices = K3D.parameters.cameraMode === cameraModes.sliceViewer ? this.camera.up.clone() : null;
     this.controls = createControls(self, K3D);
 
     K3D.on(K3D.events.RESIZED, () => {
@@ -370,6 +371,14 @@ module.exports = function (K3D) {
         // the camera keeps its position, so fresh controls looking at the origin swing the view
         const target = (self.controls && self.controls.target)
             ? self.controls.target.clone() : null;
+
+        // the slice viewer turns the camera with its slice, and only it is to see it that way
+        if (K3D.parameters.cameraMode !== cameraModes.sliceViewer) {
+            self.camera.up.copy(self.upOutsideSlices || self.camera.up);
+            self.upOutsideSlices = null;
+        } else if (!self.upOutsideSlices) {
+            self.upOutsideSlices = self.camera.up.clone();
+        }
 
         if (self.controls) {
             self.controls.dispose();

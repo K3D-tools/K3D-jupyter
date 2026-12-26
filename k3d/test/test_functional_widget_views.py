@@ -2,6 +2,7 @@
 description of the object and every other view of the plot, once each.
 """
 import base64
+import json
 import time
 from io import BytesIO
 
@@ -166,6 +167,49 @@ def test_voxels_painted_in_the_page_can_be_fetched_again_and_again(bridge):
         bridge.pump()
 
         assert np.count_nonzero(voxels.voxels) == 64 - erased
+
+
+def test_no_answer_is_too_long_for_the_server(bridge):
+    noise = np.random.RandomState(0).randint(0, 2, (180, 180, 180), np.uint8)
+    voxels = k3d.voxels(noise, color_map=[0xFF0000], outlines=False, compression_level=0, visible=False)
+    plot = bridge.plot(voxels)
+    bridge.show(plot)
+    bridge.pump()
+    bridge.js("__k3dWidgets.objects[arguments[0]].attributes.voxels.data[0] = 7", voxels.id)
+    bridge.sent.clear()
+    plot.fetch_snapshot(0)
+    voxels.fetch_data("voxels")
+    bridge.pump(until=lambda: plot.snapshot and voxels.voxels[0, 0, 0] == 7)
+
+    # tornado's limit is 10 MB
+    assert max(len(json.dumps(data, default=str)) for _, data in bridge.sent) < 5e6
+    assert max(sum(sizes) for sizes in bridge.sent_buffers) < 5e6
+    assert len(plot.snapshot) > 6e6 and plot.snapshot.rstrip().endswith("</html>")
+    np.testing.assert_array_equal(voxels.voxels.ravel()[1:], noise.ravel()[1:])
+
+
+def test_plots_side_by_side_narrow_with_the_page(bridge):
+    bridge.show(bridge.plot(triangle()), "a")
+    bridge.show(bridge.plot(triangle()), "b")
+    widths = bridge.browser.execute_async_script("""
+        const done = arguments[0];
+        const row = document.createElement('div');
+
+        row.style = 'display: flex; width: 900px';
+        document.body.appendChild(row);
+        row.append(...document.querySelectorAll('.k3d-plot'));
+
+        const plots = [...row.children];
+        const measure = () => plots.map((e) => Math.round(e.getBoundingClientRect().width));
+
+        setTimeout(() => {
+            const wide = measure();
+            row.style.width = '500px';
+            setTimeout(() => done([wide, measure()]), 500);
+        }, 500);
+    """)
+
+    assert widths == [[450, 450], [250, 250]]
 
 
 def test_the_same_answer_twice_still_arrives(bridge):

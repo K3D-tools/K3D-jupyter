@@ -63,6 +63,8 @@ class Bridge:
         self.comms = {}
         # what the page sent: (comm id, message)
         self.sent = []
+        # sizes of the buffers of each of them
+        self.sent_buffers = []
 
         self.create_comm = ipywidget.comm.create_comm
         ipywidget.comm.create_comm = lambda **kwargs: _Comm(
@@ -105,6 +107,7 @@ class Bridge:
 
         for answer in answers:
             self.sent.append((answer["id"], answer["data"]))
+            self.sent_buffers.append([len(b) * 3 // 4 for b in answer["buffers"]])
             self.comms[answer["id"]].receive({
                 "content": {"data": dict(answer["data"])},
                 "buffers": [memoryview(base64.b64decode(b)) for b in answer["buffers"]],

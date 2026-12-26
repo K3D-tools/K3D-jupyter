@@ -111,6 +111,29 @@ module.exports = function (THREE) {
             }
         };
 
+        // the 3D quadrant starts looking at the slices
+        this.lookAtSlices = function () {
+            const slices = K3D.getObjectById(K3D.parameters.sliceViewerObjectId);
+
+            if (!slices || trackBall.initialized) {
+                return;
+            }
+
+            trackBall.target = slices.position.clone();
+            const objectBoundingBox = slices.geometry.boundingBox.clone();
+            objectBoundingBox.applyMatrix4(slices.matrixWorld);
+            const objectBoundingSphere = objectBoundingBox.getBoundingSphere(new THREE.Sphere());
+
+            cameraTrackball.position.subVectors(
+                objectBoundingSphere.center,
+                (new THREE.Vector3(-1, 2, -1)).setLength(objectBoundingSphere.radius * 1.5),
+            );
+            trackBall.update();
+            trackBall.initialized = true;
+            _this.target.copy(trackBall.target);
+            _this.object.position.copy(cameraTrackball.position);
+        };
+
         this.beforeRender = function (scene) {
             const json = getSliceJson();
 
@@ -127,19 +150,7 @@ module.exports = function (THREE) {
                     return;
                 }
 
-                if (!trackBall.initialized) {
-                    trackBall.target = volumeSlice.position.clone();
-                    const objectBoundingBox = volumeSlice.geometry.boundingBox.clone();
-                    objectBoundingBox.applyMatrix4(volumeSlice.matrixWorld);
-                    const objectBoundingSphere = objectBoundingBox.getBoundingSphere(new THREE.Sphere());
-
-                    cameraTrackball.position.subVectors(
-                        objectBoundingSphere.center,
-                        (new THREE.Vector3(-1, 2, -1)).setLength(objectBoundingSphere.radius * 1.5),
-                    );
-                    trackBall.update();
-                    trackBall.initialized = true;
-                }
+                _this.lookAtSlices();
             }
 
             const jsons = K3D.getWorld().ObjectsListJson;
@@ -522,15 +533,23 @@ module.exports = function (THREE) {
                 });
 
                 if (K3D.parameters.sliceViewerMaskObjectIds.length > 0 && update) {
-                    _this.masks.cut(['x', 'y', 'z'].map((axis) => {
-                        const data = _this.prepareView(json, axis, true);
+                    const views = ['x', 'y', 'z'].map((axis) => _this.prepareView(json, axis, true));
+
+                    // the object may have gone with the change above
+                    const cuts = views.filter((data) => data.ray).map((data) => {
                         const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
                             data.ray.clone().normalize(),
                             data.slicePosition,
                         );
 
                         return [plane.normal.x, plane.normal.y, plane.normal.z, plane.constant];
-                    }));
+                    });
+
+                    if (cuts.length === views.length) {
+                        _this.masks.cut(cuts);
+                    } else {
+                        _this.reslice();
+                    }
                 }
 
                 // discard change

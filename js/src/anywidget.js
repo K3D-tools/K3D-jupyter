@@ -216,9 +216,44 @@ function isCorrected(camera, asked) {
     return asked.length === 9 && camera.some((v, i) => Math.abs(v - asked[i]) > (i < 6 ? reach : 1) * 1e-6);
 }
 
-// an answer equal to the previous one would not reach the kernel; base64 and HTML ignore the newline
-function saveAnswer(view, key, value) {
-    saveChanges(view.model, key, value === view.model.get(key) ? `${value}\n` : value, { owner: view });
+// a notebook server drops a message over 10 MB, and the widget then waits for its receipt for good
+const PART = 2000000;
+
+/**
+ * Answers the kernel in messages of a size that gets through; k3d/_widget.py puts them together.
+ * @param {String|Uint8Array} value bytes are the msgpack of the trait's wire form
+ * @param {Number} request the question answered: another page may answer it too
+ */
+function sendAnswer(model, key, value, request = null) {
+    const parts = [];
+
+    for (let start = 0, end; start === 0 || start < value.length; start = end) {
+        end = Math.min(start + PART, value.length) || 1;
+
+        // both halves of a surrogate pair travel together
+        if (end < value.length && typeof (value) === 'string' && (value.charCodeAt(end - 1) & 0xFC00) === 0xD800) {
+            end += 1;
+        }
+
+        parts.push(value.slice(start, end));
+    }
+
+    const answer = {
+        msg_type: 'answer', key, request, sender: Math.random(), count: parts.length,
+    };
+
+    // the comm can be gone, as in saveChanges
+    try {
+        parts.forEach((part) => {
+            if (typeof (part) === 'string') {
+                model.send({ ...answer, part });
+            } else {
+                model.send(answer, undefined, [part]);
+            }
+        });
+    } catch (e) {
+        console.warn(e);
+    }
 }
 
 // a changed trait goes to the json every view shares, then to each view that does not show it yet
@@ -284,7 +319,13 @@ function initObject({ model }) {
                 property = { ...property, _lastModified: Date.now() };
             }
 
-            saveChanges(model, msg.field, property, { always: true });
+            const { data, compressed_data: compressed } = property || {};
+
+            if (((compressed || data || {}).byteLength || 0) > PART) {
+                sendAnswer(model, msg.field, msgpack.encode(relayEncodableValue(property)));
+            } else {
+                saveChanges(model, msg.field, property, { always: true });
+            }
         }
 
         if (msg.msg_type === 'shadow_map_update' && attrs.type === 'Volume') {
@@ -355,7 +396,10 @@ const PLOT_HANDLERS = {
     camera_auto_fit: (v) => v.K3DInstance.setCameraAutoFit(v.model.get('camera_auto_fit')),
     lighting: (v) => v.K3DInstance.setDirectionalLightingIntensity(v.model.get('lighting')),
     time: (v) => {
-        if (v.K3DInstance.parameters.time !== v.model.get('time')) {
+        const { requestedTime, parameters } = v.K3DInstance;
+
+        // the time asked for, not the one shown: it is what a series added later starts at
+        if ((requestedTime === undefined ? parameters.time : requestedTime) !== v.model.get('time')) {
             trackRender(v, v.K3DInstance.setTime(v.model.get('time')));
         }
     },
@@ -480,7 +524,9 @@ const PLOT_HANDLERS = {
 };
 
 const ANSWERS = {
-    fetch_screenshot(view, { mime = 'image/png', quality, only_canvas: onlyCanvas }) {
+    fetch_screenshot(view, {
+        mime = 'image/png', quality, only_canvas: onlyCanvas, request,
+    }) {
         const { K3DInstance } = view;
 
         return K3DInstance.getScreenshot(K3DInstance.parameters.screenshotScale, onlyCanvas).then((canvas) => {
@@ -491,15 +537,15 @@ const ANSWERS = {
                 console.warn(`K3D: this browser cannot encode ${mime} screenshots, sending PNG.`);
             }
 
-            saveAnswer(view, 'screenshot', url.split(',')[1]);
+            sendAnswer(view.model, 'screenshot', url.split(',')[1], request);
         });
     },
     fetch_snapshot(view, obj) {
-        saveAnswer(view, 'snapshot', view.K3DInstance.getHTMLSnapshot(obj.compression_level));
+        sendAnswer(view.model, 'snapshot', view.K3DInstance.getHTMLSnapshot(obj.compression_level), obj.request);
     },
-    fetch_gltf(view) {
+    fetch_gltf(view, { request }) {
         return view.K3DInstance.getGLTF().then((glb) => {
-            saveAnswer(view, 'gltf', buffer.arrayBufferToBase64(glb));
+            sendAnswer(view.model, 'gltf', buffer.arrayBufferToBase64(glb), request);
         }, (e) => {
             console.error('Failed to export glTF.', e);
         });

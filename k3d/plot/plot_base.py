@@ -396,11 +396,10 @@ class PlotBase(K3DAnyWidget):
     def _relay_apply_change(self, buffers):
         import zlib
 
-        import msgpack
-
+        from .._widget import unpack
         from ..helpers import from_json
 
-        patch = msgpack.unpackb(zlib.decompress(buffers[0]), strict_map_key=False)
+        patch = unpack(zlib.decompress(buffers[0]))
         obj = next((o for o in self.objects if o.id == patch["id"]), None)
 
         if obj is not None and patch["key"] in obj._synced_props:

@@ -3,7 +3,9 @@ const cameraModes = require('../../../core/lib/cameraMode').cameraModes;
 const error = require('../../../core/lib/Error').error;
 const getSSAAChunkedRender = require('../helpers/SSAAChunkedRender');
 const compassLayer = require('../helpers/compassLayer');
-const { isWebGPU, installPlain3DTextures, setTargetViewport } = require('../helpers/gpu');
+const {
+    isWebGPU, installPlain3DTextures, installHalfFloatData, accumulationType, setTargetViewport,
+} = require('../helpers/gpu');
 const { createToneBlit, createPresent } = require('./passes/blit');
 const createAO = require('./passes/ao');
 const createDepthPeel = require('./passes/depthPeel');
@@ -143,6 +145,7 @@ module.exports = function (K3D) {
 
         if (gpuBackend === 'webgpu') {
             installPlain3DTextures(self.renderer);
+            installHalfFloatData(self.renderer);
 
             const { device } = self.renderer.backend;
             const adapterInfo = (self.renderer.backend.adapter && self.renderer.backend.adapter.info)
@@ -197,12 +200,9 @@ module.exports = function (K3D) {
         frameTarget = new THREE.RenderTarget(width, height, {
             samples: K3D.parameters.antialias > 0 ? 4 : 0,
             depthBuffer: true,
-            stencilBuffer: true,
         });
-        // nothing reads this depth back, and the WebGL2 backend resolves after every pass:
-        // a depth+stencil resolve costs ANGLE on D3D11 4 ms per pass at 1280x720
+        // nothing reads this depth back, and its resolve costs ANGLE on D3D11 4 ms per pass at 1280x720
         frameTarget.resolveDepthBuffer = false;
-        frameTarget.resolveStencilBuffer = false;
 
         return frameTarget;
     }
@@ -317,7 +317,7 @@ module.exports = function (K3D) {
             }
         }
 
-        return new Promise((resolve) => {
+        return new Promise((resolve, reject) => {
             if (K3D.disabling) {
                 resolve(null);
                 return;
@@ -460,6 +460,12 @@ module.exports = function (K3D) {
                 K3D.dispatch(K3D.events.RENDERED);
 
                 resolve(true);
+            }).catch((failure) => {
+                // a frame that threw is over: whoever waits for it goes on, and the next one is drawn
+                self.controls.enabled = originalControlsEnabledState;
+                self.camera.clearViewOffset();
+                cameras.forEach((camera) => camera.clearViewOffset());
+                reject(failure);
             });
         });
     }
@@ -566,7 +572,7 @@ module.exports = function (K3D) {
         ];
 
         return quadrants.reduce((previous, [x, y, w, h], viewport) => previous.then(() => {
-            const rt = new THREE.RenderTarget(w, h, { type: THREE.FloatType });
+            const rt = new THREE.RenderTarget(w, h, { type: accumulationType(self.renderer) });
             const renderView = (scene, shot, target) => {
                 const { view } = shot;
 
@@ -629,14 +635,14 @@ module.exports = function (K3D) {
         // Full height even when chunked: the chunks are selected by scissor, so they share one
         // target and one projection.
         const rt = new THREE.RenderTarget(width, height, {
-            type: THREE.FloatType,
+            type: accumulationType(self.renderer),
         });
 
         const rtAxesHelper = new THREE.RenderTarget(
             Math.round(self.axesHelper.width * scale),
             Math.round(self.axesHelper.height * scale),
             {
-                type: THREE.FloatType,
+                type: accumulationType(self.renderer),
             },
         );
 

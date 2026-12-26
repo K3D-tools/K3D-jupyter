@@ -115,6 +115,7 @@ module.exports = function viewApi(self, context) {
 
         // the trackball of its quadrant is not told of the fit
         if (mode === cameraModes.volumeSides) {
+            self.getWorld().controls.lookAtSlices();
             dispatch(self.events.CAMERA_CHANGE, self.getWorld().controls.getCameraArray());
         }
 

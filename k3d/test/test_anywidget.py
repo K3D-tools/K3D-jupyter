@@ -292,3 +292,36 @@ def test_cinematic_params_reach_the_snapshot():
     assert params["renderer"] == "cinematic"
     assert params["cinematicSamples"] == 16
     assert params["cinematicBounces"] == 4
+
+
+def test_two_pages_answering_one_question_count_as_one():
+    plot = k3d.plot()
+    asked, frames = [], []
+    plot.send = lambda content, buffers=None: asked.append(content)
+
+    def answer(request, part, sender=0, count=1):
+        plot._handle_custom_msg({"msg_type": "answer", "key": "screenshot", "request": request, "sender": sender,
+                                 "count": count, "part": part}, [])
+
+    @plot.yield_screenshots
+    def film():
+        for _ in range(3):
+            plot.fetch_screenshot()
+            frames.append((yield))
+
+    film()
+    answer(asked[0]["request"], "AAAA")
+    answer(asked[0]["request"], "AAAA", sender=1)
+    assert frames == [b"\0\0\0"]
+
+    # the same picture again is a new answer; parts of two pages do not mix
+    answer(asked[1]["request"], "AA", sender=0, count=2)
+    answer(asked[1]["request"], "BB", sender=1, count=2)
+    answer(asked[1]["request"], "AA", sender=0, count=2)
+    answer(asked[1]["request"], "BB", sender=1, count=2)
+    assert frames == [b"\0\0\0"] * 2
+
+    # what was not asked for changes nothing
+    plot._handle_custom_msg({"msg_type": "answer", "key": "height", "request": 77, "sender": 0,
+                             "count": 1, "part": "x"}, [])
+    assert plot.height == 512
