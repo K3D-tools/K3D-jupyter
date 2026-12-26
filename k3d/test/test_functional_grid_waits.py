@@ -28,6 +28,8 @@ def grid_box():
 @pytest.fixture
 def cloud():
     prepare()
+    # another test's grid is not one given here
+    pytest.headless.browser.execute_script("K3DInstance.gridGiven = false")
     points = k3d.points(np.array([[0, 0, 0], [90, 80, 70]], np.float32), point_size=5)
     pytest.plot += points
     yield points

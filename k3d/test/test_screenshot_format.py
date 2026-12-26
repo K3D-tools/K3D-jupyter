@@ -48,7 +48,8 @@ def test_fetch_screenshot_defaults_to_png(monkeypatch):
 
     plot.fetch_screenshot()
 
-    assert messages == [{"msg_type": "fetch_screenshot", "only_canvas": False, "mime": "image/png", "quality": None}]
+    assert messages == [{"msg_type": "fetch_screenshot", "request": 1, "only_canvas": False,
+                         "mime": "image/png", "quality": None}]
 
 
 def test_fetch_screenshot_passes_format_and_quality(monkeypatch):
@@ -57,7 +58,8 @@ def test_fetch_screenshot_passes_format_and_quality(monkeypatch):
 
     plot.fetch_screenshot(True, format="webp", quality=0.9)
 
-    assert messages[-1] == {"msg_type": "fetch_screenshot", "only_canvas": True, "mime": "image/webp", "quality": 0.9}
+    assert messages[-1] == {"msg_type": "fetch_screenshot", "request": 1, "only_canvas": True,
+                            "mime": "image/webp", "quality": 0.9}
 
 
 def test_fetch_screenshot_refuses_a_bad_pair_before_sending(monkeypatch):
