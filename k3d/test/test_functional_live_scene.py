@@ -174,3 +174,42 @@ def test_an_empty_texture_text_has_a_texture():
         return sprite.material.map.image.width;""", label.id)
 
     assert size >= 1
+
+
+@pytest.mark.parametrize("grid", [[-1, -1, -1, 1, 1, 1], [1, 1, 1, 1, 1, 1]])
+def test_a_fixed_grid_does_not_cut_a_larger_scene(grid):
+    prepare()
+    pytest.plot.grid = grid
+    pytest.plot.grid_visible = False
+    corners = np.array(np.meshgrid([-20, 20], [-20, 20], [-20, 20]), np.float32).reshape(3, -1).T
+    images = []
+
+    for fit in (True, False):
+        pytest.plot.grid_auto_fit = fit
+        points = k3d.points(corners, point_size=6)
+        pytest.plot += points
+        _look_at(50.0)
+        images.append(_image())
+        pytest.plot -= points
+
+    pytest.plot.grid_auto_fit = True
+    pytest.plot.grid_visible = True
+
+    assert _different(*images) == 0
+
+
+@pytest.mark.parametrize("start", [(0, 0, 0), (1, 0, 0), (0, 0, 1)])
+def test_growing_from_zero_does_not_turn(start):
+    prepare()
+    mesh = _mesh(1.0)
+    mesh.model_matrix = {0: np.diag([*start, 1.0]), 1: np.eye(4)}
+    pytest.headless.sync(hold_until_refreshed=True)
+    pytest.plot.time = 0.6
+    pytest.headless.sync(hold_until_refreshed=True)
+    drawn = pytest.headless.browser.execute_script(
+        "return Array.from(K3DInstance.getObjectById(arguments[0]).matrixWorld.elements)", mesh.id
+    )
+    pytest.plot.time = 0.0
+
+    expected = np.diag([*(0.4 * np.array(start) + 0.6), 1.0])
+    np.testing.assert_allclose(np.reshape(drawn, (4, 4)).T, expected, atol=1e-4)

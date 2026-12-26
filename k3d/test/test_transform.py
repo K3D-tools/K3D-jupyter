@@ -134,3 +134,13 @@ def test_a_series_reaches_the_children():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_growing_out_of_nothing_does_not_turn():
+    from ..transform import _between
+
+    turned = np.array([[0, -2, 0, 1], [2, 0, 0, 0], [0, 0, 2, 0], [0, 0, 0, 1]], np.float64)
+    nothing = np.diag([0.0, 0.0, 0.0, 1.0])
+
+    np.testing.assert_allclose(_between(nothing, turned, 0.25), nothing * 0.75 + turned * 0.25, atol=1e-12)
+    np.testing.assert_allclose(_between(turned, nothing, 0.25), nothing * 0.25 + turned * 0.75, atol=1e-12)

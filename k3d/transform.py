@@ -54,6 +54,11 @@ def _turn(rotation: np.ndarray, part: float) -> np.ndarray:
 def _between(a: np.ndarray, b: np.ndarray, part: float) -> np.ndarray:
     """Between two matrices as the browser goes: a rotation turns, it does not shrink on the way."""
     (move_a, turn_a, rest_a), (move_b, turn_b, rest_b) = _parts(a), _parts(b)
+    # out of nothing, or into it: there is no turn of its own to start from
+    if not rest_a.any():
+        turn_a = turn_b
+    elif not rest_b.any():
+        turn_b = turn_a
     matrix = np.identity(4)
     matrix[:3, :3] = turn_a @ _turn(turn_a.T @ turn_b, part) @ (rest_a * (1.0 - part) + rest_b * part)
     matrix[:3, 3] = move_a * (1.0 - part) + move_b * part

@@ -14,6 +14,7 @@ from .._widget import K3DAnyWidget
 from ..environments import load as load_environment
 from ..helpers import Float, Int, environment_from_json, environment_to_json, json_to_array, to_plain
 from ..objects import Drawable, ListOrArray, TimeSeries
+from ..objects.base import check_planes
 
 
 class PlotBase(K3DAnyWidget):
@@ -100,6 +101,10 @@ class PlotBase(K3DAnyWidget):
     environment = TraitAny(default_value="neutral").tag(
         sync=True, to_json=environment_to_json, from_json=environment_from_json
     )
+
+    @validate("clipping_planes")
+    def _validate_clipping_planes(self, proposal):
+        return check_planes("clipping_planes", proposal["value"])
 
     @validate("camera_fov")
     def _validate_camera_fov(self, proposal):

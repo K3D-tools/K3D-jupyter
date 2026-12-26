@@ -4,7 +4,7 @@ import numpy as np
 from traitlets import Bool, List, TraitError, Unicode, validate
 
 from ..helpers import Array, Float, Int, array_serialization_wrap, get_bounding_box, get_bounding_box_points
-from .base import Drawable, TimeSeries, resolve_color
+from .base import Drawable, TimeSeries, check_positions, resolve_color
 
 
 class VectorField(Drawable):
@@ -174,6 +174,10 @@ class Vectors(Drawable):
         self._follow_color_sources(left_out, sources)
 
         self.set_trait("type", "Vectors")
+
+    @validate("origins", "vectors")
+    def _validate_ends(self, proposal):
+        return check_positions(proposal["trait"].name, proposal["value"])
 
     def get_bounding_box(self):
         # the box holds both ends of every arrow; the components alone are not positions

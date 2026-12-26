@@ -28,16 +28,21 @@ function modelMatrix(field) {
 
     const size = COLLAPSED_AXIS * (Math.max(...lengths) || 1.0);
 
-    if (kept.length === 0) {
-        axes[0].set(1, 0, 0);
-    }
-
+    // the unturned axes, or the least turned ones around the axis that is left
     if (kept.length < 2) {
-        const i = kept.length === 0 ? 0 : kept[0];
-        const smallest = ['x', 'y', 'z'].reduce((a, b) => (Math.abs(axes[i][b]) < Math.abs(axes[i][a]) ? b : a));
+        const turn = new THREE.Quaternion();
 
-        axes[(i + 1) % 3][smallest] = 1.0;
-        axes[(i + 1) % 3].cross(axes[i]);
+        if (kept.length === 1) {
+            const unit = new THREE.Vector3().setComponent(kept[0], 1);
+
+            turn.setFromUnitVectors(unit, axes[kept[0]].clone().normalize());
+        }
+
+        axes.forEach((axis, i) => {
+            if (lengths[i] === 0) {
+                axis.set(0, 0, 0).setComponent(i, 1).applyQuaternion(turn);
+            }
+        });
     }
 
     [0, 1, 2].forEach((i) => {
@@ -77,6 +82,16 @@ function interpolateModelMatrix(a, b, f) {
         part.rest = new THREE.Matrix4().compose(part.translation, part.rotation, part.scale).invert().multiply(matrix);
 
         return part;
+    });
+
+    // out of nothing, or into it: there is no turn of its own to start from
+    [[a, from, to], [b, to, from]].forEach(([field, part, other]) => {
+        const data = field && (field.data || field);
+
+        if (data && data.length === 16 && [0, 1, 2, 4, 5, 6, 8, 9, 10].every((i) => data[i] === 0)) {
+            part.rotation.copy(other.rotation);
+            part.rest.copy(other.rest);
+        }
     });
 
     const matrix = new THREE.Matrix4().compose(

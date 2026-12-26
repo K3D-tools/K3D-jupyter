@@ -95,3 +95,37 @@ def test_a_clone_owns_its_arrays():
 def test_shapes_and_numbers_nothing_can_draw_are_refused(make):
     with pytest.raises((TraitError, ValueError)):
         make()
+
+
+MESH = {"attribute": [0, 1, 2], "color_range": [0, 2]}
+
+
+@pytest.mark.parametrize("make", [
+    lambda: k3d.line(TRIANGLE[:, :2]),
+    lambda: k3d.lines(np.zeros((3, 4), np.float32), [0, 1, 2]),
+    lambda: k3d.mesh(TRIANGLE[:, :2], [0, 1, 2]),
+    lambda: k3d.vectors(TRIANGLE[:, :2], TRIANGLE[:, :2]),
+    lambda: k3d.mesh(TRIANGLE, [0, 1, 2], color_map=[0, 1, 0, 0], **MESH),
+    lambda: k3d.mesh(TRIANGLE, [0, 1, 2], color_map=[0xFF0000, 0xFF], **MESH),
+    lambda: k3d.mesh(TRIANGLE, [0, 1, 2], color_map=np.zeros((256, 3)), **MESH),
+    lambda: k3d.mesh(TRIANGLE, [0, 1, 2], color_map=[0, 1, 0, 0, np.nan, 0, 0, 1], **MESH),
+    lambda: k3d.volume(np.zeros((2, 2, 2), np.float32), opacity_function=[0, 0, 1]),
+    lambda: k3d.mesh(TRIANGLE, [0, 1, 2], slice_planes=[1, 0, 0, 0]),
+    lambda: k3d.plot(clipping_planes=[[1, 0, 0]]),
+])
+def test_an_argument_the_page_would_choke_on_is_refused(make):
+    with pytest.raises(TraitError):
+        make()
+
+
+def test_the_same_holds_for_a_live_edit():
+    mesh, plot = k3d.mesh(TRIANGLE, [0, 1, 2]), k3d.plot()
+
+    for obj, name, value in ((mesh, "model_matrix", np.eye(3)), (mesh, "color_map", {0: COLOR_MAP, 1: [0, 1, 0, 0]}),
+                             (mesh, "slice_planes", [1, 0, 0, 0]), (plot, "clipping_planes", [1, 0, 0, 0])):
+        before = getattr(obj, name)
+
+        with pytest.raises(TraitError):
+            setattr(obj, name, value)
+
+        assert getattr(obj, name) is before

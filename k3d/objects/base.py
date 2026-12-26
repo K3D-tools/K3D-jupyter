@@ -208,6 +208,32 @@ def volume_dtype(value, rgb=True):
     return np.ascontiguousarray(value)
 
 
+def check_stops(name, value, widths, form):
+    """Hold a colormap or an opacity function to two or more whole stops of finite numbers."""
+    width = value.shape[-1] if value.ndim > 1 else next((w for w in widths if value.size % w == 0), 0)
+
+    if width not in widths or value.size < 2 * width or not np.isfinite(value).all():
+        raise TraitError("%s needs two or more stops of %s, finite numbers, not the shape %s"
+                         % (name, form, value.shape))
+
+
+def check_planes(name, planes):
+    """Hold clipping planes to a list of [a, b, c, d]."""
+    for plane in planes:
+        if not isinstance(plane, (list, tuple)) or len(plane) != 4 or not np.isfinite(plane).all():
+            raise TraitError("%s must be a list of planes [a, b, c, d], not %r" % (name, planes))
+
+    return planes
+
+
+def check_positions(name, value):
+    """Hold positions to (n, 3), or a flat list of them."""
+    if (value.ndim > 1 and value.shape[-1] != 3 and value.size) or value.size % 3:
+        raise TraitError("%s has wrong shape: %s ((n, 3) required)" % (name, value.shape))
+
+    return value
+
+
 class VoxelChunk(K3DModelWidget):
     """Voxel chunk class for selective updating voxels."""
 
@@ -267,6 +293,30 @@ class Drawable(K3DModelWidget):
     # Tombstone. Unknown constructor kwargs are silently swallowed by ipywidgets, so simply
     # deleting the trait would turn every existing shininess= call into a silent visual change.
     shininess = Any(default_value=None, allow_none=True)
+
+    @validate("model_matrix")
+    def _validate_model_matrix(self, proposal):
+        if proposal["value"].size not in (0, 16):
+            raise TraitError("model_matrix must have 4x4 numbers, not the shape %s" % (proposal["value"].shape,))
+        return proposal["value"]
+
+    @validate("color_map")
+    def _validate_color_map(self, proposal):
+        value = proposal["value"]
+        # voxels take packed colours, a colormap of two attributes has five numbers a stop
+        if value.dtype.kind == "f" and value.size:
+            check_stops("color_map", value, (4, 5), "(position, r, g, b)")
+        return value
+
+    @validate("opacity_function")
+    def _validate_opacity_function(self, proposal):
+        if proposal["value"].size:
+            check_stops("opacity_function", proposal["value"], (2,), "(position, opacity)")
+        return proposal["value"]
+
+    @validate("slice_planes")
+    def _validate_slice_planes(self, proposal):
+        return check_planes("slice_planes", proposal["value"])
 
     @validate("shininess")
     def _shininess_removed(self, proposal):

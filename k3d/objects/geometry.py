@@ -16,6 +16,7 @@ from .base import (
     DrawableWithCallback,
     ListOrArray,
     TimeSeries,
+    check_positions,
     resolve_color,
     volume_dtype,
 )
@@ -103,6 +104,10 @@ class Line(Drawable):
 
     def get_bounding_box(self):
         return get_bounding_box_points(self.vertices, self.model_matrix)
+
+    @validate("vertices")
+    def _validate_vertices(self, proposal):
+        return check_positions("vertices", proposal["value"])
 
     @validate("colors")
     def _validate_colors(self, proposal):
@@ -211,6 +216,10 @@ class Lines(Drawable):
 
     def get_bounding_box(self):
         return get_bounding_box_points(self.vertices, self.model_matrix)
+
+    @validate("vertices")
+    def _validate_vertices(self, proposal):
+        return check_positions("vertices", proposal["value"])
 
     @validate("colors")
     def _validate_colors(self, proposal):
@@ -447,6 +456,10 @@ class Mesh(DrawableWithCallback):
                 "opacities has wrong size: %s (%s required, one per vertex)" % (actual, required)
             )
         return proposal["value"]
+
+    @validate("vertices")
+    def _validate_vertices(self, proposal):
+        return check_positions("vertices", proposal["value"])
 
     @validate("colors")
     def _validate_colors(self, proposal):

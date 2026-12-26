@@ -144,7 +144,7 @@ function cleanup(grids, gridScene) {
 function gridBox(box) {
     const { min, max } = box;
     const size = box.getSize(new THREE.Vector3());
-    const majorScale = pow10ceil(Math.max(size.x, size.y, size.z)) / 10.0;
+    const majorScale = pow10ceil(Math.max(size.x, size.y, size.z) || 1.0) / 10.0;
     const minorScale = majorScale / 10.0;
 
     ['x', 'y', 'z'].forEach((axis) => {
@@ -491,11 +491,15 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
 }
 
 function setSceneReach(world, K3D, box) {
-    const diameter = box.getSize(new THREE.Vector3()).length();
+    const diameter = box.getSize(new THREE.Vector3()).length() || 1.0;
     const camDistance = (diameter / 2.0) / Math.sin(THREE.MathUtils.degToRad(K3D.parameters.cameraFov / 2.0));
 
     world.sceneReach = {
-        box, far: (camDistance + diameter / 2) * 5.0, diameter, stale: false,
+        box,
+        far: (camDistance + diameter / 2) * 5.0,
+        diameter,
+        // a grid that does not follow the scene says nothing about its size
+        stale: !K3D.parameters.gridAutoFit,
     };
     // the frustum clips the DOM labels, and it was computed with the previous planes
     setCameraPlanes(world);

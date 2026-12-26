@@ -167,11 +167,11 @@ def test_poly_data_empty_and_misnamed():
 def test_the_box_of_points_masks_only_what_is_not_finite(monkeypatch):
     points = np.random.default_rng(0).random((1000, 3), np.float32)
     expected = np.stack([points.min(axis=0), points.max(axis=0)], axis=1).ravel()
-    asked = []
+    cloud, asked = k3d.points(points, point_size=1e-6), []
     isfinite = np.isfinite
     monkeypatch.setattr(np, "isfinite", lambda a, *args: asked.append(np.size(a)) or isfinite(a, *args))
 
-    np.testing.assert_allclose(k3d.points(points, point_size=1e-6).get_bounding_box(), expected, atol=1e-6)
+    np.testing.assert_allclose(cloud.get_bounding_box(), expected, atol=1e-6)
     assert max(asked, default=0) < 1000
 
     gaps = np.concatenate([points, [[np.nan, 9, 9], [9, np.inf, 9]]]).astype(np.float32)

@@ -12,7 +12,7 @@ from ..helpers import (
     get_bounding_box_points,
     minmax,
 )
-from .base import EPSILON, DrawableWithCallback, ListOrArray, TimeSeries, has_data, resolve_color
+from .base import EPSILON, DrawableWithCallback, ListOrArray, TimeSeries, check_positions, has_data, resolve_color
 
 
 class Points(DrawableWithCallback):
@@ -120,10 +120,7 @@ class Points(DrawableWithCallback):
 
     @validate("positions")
     def _validate_positions(self, proposal):
-        shape = proposal["value"].shape
-        if (len(shape) > 1 and shape[-1] != 3 and proposal["value"].size) or proposal["value"].size % 3:
-            raise TraitError("positions has wrong shape: %s ((n, 3) required)" % (shape,))
-        return proposal["value"]
+        return check_positions("positions", proposal["value"])
 
     @validate("colors")
     def _validate_colors(self, proposal):
