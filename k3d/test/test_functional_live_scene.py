@@ -132,8 +132,12 @@ def test_a_rebuilt_object_keeps_its_place_in_the_drawing_order():
     assert _different(_image(), fresh) == 0
 
 
-def test_a_plot_smaller_than_the_compass_takes_a_screenshot():
+@pytest.mark.parametrize("renderer", ["simple", "cinematic"])
+def test_a_plot_smaller_than_the_compass_takes_a_screenshot(renderer):
     prepare()
+    pytest.plot.renderer = renderer
+    pytest.plot.cinematic_samples = 1
+    pytest.plot.cinematic_bounces = 1
     _mesh(1.0)
     pytest.plot.axes_helper = 100
     pytest.headless.sync(hold_until_refreshed=True)
@@ -154,7 +158,9 @@ def test_a_plot_smaller_than_the_compass_takes_a_screenshot():
             .then((result) => { renderer.setSize(x, y, false); done(result); });
     """)
 
-    assert sizes == [[w * h * 4] * 3 for w, h in ((128, 60), (60, 128), (40, 40))]
+    # the traced picture has its grid in it, the raster one brings it apart
+    layers = 2 if renderer == "cinematic" else 3
+    assert sizes == [[w * h * 4] * layers for w, h in ((128, 60), (60, 128), (40, 40))]
 
 
 def test_an_empty_texture_text_has_a_texture():

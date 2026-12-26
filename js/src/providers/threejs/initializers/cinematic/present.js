@@ -3,6 +3,7 @@ const error = require('../../../../core/lib/Error').error;
 const getSSAAChunkedRender = require('../../helpers/SSAAChunkedRender');
 const { unpremultiply } = require('../../helpers/SSAAChunkedRender');
 const alignAxesCamera = require('../../helpers/alignAxesCamera');
+const compassLayer = require('../../helpers/compassLayer');
 const { readTarget } = require('../../helpers/gpu');
 const { placeholder } = require('../passes/blit');
 const cinematic = require('./index');
@@ -476,16 +477,7 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
             aaLevel,
             directRender,
         ).then((result) => {
-            const axesHelper = new Uint8ClampedArray(width * height * 4);
-            // rows run top-down: the compass sits in the bottom-right corner
-            const top = height - rtAxesHelper.height;
-
-            for (let y = 0; y < rtAxesHelper.height; y++) {
-                axesHelper.set(
-                    result.subarray(y * rtAxesHelper.width * 4, (y + 1) * rtAxesHelper.width * 4),
-                    ((top + y) * width + width - rtAxesHelper.width) * 4,
-                );
-            }
+            const axesHelper = compassLayer(result, rtAxesHelper, width, height);
             rtAxesHelper.dispose();
 
             // the tracer stays pinned to this resolution until released - release on any outcome

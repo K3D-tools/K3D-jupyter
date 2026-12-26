@@ -111,7 +111,8 @@ module.exports = function (THREE) {
                 // Check if each byte in query matches the corresponding byte from the current offset
 
                 for (let i = 0, il = query.length; i < il; i++) {
-                    if (query[i] !== reader.getUint8(offset + i, false)) return false;
+                    // 0x20 makes a capital letter a small one
+                    if (query[i] !== (reader.getUint8(offset + i, false) | 0x20)) return false;
                 }
 
                 return true;
@@ -207,12 +208,12 @@ module.exports = function (THREE) {
 
             function parseASCII(data) {
                 const geometry = new THREE.BufferGeometry();
-                const patternFace = /facet([\s\S]*?)endfacet/g;
+                const patternFace = /facet([\s\S]*?)endfacet/gi;
                 let faceCounter = 0;
 
                 const patternFloat = /[\s]+([+-]?(?:\d*)(?:\.\d*)?(?:[eE][+-]?\d+)?)/.source;
-                const patternVertex = new RegExp(`vertex${patternFloat}${patternFloat}${patternFloat}`, 'g');
-                const patternNormal = new RegExp(`normal${patternFloat}${patternFloat}${patternFloat}`, 'g');
+                const patternVertex = new RegExp(`vertex${patternFloat}${patternFloat}${patternFloat}`, 'gi');
+                const patternNormal = new RegExp(`normal${patternFloat}${patternFloat}${patternFloat}`, 'gi');
 
                 const vertices = [];
                 const normals = [];

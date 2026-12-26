@@ -9,8 +9,12 @@ function legendSource(json, K3D) {
         id, volume, color_range: colorRange, color_map: colorMap,
     } = json;
 
+    // of the volume only its kind matters: a list is one of two channels
+    const frame = volume && volume.timeSeries
+        ? volume[Object.keys(volume).find((t) => !Number.isNaN(parseFloat(t)))] : volume;
+
     return {
-        volume,
+        volume: frame,
         ...timeSeries.interpolateTimeSeries(
             { id, color_range: colorRange, color_map: colorMap },
             K3D.parameters.time,

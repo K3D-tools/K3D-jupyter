@@ -2,6 +2,7 @@ const THREE = require('three');
 const cameraModes = require('../../../core/lib/cameraMode').cameraModes;
 const error = require('../../../core/lib/Error').error;
 const getSSAAChunkedRender = require('../helpers/SSAAChunkedRender');
+const compassLayer = require('../helpers/compassLayer');
 const { isWebGPU, installPlain3DTextures, setTargetViewport } = require('../helpers/gpu');
 const { createToneBlit, createPresent } = require('./passes/blit');
 const createAO = require('./passes/ao');
@@ -646,19 +647,7 @@ module.exports = function (K3D) {
             aaLevel,
             directRender,
         ).then((result) => {
-            const axesHelper = new Uint8ClampedArray(width * height * 4);
-            // rows run top-down: the compass sits in the bottom-right corner
-            const top = height - rtAxesHelper.height;
-
-            // what a picture smaller than the compass has no room for
-            const cut = Math.max(rtAxesHelper.width - width, 0);
-
-            for (let y = Math.max(-top, 0); y < rtAxesHelper.height; y++) {
-                axesHelper.set(
-                    result.subarray((y * rtAxesHelper.width + cut) * 4, (y + 1) * rtAxesHelper.width * 4),
-                    ((top + y + 1) * width - rtAxesHelper.width + cut) * 4,
-                );
-            }
+            const axesHelper = compassLayer(result, rtAxesHelper, width, height);
 
             // the grid is read out before the scene draws over it
             return getSSAAChunkedRender(

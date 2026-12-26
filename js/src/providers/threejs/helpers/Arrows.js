@@ -32,8 +32,10 @@ module.exports = function addArrows(object, K3D, {
         const origin = new THREE.Vector3().fromArray(origins, i);
         const destination = new THREE.Vector3().fromArray(vectors, i).add(origin);
 
-        // one arrow without a position would take the bounds of all the others with it
-        if (Number.isFinite(destination.x + destination.y + destination.z)) {
+        // one arrow without a position would take the bounds of all the others with it, and one
+        // without a length has no direction to show
+        if (Number.isFinite(destination.x + destination.y + destination.z)
+            && (vectors[i] !== 0 || vectors[i + 1] !== 0 || vectors[i + 2] !== 0)) {
             const color = colors.subarray(i * 2, i * 2 + 6);
 
             heads = Fn.generateArrow(

@@ -1,4 +1,5 @@
 const THREE = require('three');
+const { interpolateTimeSeries } = require('../../../core/lib/timeSeries');
 const { pixelToWorld } = require('./PointsIntersect');
 
 // how far from the drawn line, in pixels, still counts as pointing at it
@@ -57,7 +58,6 @@ module.exports = function (object, K3D) {
             cutBy = key;
         }
 
-        const reach = pixelToWorld(object, raycaster, K3D) * TOLERANCE;
         const start = new THREE.Vector3();
         const end = new THREE.Vector3();
         const onRay = new THREE.Vector3();
@@ -70,6 +70,7 @@ module.exports = function (object, K3D) {
 
             const gapSq = raycaster.ray.distanceSqToSegment(start, end, onRay, onSegment);
             const distance = raycaster.ray.origin.distanceTo(onRay);
+            const reach = pixelToWorld(onSegment, raycaster, K3D) * TOLERANCE;
 
             if (gapSq <= reach * reach && (hit === null || distance < hit.distance) && isShown(onSegment)) {
                 hit = { face, distance, point: onSegment.clone() };
@@ -86,8 +87,12 @@ module.exports = function (object, K3D) {
             new THREE.Vector3().fromBufferAttribute(position, hit.face * 2 + 1),
             new THREE.Vector3().fromBufferAttribute(next1, hit.face * 2),
         );
-        const indices = K3D.getWorld().ObjectsListJson[object.K3DIdentifier].indices.data;
-        const [a, b, c] = indices.slice(hit.face * 3, hit.face * 3 + 3);
+        const { indices } = interpolateTimeSeries(
+            { indices: K3D.getWorld().ObjectsListJson[object.K3DIdentifier].indices },
+            K3D.parameters.time,
+            K3D.parameters.timeInterpolation,
+        ).json;
+        const [a, b, c] = indices.data.slice(hit.face * 3, hit.face * 3 + 3);
 
         return [{
             object,

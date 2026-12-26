@@ -42,7 +42,7 @@ stl_re = (
 """
 )
 
-ascii_stl = re.compile(stl_re, re.VERBOSE)
+ascii_stl = re.compile(stl_re, re.VERBOSE | re.IGNORECASE)
 
 _vertex_line = re.compile(
     r"vertex\s+(" + float_re + r")\s+(" + float_re + r")\s+(" + float_re + r")",

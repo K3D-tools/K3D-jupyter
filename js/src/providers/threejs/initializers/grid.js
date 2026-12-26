@@ -9,6 +9,9 @@ const { recalculateFrustum } = require('../helpers/Fn');
 // The grid, its tick labels and the axes helper, rebuilt from the scene's bounding box - which is
 // also what decides the camera's clipping range.
 
+// the near plane, as a part of the size of the scene
+const NEAR = 0.0001;
+
 function generateAxesHelper(K3D, axesHelper) {
     const promises = [];
     const colors = K3D.parameters.axesHelperColors;
@@ -453,9 +456,10 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
     this.sceneReach = {
         box: fullSceneBoundingBox,
         far: (camDistance + fullSceneDiameter / 2) * 5.0,
+        diameter: fullSceneDiameter,
         stale: false,
     };
-    this.camera.near = fullSceneDiameter * 0.0001;
+    this.camera.near = fullSceneDiameter * NEAR;
     // the frustum clips the DOM labels, and it was computed with the previous planes
     setCameraFar(this);
 
@@ -492,8 +496,13 @@ function followScene(K3D, world) {
     }
 
     if (reach.stale) {
-        reach.box.union(K3D.getSceneBoundingBox() || reach.box);
+        const box = K3D.getSceneBoundingBox() || reach.box;
+        const diameter = box.getSize(new THREE.Vector3()).length();
+
+        reach.box.union(box);
         reach.stale = false;
+        // a scene that a time series made far smaller would fit whole in front of the near plane
+        camera.near = NEAR * (diameter > 0 && diameter < reach.diameter * 0.1 ? diameter : reach.diameter);
     } else if (reach.camera && reach.camera.equals(camera.position)) {
         return;
     }
