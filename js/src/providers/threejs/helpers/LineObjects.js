@@ -19,6 +19,11 @@ function remember(object, config, edges, buffers) {
     };
 }
 
+// the colormap is a texture: its change leaves the geometry as it is
+function onlyColorMap(keys) {
+    return keys.every((key) => key === 'color_map');
+}
+
 function strategy(create, applyBuffers, what) {
     return {
         create,
@@ -91,7 +96,9 @@ function simple(what, LineClass, edgesOf) {
         }
 
         if (buffers.uvs) {
-            uv.copyArray(buffers.uvs).needsUpdate = true;
+            if (!onlyColorMap(keys)) {
+                uv.copyArray(buffers.uvs).needsUpdate = true;
+            }
         } else {
             color.copyArray(buffers.colors).needsUpdate = true;
         }
@@ -168,7 +175,9 @@ function thick(what, edgesOf) {
     }
 
     function applyBuffers(obj, buffers, keys) {
-        setGeometry(obj.userData.meshLine, buffers, obj.k3dLine.edges);
+        if (!onlyColorMap(keys)) {
+            setGeometry(obj.userData.meshLine, buffers, obj.k3dLine.edges);
+        }
 
         if (buffers.uvs && keys.includes('color_map')) {
             const texture = obj.material.uniforms.map.value;

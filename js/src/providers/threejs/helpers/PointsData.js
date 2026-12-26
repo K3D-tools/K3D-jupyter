@@ -15,8 +15,9 @@ const DATA_KEYS = [
     ...COLORMAP_KEYS,
 ];
 
-function readPoints(config) {
-    const positions = new Float32Array(Fn.given(config.positions) || 0);
+// `known` are positions read before, when they are not what changed
+function readPoints(config, known = null) {
+    const positions = known || new Float32Array(Fn.given(config.positions) || 0);
     const count = Math.floor(positions.length / 3);
     const colorMap = Fn.given(config.color_map);
     const colorRange = Fn.given(config.color_range);
@@ -199,9 +200,9 @@ function updatePoints(config, changes, obj, K3D, applyShape) {
             return false;
         }
 
-        const points = readPoints(now);
-        const { uniforms } = obj.material;
         const changed = (...names) => names.some((name) => keys.includes(name));
+        const points = readPoints(now, changed('positions') ? null : obj.k3dPoints.positions);
+        const { uniforms } = obj.material;
 
         if (layoutOf(points) !== layoutOf(obj.k3dPoints)) {
             return false;

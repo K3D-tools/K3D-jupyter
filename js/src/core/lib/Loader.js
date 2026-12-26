@@ -16,7 +16,10 @@ function loader(K3D, data) {
     let K3DObjectPromise;
 
     try {
-        timeSeries.adoptRequestedTime(K3D, data.objects);
+        // a reload that setTime() asked for has its time: looking for it scans every object
+        if (!data.atSetTime) {
+            timeSeries.adoptRequestedTime(K3D, data.objects, data.changes);
+        }
 
         data.objects.forEach((json, i) => {
             K3DObjectPromise = false;

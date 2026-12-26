@@ -27,7 +27,7 @@ module.exports = function objectsApi(self, context) {
         return !(applied[request.id] > request.number);
     }
 
-    function startLoad(jsons, changes, isNew = false) {
+    function startLoad(jsons, changes, { isNew = false, atSetTime = false } = {}) {
         const requests = jsons.map((json) => {
             sequence += 1;
 
@@ -40,7 +40,7 @@ module.exports = function objectsApi(self, context) {
 
             return { request, handle };
         });
-        const data = { objects: requests.map(({ handle }) => handle) };
+        const data = { objects: requests.map(({ handle }) => handle), atSetTime };
 
         if (changes) {
             data.changes = [changes];
@@ -340,7 +340,7 @@ module.exports = function objectsApi(self, context) {
      * @throws {Error} If Loader fails
      */
     self.load = function (json) {
-        return startLoad(json.objects, null, true).then((objects) => {
+        return startLoad(json.objects, null, { isNew: true }).then((objects) => {
             objects.forEach((object) => {
                 if (!object || !register(object)) { return; }
 
@@ -403,7 +403,7 @@ module.exports = function objectsApi(self, context) {
         // read before the load: a create puts its object in the registry on its own
         const shown = world.ObjectsById[json.id];
 
-        return startLoad([json], changes).then((objects) => {
+        return startLoad([json], changes, { atSetTime: timeSeriesReload === true }).then((objects) => {
             // an update in place keeps the instance, so what a renderer cached from it holds
             let rebuilt = false;
 

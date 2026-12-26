@@ -352,7 +352,18 @@ module.exports = {
     },
 
     // the time asked for before there was a series to hold it, once `incoming` objects bring one
-    adoptRequestedTime(K3D, incoming) {
+    adoptRequestedTime(K3D, incoming, changes = null) {
+        const bringsSeries = incoming.some((json, i) => {
+            const change = changes && changes[i];
+            const news = change && !change.visible ? change : json;
+
+            return Boolean(news) && Object.keys(news).some((property) => isTimeSeries(property, news[property]));
+        });
+
+        if (!bringsSeries) {
+            return;
+        }
+
         const { min, max } = getObjectsWithTimeSeriesAndMinMax(K3D, incoming);
         const requested = typeof (K3D.requestedTime) === 'number' ? K3D.requestedTime : K3D.parameters.time;
 
