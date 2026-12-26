@@ -7,7 +7,7 @@ from typing import List as TypingList
 
 import numpy as np
 
-from ..helpers import check_attribute_color_range
+from ..helpers import check_attribute_color_range, float_array
 from ..objects import Points
 from ..transform import process_transform_arguments
 from .common import default_colormap
@@ -141,7 +141,7 @@ def points(
         shader = "3d"
 
     attribute = (
-        np.array(attribute, np.float32) if type(attribute) is not dict else attribute
+        float_array(attribute) if type(attribute) is not dict else attribute
     )
     color_range = check_attribute_color_range(attribute, color_range)
 

@@ -8,7 +8,13 @@ from typing import List as TypingList
 import numpy as np
 
 from ..chunked import chunked_bounds, chunked_color_range, chunked_traits, has_bounds, is_chunked
-from ..helpers import check_attribute_color_range, check_unsigned_range, nested_volume, rgb_volume_channels
+from ..helpers import (
+    check_attribute_color_range,
+    check_unsigned_range,
+    float_array,
+    nested_volume,
+    rgb_volume_channels,
+)
 from ..objects import MIP, MarchingCubes, SparseVoxels, Volume, VolumeSlice, VoxelChunk, Voxels, VoxelsGroup
 from ..transform import process_transform_arguments
 from .common import _default_color, default_colormap, nice_colors
@@ -565,9 +571,8 @@ def voxels(
         3D array of `int` in range (0, 255), indexed as [z, y, x]. 0 means empty voxel, 1 and
         above refer to consecutive color_map entries.
     color_map : list, optional
-        A list of float quadruplets (attribute value, R, G, B), sorted by attribute value. The
-        first quadruplet should have value 0.0, the last 1.0; R, G, B are RGB color components in
-        the range 0.0 to 1.0. Default is None.
+        Flat list of packed RGB colors (0xff0000 is red, 0xff is blue): the one at index i is the
+        color of voxel value i + 1. Default is None, the colors of k3d.nice_colors.
     wireframe : bool, optional
         Whether mesh should display as wireframe. Default is False.
     outlines : bool, optional
@@ -662,9 +667,8 @@ def sparse_voxels(
     space_size : array_like
         Width, height and length of the voxel space, in voxels.
     color_map : list, optional
-        A list of float quadruplets (attribute value, R, G, B), sorted by attribute value. The
-        first quadruplet should have value 0.0, the last 1.0; R, G, B are RGB color components in
-        the range 0.0 to 1.0. Default is None.
+        Flat list of packed RGB colors (0xff0000 is red, 0xff is blue): the one at index i is the
+        color of voxel value i + 1. Default is None, the colors of k3d.nice_colors.
     wireframe : bool, optional
         Whether mesh should display as wireframe. Default is False.
     outlines : bool, optional
@@ -678,8 +682,8 @@ def sparse_voxels(
     metalness : float, optional
         Metalness of the material. Default is 0.0.
     bounds : array_like, optional
-        Bounding box [xmin, xmax, ymin, ymax, zmin, zmax] the object is scaled into; derived from
-        the data when omitted. Default is None.
+        Bounding box [xmin, xmax, ymin, ymax, zmin, zmax] the object is scaled into. Default is
+        None, the unit cube around the origin.
     name : str, optional
         A name of the object. Default is None.
     group : str, optional
@@ -765,9 +769,8 @@ def voxels_group(
         Ids of the VoxelChunk objects the group is assembled from. A snapshot and the headless
         browser take those objects from the list `plot.voxel_chunks`. Default is None.
     color_map : list, optional
-        A list of float quadruplets (attribute value, R, G, B), sorted by attribute value. The
-        first quadruplet should have value 0.0, the last 1.0; R, G, B are RGB color components in
-        the range 0.0 to 1.0. Default is None.
+        Flat list of packed RGB colors (0xff0000 is red, 0xff is blue): the one at index i is the
+        color of voxel value i + 1. Default is None, the colors of k3d.nice_colors.
     wireframe : bool, optional
         Whether mesh should display as wireframe. Default is False.
     outlines : bool, optional
@@ -952,7 +955,7 @@ def marching_cubes(
         color_map = default_colormap
 
     attribute = (
-        np.array(attribute, np.float32) if type(attribute) is not dict else attribute
+        float_array(attribute) if type(attribute) is not dict else attribute
     )
     color_range = check_attribute_color_range(attribute, color_range)
     chunked = _EMPTY_CHUNKED

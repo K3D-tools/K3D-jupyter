@@ -491,7 +491,7 @@ class Voxels(DrawableWithVoxelCallback):
 
             The color defined at index i is for voxel value (i+1), e.g.:
 
-           | color_map = [0xff, 0x00ff]
+           | color_map = [0x0000ff, 0xff0000]
            | voxels =
            | [
            | 0, # empty voxel

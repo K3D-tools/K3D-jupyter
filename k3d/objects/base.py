@@ -14,6 +14,7 @@ from ..helpers import (
     array_serialization_wrap,
     callback_serialization_wrap,
     check_attribute_color_range,
+    float_array,
     rgb_volume_channels,
     to_json,
     to_plain,
@@ -165,6 +166,10 @@ def volume_dtype(value, rgb=True):
     the wire and in VRAM, because typedArrayToThree maps Float16Array to THREE.HalfFloatType.
     """
     required = [np.float16, np.float32]
+
+    if isinstance(value, np.ma.MaskedArray):
+        value = value.filled(np.nan) if value.dtype.kind == "f" else float_array(value)
+
     value = np.asarray(value)
 
     if value.shape == (0,):
@@ -567,5 +572,9 @@ def clone_object(obj: TypingAny) -> TypingAny:
     # a colour nobody chose is not chosen by cloning
     if getattr(obj, "_automatic_colors", None):
         clone._follow_color_sources(obj._automatic_colors, obj._color_sources)
+
+    # plain attributes of the voxels, not traits
+    if isinstance(obj, DrawableWithVoxelCallback):
+        clone.click_callback, clone.hover_callback = obj.click_callback, obj.hover_callback
 
     return clone

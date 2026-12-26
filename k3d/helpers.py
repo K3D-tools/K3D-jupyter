@@ -61,9 +61,17 @@ def check_unsigned_range(value: np.ndarray, target: np.dtype) -> None:
         )
 
 
+def float_array(value: Any) -> np.ndarray:
+    """A float32 copy of `value`, NaN where a mask hides it: a mask does not reach the browser."""
+    if isinstance(value, np.ma.MaskedArray):
+        return value.astype(np.float32).filled(np.nan)
+
+    return np.array(value, np.float32)
+
+
 class Array(_TraitArray):
-    """Array trait that converts silently in two cases: float64 narrowed to the float32 the
-    GPU takes, and a dtype differing only in byte order (legacy VTK files are big-endian),
+    """Array trait that converts silently in three cases: masked floats become NaN, float64 is
+    narrowed to the float32 the GPU takes, and a dtype differing only in byte order (legacy VTK files are big-endian),
     which traittypes reports as 'float32 does not match float32' because it names dtypes
     without their order. Any other mismatch still warns.
     """
@@ -71,6 +79,13 @@ class Array(_TraitArray):
     def validate(self, obj, value):
         if isinstance(value, dict):
             raise TraitError("%s does not take a time series" % self.name)
+
+        if isinstance(value, np.ma.MaskedArray) and np.dtype(self.dtype or value.dtype).kind == "f":
+            value = float_array(value) if self.dtype is not None else value.filled(np.nan)
+
+        if isinstance(value, np.ndarray):
+            # a memmap or another subclass would be reported as a dtype that does not match
+            value = np.asarray(value)
 
         if self.dtype is not None and isinstance(value, np.ndarray):
             target = np.dtype(self.dtype)
@@ -973,6 +988,10 @@ def contour(data, bounds, values, clustering_factor=0):
 
     grid.point_data["values"] = data.flatten()
     mesh = grid.contour(values, grid.point_data["values"], method="flying_edges")
+
+    # a level outside the data has no surface, and nothing has no normals
+    if mesh.n_points == 0:
+        return mesh
 
     mesh.compute_normals(inplace=True)
 

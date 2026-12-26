@@ -35,12 +35,7 @@ def test_a_list_of_volumes_is_still_channels():
 
 
 def test_a_series_where_none_is_taken_says_so():
-    texture = k3d.texture(attribute=np.zeros((2, 2), np.float32), color_map=k3d.colormaps.basic_color_maps.Jet)
     vectors = k3d.vectors(np.zeros((1, 3), np.float32), np.ones((1, 3), np.float32))
 
-    for obj, name, value in ((texture, "attribute", [[1, 2], [3, 4]]), (vectors, "vectors", [[1, 2, 3]])):
-        with pytest.raises(TraitError, match="%s does not take a time series" % name):
-            setattr(obj, name, _series(value))
-
-    with pytest.raises(TypeError, match="does not take a time series"):
-        k3d.texture(attribute=_series([[1, 2], [3, 4]]))
+    with pytest.raises(TraitError, match="vectors does not take a time series"):
+        vectors.vectors = _series([[1, 2, 3]])

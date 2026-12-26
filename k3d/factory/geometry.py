@@ -7,7 +7,7 @@ from typing import List as TypingList
 
 import numpy as np
 
-from ..helpers import check_attribute_color_range, image_format, pack_colors
+from ..helpers import check_attribute_color_range, float_array, image_format, pack_colors
 from ..objects import STL, Line, Lines, Mesh, Surface
 from ..objects.base import has_data
 from ..transform import process_transform_arguments
@@ -131,7 +131,7 @@ def lines(
         np.array(color_map, np.float32) if type(color_map) is not dict else color_map
     )
     attribute = (
-        np.array(attribute, np.float32) if type(attribute) is not dict else attribute
+        float_array(attribute) if type(attribute) is not dict else attribute
     )
     color_range = check_attribute_color_range(attribute, color_range)
 
@@ -246,7 +246,7 @@ def line(
         np.array(color_map, np.float32) if type(color_map) is not dict else color_map
     )
     attribute = (
-        np.array(attribute, np.float32) if type(attribute) is not dict else attribute
+        float_array(attribute) if type(attribute) is not dict else attribute
     )
     color_range = check_attribute_color_range(attribute, color_range)
 
@@ -509,13 +509,13 @@ def mesh(
     )
     uvs = np.array(uvs, np.float32) if type(uvs) is not dict else uvs
     uvs2 = np.array(uvs2, np.float32) if type(uvs2) is not dict else uvs2
-    opacities = np.array(opacities, np.float32) if type(opacities) is not dict else opacities
+    opacities = float_array(opacities) if type(opacities) is not dict else opacities
     attribute = (
-        np.array(attribute, np.float32) if type(attribute) is not dict else attribute
+        float_array(attribute) if type(attribute) is not dict else attribute
     )
     normals = np.array(normals, np.float32) if type(normals) is not dict else normals
     triangles_attribute = (
-        np.array(triangles_attribute, np.float32)
+        float_array(triangles_attribute)
         if type(triangles_attribute) is not dict
         else triangles_attribute
     )
@@ -753,7 +753,7 @@ def surface(
         np.array(color_map, np.float32) if type(color_map) is not dict else color_map
     )
     attribute = (
-        np.array(attribute, np.float32) if type(attribute) is not dict else attribute
+        float_array(attribute) if type(attribute) is not dict else attribute
     )
     color_range = check_attribute_color_range(attribute, color_range)
 

@@ -247,7 +247,7 @@ def plot(
         Defines the intensity of damping. Default is 0 (disabled). Default is 0.0.
     camera_up_axis : str, optional
         Fixed up axis for camera. Legal values are: 'x' x axis, 'y' y axis, 'z' z axis, 'none'
-        Handling click_callback and hover_callback on some type of objects. Default is 'none'.
+        no fixed axis. Default is 'none'.
     fps : float, optional
         Fps of animation. Default is 25.0.
     minimum_fps : float, optional

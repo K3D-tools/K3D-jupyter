@@ -1,0 +1,125 @@
+"""Inputs at the edge of what Python takes: masks, subclasses of ndarray, empty and misnamed data."""
+import warnings
+
+import numpy as np
+import pytest
+
+import k3d
+
+FIELD = np.arange(64, dtype=np.float32).reshape(4, 4, 4)
+POINTS = np.arange(12, dtype=np.float32).reshape(4, 3)
+
+
+def masked(data, above):
+    hidden = np.ma.masked_greater(data, above)
+    hidden.data[hidden.mask] = 1e20
+
+    return hidden
+
+
+@pytest.mark.parametrize("make, trait", [
+    (lambda data: k3d.volume(data), "volume"),
+    (lambda data: k3d.volume_slice(data), "volume"),
+    (lambda data: k3d.surface(data[0]), "heights"),
+    (lambda data: k3d.points(POINTS, attribute=data[0, 0]), "attribute"),
+    (lambda data: k3d.texture(attribute=data[0]), "attribute"),
+], ids=["volume", "volume_slice", "surface", "points", "texture"])
+def test_a_masked_value_is_sent_as_nan(make, trait):
+    data = masked(FIELD.copy(), 1)
+    value = np.asarray(getattr(make(data), trait))
+
+    assert np.isnan(value).any()
+    assert np.nanmax(value) == 1
+
+
+def test_a_subclass_of_ndarray_does_not_warn(tmp_path):
+    class Tagged(np.ndarray):
+        pass
+
+    stored = np.memmap(tmp_path / "points", np.float32, "w+", shape=(4, 3))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        k3d.points(stored)
+        k3d.points(POINTS.view(Tagged))
+
+
+@pytest.mark.parametrize("make", [
+    lambda: k3d.voxels(np.ones((2, 2, 2), np.uint8)),
+    lambda: k3d.sparse_voxels([[0, 0, 0, 1]], [2, 2, 2]),
+    lambda: k3d.mesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]]),
+], ids=["voxels", "sparse_voxels", "mesh"])
+def test_a_clone_keeps_the_callbacks(make):
+    obj = make()
+    obj.click_callback, obj.hover_callback = print, repr
+    copy = obj.clone()
+
+    assert (copy.click_callback, copy.hover_callback) == (print, repr)
+
+
+FETCHES = {"screenshot": "yield_screenshots", "snapshot": "yield_snapshots", "gltf": "yield_gltfs"}
+
+
+@pytest.mark.parametrize("trait", list(FETCHES))
+def test_a_generator_may_end_before_its_first_yield(trait):
+    plot = k3d.plot()
+
+    @getattr(plot, FETCHES[trait])
+    def nothing():
+        return
+        yield
+
+    nothing()
+    setattr(plot, trait, "QUJD")
+
+
+@pytest.mark.parametrize("trait", list(FETCHES))
+def test_a_generator_that_raises_lets_the_plot_go(trait):
+    plot = k3d.plot()
+    received = []
+
+    def broken():
+        received.append((yield))
+        raise RuntimeError("mine")
+
+    getattr(plot, FETCHES[trait])(broken)()
+
+    with pytest.raises(RuntimeError, match="mine"):
+        setattr(plot, trait, "QUJD")
+
+    setattr(plot, trait, "REVG")
+    assert len(received) == 1
+    assert getattr(plot, "_screenshot_encoding", ("png", None)) == ("png", None)
+
+
+def test_a_tick_older_than_the_time_set_here_is_let_go():
+    plot = k3d.plot()
+    before = plot._time_rev
+    plot.time = 5.0
+    plot.set_state({"time": 1.5, "_tick": [before, 1.5]})
+    assert plot.time == 5.0
+
+    plot.set_state({"time": 6.5, "_tick": [plot._time_rev, 6.5]})
+    assert plot.time == 6.5
+
+    now = plot._time_rev
+    plot.time = 7.0
+    plot.time = 6.5
+    assert plot._time_rev == now + 2
+
+
+def test_contour_outside_the_data_is_empty():
+    pytest.importorskip("pyvista")
+
+    assert k3d.helpers.contour(FIELD, [-1, 1] * 3, [999]).n_points == 0
+
+
+def test_poly_data_empty_and_misnamed():
+    vtk = pytest.importorskip("vtk")
+
+    assert k3d.vtk_poly_data(vtk.vtkPolyData()).vertices.shape == (0, 3)
+
+    sphere = vtk.vtkSphereSource()
+    sphere.Update()
+    with pytest.raises(ValueError, match="no point array 'normal' in the poly data; it has .'Normals'"):
+        k3d.vtk_poly_data(sphere.GetOutput(), color_attribute=("normal", 0, 1))
