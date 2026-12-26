@@ -71,9 +71,9 @@ const object = K3DInstance.getObjectById(arguments[0]);
 const captured = [];
 const listener = K3DInstance.on(K3DInstance.events.OBJECT_CHANGE, (change) => captured.push(change));
 
+object.transformControls.dispatchEvent({type: 'dragging-changed', value: true});
 object.position.x += 1;
 object.updateMatrixWorld();
-object.transformControls.dispatchEvent({type: 'dragging-changed', value: true});
 object.transformControls.dispatchEvent({type: 'dragging-changed', value: false});
 K3DInstance.off(K3DInstance.events.OBJECT_CHANGE, listener);
 
