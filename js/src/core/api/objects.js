@@ -433,6 +433,9 @@ module.exports = function objectsApi(self, context) {
      */
     self.reload = function (json, changes, timeSeriesReload) {
         if (json.visible === false) {
+            // the edits it overtakes no longer report to the panel
+            const overtaken = withPendingChanges(json, changes);
+
             try {
                 removeObjectFromScene(json.id);
             } catch (e) {
@@ -449,7 +452,7 @@ module.exports = function objectsApi(self, context) {
             // the render has to follow the removal: it is the last frame drawn, so rendering
             // first leaves the object on screen until something else triggers a new one
             if (timeSeriesReload !== true) {
-                objectsGUIProvider.update(self, json, GUI.objects, changes);
+                objectsGUIProvider.update(self, json, GUI.objects, overtaken);
 
                 return refreshAfterEdit(changes).then(() => true);
             }

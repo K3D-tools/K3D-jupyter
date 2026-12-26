@@ -2,6 +2,7 @@ const objectsGUIprovider = require('../../../core/lib/objectsGUIprovider');
 const {
     createMasks, currentSlices, moveSlice, moveLevels,
 } = require('./sliceView');
+const { sectioned } = require('../../../core/lib/helpers/sections');
 
 module.exports = function (THREE) {
     THREE.VolumeSidesControls = function (object, domElement, K3D) {
@@ -151,7 +152,9 @@ module.exports = function (THREE) {
                     obj.originalVisible = obj.visible;
 
                     if (scene < 3) {
-                        if (id !== json.id && (!jsons[id].slice_planes || jsons[id].slice_planes.length === 0)) {
+                        const planes = sectioned(K3D, jsons[id]).slice_planes;
+
+                        if (id !== json.id && (!planes || planes.length === 0)) {
                             obj.visible = false;
                         }
                     }
@@ -162,18 +165,6 @@ module.exports = function (THREE) {
                         }
                     }
                 }
-            });
-
-            K3D.parameters.sliceViewerMaskObjectIds.forEach((objId) => {
-                const jsonMask = K3D.getWorld().ObjectsListJson[objId];
-
-                // the id may name an object that was removed, or one that has not loaded yet
-                if (!jsonMask) {
-                    return;
-                }
-
-                jsonMask.originalSlicePlanes = jsonMask.slice_planes;
-                jsonMask.originalOpacity = jsonMask.opacity;
             });
 
             const slices = currentSlices(json, K3D);
@@ -230,15 +221,14 @@ module.exports = function (THREE) {
             });
 
             K3D.parameters.sliceViewerMaskObjectIds.forEach((objId) => {
-                const jsonMask = K3D.getWorld().ObjectsListJson[objId];
+                const listed = K3D.getWorld().ObjectsListJson[objId];
 
-                if (!jsonMask || typeof (jsonMask.originalSlicePlanes) === 'undefined') {
+                // the id may name an object that was removed, or one that has not loaded yet
+                if (!listed || typeof (listed.slice_planes) === 'undefined') {
                     return;
                 }
 
-                jsonMask.slice_planes = jsonMask.originalSlicePlanes;
-                jsonMask.opacity = jsonMask.originalOpacity;
-
+                const jsonMask = sectioned(K3D, listed);
                 const obj = K3D.getObjectById(objId);
 
                 if (obj) {
@@ -248,9 +238,6 @@ module.exports = function (THREE) {
                         opacity: jsonMask.opacity,
                     }, obj, K3D);
                 }
-
-                delete jsonMask.originalSlicePlanes;
-                delete jsonMask.originalOpacity;
             });
 
             if (scene === 2) {
@@ -449,11 +436,13 @@ module.exports = function (THREE) {
 
             K3D.parameters.sliceViewerMaskObjectIds.forEach((objId) => {
                 const o = K3D.getObjectById(objId);
-                const jsonConfig = K3D.getWorld().ObjectsListJson[objId];
+                const listed = K3D.getWorld().ObjectsListJson[objId];
 
-                if (!jsonConfig) {
+                if (!listed || typeof (listed.slice_planes) === 'undefined') {
                     return;
                 }
+
+                const jsonConfig = sectioned(K3D, listed);
 
                 // not sectioned yet when the id came a moment ago
                 const slicePlane = jsonConfig.slice_planes[index];

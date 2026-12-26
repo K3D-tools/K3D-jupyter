@@ -4,6 +4,36 @@ const Labels = require('../helpers/Labels');
 
 const { areAllChangesResolve } = Fn;
 
+// the labels of a plot, laid out one after another: in the order they were added, not rebuilt
+const drawings = new WeakMap();
+
+function drawInOrder(K3D, object, draw) {
+    if (!drawings.has(K3D)) {
+        const labels = new Map();
+        const place = ([{ k3dOrder }]) => k3dOrder || Number.MAX_SAFE_INTEGER;
+
+        drawings.set(K3D, {
+            labels,
+            listener: K3D.on(K3D.events.BEFORE_RENDER, () => {
+                Array.from(labels).sort((a, b) => place(a) - place(b)).forEach(([, drawLabel]) => drawLabel());
+            }),
+        });
+    }
+
+    const { labels, listener } = drawings.get(K3D);
+
+    labels.set(object, draw);
+
+    return () => {
+        labels.delete(object);
+
+        if (labels.size === 0) {
+            K3D.off(K3D.events.BEFORE_RENDER, listener);
+            drawings.delete(K3D);
+        }
+    };
+}
+
 /**
  * Loader strategy to handle Label object
  * @method DOM
@@ -220,13 +250,13 @@ module.exports = {
             object.geometry.attributes.position.needsUpdate = true;
         }
 
-        const listenersId = K3D.on(K3D.events.BEFORE_RENDER, render);
+        const stopDrawing = drawInOrder(K3D, object, render);
         object.domElements = domElements;
 
         object.onRemove = function () {
             K3D.labels = K3D.labels.filter((value) => !domElements.includes(value.domElement));
             Labels.removeElements(domElements);
-            K3D.off(K3D.events.BEFORE_RENDER, listenersId);
+            stopDrawing();
         };
 
         render();

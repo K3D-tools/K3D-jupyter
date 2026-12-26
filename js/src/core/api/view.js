@@ -113,6 +113,11 @@ module.exports = function viewApi(self, context) {
         self.getWorld().changeControls();
         self.getWorld().setCameraToFitScene(true);
 
+        // the trackball of its quadrant is not told of the fit
+        if (mode === cameraModes.volumeSides) {
+            dispatch(self.events.CAMERA_CHANGE, self.getWorld().controls.getCameraArray());
+        }
+
         dispatch(self.events.CAMERA_MODE_CHANGE, mode);
         self.render();
 

@@ -2,6 +2,7 @@ const validateAndPrepareObject = require('./helpers/objectValidator');
 const _ = require('../../lodash');
 const timeSeries = require('./timeSeries');
 const { error } = require('./Error');
+const { sectioned, sectionedChanges } = require('./helpers/sections');
 
 /**
  * @method K3D.Loader
@@ -39,22 +40,23 @@ function loader(K3D, data) {
                 K3D.parameters.timeInterpolation,
             );
             const requested = data.changes && data.changes[i];
-            const changes = requested ? timeSeries.resolveChanges(requested, interpolated.json)
-                : interpolated.changes;
+            const changes = sectionedChanges(K3D, json, requested
+                ? timeSeries.resolveChanges(requested, interpolated.json) : interpolated.changes);
+            const config = sectioned(K3D, interpolated.json);
 
             if (objectProvider.update && !_.isEmpty(changes)) {
                 const obj = K3D.getObjectById(interpolated.json.id);
 
                 if (typeof (obj) !== 'undefined' && !(data.replaced && data.replaced.has(json.id))) {
                     // update() works on the values of this moment; the stored json keeps the series
-                    const updated = objectProvider.update(interpolated.json, changes, obj, K3D);
+                    const updated = objectProvider.update(config, changes, obj, K3D);
 
                     K3DObjectPromise = updated && updated.then((result) => ({ ...result, json }));
                 }
             }
 
             if (!K3DObjectPromise) {
-                Object.assign(interpolated.json, changes);
+                Object.assign(config, changes);
 
                 if (data.created) {
                     data.created.add(json.id);
@@ -64,10 +66,10 @@ function loader(K3D, data) {
 
                 // in a promise: a create() that throws loses its own object, not the whole load
                 K3DObjectPromise = new Promise((resolve) => {
-                    resolve(provider.create(interpolated.json, K3D));
+                    resolve(provider.create(config, K3D));
                 })
                     .then((K3DObject) => {
-                        K3DObject.visible = interpolated.json.visible;
+                        K3DObject.visible = config.visible;
 
                         const objectNumber = K3D.addOrUpdateObject(json, K3DObject);
 

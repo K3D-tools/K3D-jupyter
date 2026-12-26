@@ -20,6 +20,10 @@ def triangle(**kwargs):
                     side="double", **kwargs)
 
 
+def is_cut(bridge, obj, name="view"):
+    return bridge.js("return plot(arguments[0]).getWorld().sections.has(arguments[1])", name, obj.id)
+
+
 def drag(bridge, start, end, steps=6):
     left, top = bridge.js("var r = views.view.el.getBoundingClientRect(); return [r.left, r.top]")
 
@@ -51,7 +55,8 @@ def test_a_mask_of_the_slice_viewer_comes_back_as_it_was(bridge, mode, released)
     bridge.pump()
     cut.slice_z = 6
     bridge.image()
-    assert bridge.json(mesh, "slice_planes")
+    assert is_cut(bridge, mesh)
+    assert bridge.json(mesh, "slice_planes") == []
     cut.slice_z = 5
     bridge.image()
 
@@ -77,7 +82,8 @@ def test_a_mask_edited_in_the_slice_viewer_keeps_the_edit(bridge, mode):
     plot.slice_viewer_mask_object_ids = [mesh.id]
     plot.camera_mode = mode
     bridge.show(plot)
-    assert bridge.json(mesh, "slice_planes")
+    assert is_cut(bridge, mesh)
+    assert bridge.json(mesh, "slice_planes") == []
 
     mesh.opacity = 0.5
     bridge.pump()
@@ -154,3 +160,32 @@ def test_camera_speeds_reach_the_volume_sides(bridge):
         bridge.hide("view")
 
     np.testing.assert_array_equal(turned[1], turned[0])
+
+
+@VIEWERS
+def test_a_mask_is_whole_in_another_plot_and_in_a_snapshot(bridge, mode):
+    mesh = triangle(color=0xFF0000)
+    cut = k3d.volume_slice(VOLUME, slice_x=5, slice_y=5, slice_z=5, **SLICE)
+    plot = bridge.plot(cut, mesh, slice_viewer_object_id=cut.id)
+    other = bridge.plot(mesh)
+    plot.slice_viewer_mask_object_ids = [mesh.id]
+    plot.camera_mode = mode
+    bridge.show(plot)
+    bridge.show(other, "other")
+
+    # one edit in place and one that rebuilds
+    mesh.color = 0x00FF00
+    mesh.wireframe = False
+    mesh.indices = np.array([[0, 2, 1]], np.uint32)
+    fresh = bridge.plot(triangle(color=0x00FF00))
+    bridge.show(fresh, "fresh")
+    expected = bridge.image("fresh")
+
+    assert np.abs(bridge.image("other") - expected).max() < 10
+    assert is_cut(bridge, mesh)
+
+    saved = bridge.js("let s = ''; plot('view').getSnapshot(1).forEach((b) => { s += String.fromCharCode(b); });"
+                      "return plot('fresh').setSnapshot(btoa(s))"
+                      ".then(() => Object.values(plot('fresh').getWorld().ObjectsListJson)"
+                      ".filter((o) => o.type === 'Mesh').map((o) => [o.opacity, o.slice_planes.length]))")
+    assert saved == [[1, 0]]

@@ -56,6 +56,7 @@ function K3D(provider, targetDOMNode, parameters) {
         ObjectsListJson: {},
         ObjectsById: {},
         chunkList: {},
+        sections: new Map(),
         targetDOMNode,
         overlayDOMNode: null,
     };

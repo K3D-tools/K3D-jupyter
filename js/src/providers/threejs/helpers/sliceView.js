@@ -1,9 +1,6 @@
 // What the slice viewer and the volume sides share: the masks, the levels and the slice of the moment.
 const { interpolateTimeSeries } = require('../../../core/lib/timeSeries');
 
-// by the json, which every view of a widget shares: what the user set, and what a viewer put there
-const masked = new WeakMap();
-
 /**
  * The objects of slice_viewer_mask_object_ids, sectioned by the slices while a viewer shows them.
  */
@@ -22,28 +19,11 @@ function createMasks(K3D) {
                     return;
                 }
 
-                const held = masked.get(json) || { original: {}, shown: {} };
-                const changes = { slice_planes: planes };
-
-                if (json.opacity === 1.0) {
-                    changes.opacity = 0.95;
-                }
-
-                Object.keys(changes).forEach((key) => {
-                    // set by the user since the last cut: the value to come back to
-                    if (json[key] !== held.shown[key]) {
-                        held.original[key] = json[key];
-                    }
-
-                    held.shown[key] = changes[key];
-                    json[key] = changes[key];
-                });
-
-                masked.set(json, held);
-                cutHere.add(json);
+                K3D.getWorld().sections.set(json.id, planes);
+                cutHere.add(json.id);
 
                 if (json.visible) {
-                    K3D.reload(json, changes, true);
+                    K3D.reload(json, { slice_planes: planes, opacity: json.opacity }, true);
                 }
             });
         },
@@ -52,23 +32,17 @@ function createMasks(K3D) {
          * Gives the objects back as the user set them, but for the ids in `keep`.
          */
         release(keep = []) {
-            cutHere.forEach((json) => {
-                if (keep.includes(json.id)) {
+            cutHere.forEach((id) => {
+                if (keep.includes(id)) {
                     return;
                 }
 
-                const { original, shown } = masked.get(json) || { original: {}, shown: {} };
+                const json = K3D.getWorld().ObjectsListJson[id];
 
-                Object.keys(original).forEach((key) => {
-                    if (json[key] === shown[key]) {
-                        json[key] = original[key];
-                    }
-                });
+                K3D.getWorld().sections.delete(id);
+                cutHere.delete(id);
 
-                masked.delete(json);
-                cutHere.delete(json);
-
-                if (!K3D.disabling && json.visible && K3D.getWorld().ObjectsListJson[json.id] === json) {
+                if (!K3D.disabling && json && json.visible) {
                     K3D.reload(json, { opacity: json.opacity, slice_planes: json.slice_planes }, true)
                         .then(() => K3D.render());
                 }

@@ -18,9 +18,9 @@ function getSceneBoundingBox(K3D) {
             return;
         }
 
-        k3dObject.traverse((object) => {
+        // what is hidden may be so by its parent
+        k3dObject.traverseVisible((object) => {
             if (object && typeof (object.position.z) !== 'undefined'
-                && object.visible
                 && (object.geometry || object.boundingBox)) {
                 if (object.geometry && object.geometry.boundingBox) {
                     objectBoundingBox = object.geometry.boundingBox.clone();
