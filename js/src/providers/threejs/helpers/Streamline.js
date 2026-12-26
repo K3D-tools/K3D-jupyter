@@ -171,20 +171,21 @@ module.exports = function (points, attributes, radius, radialSegments, color, ve
             vec2 = new THREE.Vector3().crossVectors(lastTangent, tangent);
             r = vec2.length();
 
+            // a sharp turn keeps a ring on both sides, one back the way it came both at the point
+            if (r > 0.3 || lastTangent.dot(tangent) < 0) {
+                offset = r > 0.3 ? Math.min(radius, P2.clone().sub(P1).length() / 5.0) : 0.0;
+                originalP1 = P1.clone();
+                originalP2 = P2.clone();
+
+                P1.sub(lastTangent.clone().multiplyScalar(offset));
+                P2.copy(originalP1).add(lastTangent.clone().multiplyScalar(offset));
+                makeRing(P1, P2, i);
+
+                P1.copy(originalP1).add(tangent.clone().multiplyScalar(offset));
+                P2.copy(originalP2);
+            }
+
             if (r > Number.EPSILON) {
-                if (r > 0.3) {
-                    offset = Math.min(radius, P2.clone().sub(P1).length() / 5.0);
-                    originalP1 = P1.clone();
-                    originalP2 = P2.clone();
-
-                    P1.sub(lastTangent.clone().multiplyScalar(offset));
-                    P2.copy(originalP1).add(lastTangent.clone().multiplyScalar(offset));
-                    makeRing(P1, P2, i);
-
-                    P1.copy(originalP1).add(tangent.clone().multiplyScalar(offset));
-                    P2.copy(originalP2);
-                }
-
                 vec2 = vec2.divideScalar(r);
 
                 theta = Math.acos(THREE.MathUtils.clamp(lastTangent.clone().dot(tangent), -1, 1));

@@ -58,6 +58,7 @@ module.exports = {
                 roughness: config.roughness,
                 metalness: config.metalness,
                 vertexColors: true,
+                flatShading: config.flat_shading,
                 wireframe: config.wireframe,
             });
         }
@@ -69,6 +70,8 @@ module.exports = {
         }
 
         if (config.flat_shading === false) {
+            // the normals of the file are its facets', and would keep every corner apart
+            geometry.deleteAttribute('normal');
             geometry = BufferGeometryUtils.mergeVertices(geometry);
             geometry.computeVertexNormals();
         }
@@ -87,7 +90,10 @@ module.exports = {
 
         if (typeof (changes.color) !== 'undefined' && !changes.color.timeSeries
             && obj.material && obj.material.color) {
-            obj.material.color.set(changes.color);
+            // the colours of the file stand on their own, as in create()
+            if (!obj.material.vertexColors) {
+                obj.material.color.set(changes.color);
+            }
 
             resolvedChanges.color = null;
         }

@@ -8,7 +8,7 @@ const { TSL } = THREE;
 const {
     Fn, If, Loop, Break, Continue, vec2, vec3, vec4, float, int, uniform, uniformArray, texture,
     texture3D, select, max, min, dot, cross, normalize, length, clamp, mix, pow, floor, ceil, mod,
-    screenUV, screenCoordinate, screenSize, positionWorld, cameraPosition, modelViewMatrix,
+    screenUV, screenCoordinate, screenSize, modelViewMatrix,
     cameraProjectionMatrix, cameraViewMatrix, varying,
 } = TSL;
 
@@ -75,10 +75,11 @@ function createVolumePeelNodes() {
 }
 
 // p rotated about t by the quaternion q
-function rotateVertexPosition(pos, t, q) {
+// a point of the world in marching space: the box without its rotation, centred at zero
+function toMarchingSpace(pos, t, q) {
     const p = pos.sub(t);
 
-    return p.add(cross(cross(p, q.xyz).add(p.mul(q.w)), q.xyz).mul(2.0)).add(t);
+    return p.add(cross(cross(p, q.xyz).add(p.mul(q.w)), q.xyz).mul(2.0));
 }
 
 // the slab test of the GLSL, with the corner picked by the sign of the inverse direction
@@ -295,6 +296,13 @@ function volumeNormal(u, px, pos, opts) {
     ).toVar();
     const normal = vec3(0.0).toVar();
 
+    // against the window, or data in small units would count as flat; an RGB volume has none
+    if (!opts.rgb) {
+        const range = TSL.abs(u.high.sub(u.low));
+
+        gradient.divAssign(select(range.greaterThan(0.0), range, float(1.0)));
+    }
+
     If(dot(gradient, gradient).greaterThanEqual(1e-20), () => {
         normal.assign(normalize(gradient));
     });
@@ -326,7 +334,7 @@ function peelT(peel, depthNode, u, origin, dir, noHitT) {
             );
             const view = peel.invProjection.mul(ndc).toVar();
             const worldPos = peel.invView.mul(view.div(view.w));
-            const p = rotateVertexPosition(worldPos.xyz, u.translation, u.rotation);
+            const p = toMarchingSpace(worldPos.xyz, u.translation, u.rotation);
 
             result.assign(dot(p.sub(origin), dir));
         });
@@ -337,11 +345,24 @@ function peelT(peel, depthNode, u, origin, dir, noHitT) {
 
 // the ray every fragment of the back faces starts: camera and fragment in marching space
 function rayOf(u) {
-    const transformedWorld = varying(rotateVertexPosition(positionWorld, u.translation, u.rotation));
-    const origin = rotateVertexPosition(cameraPosition, u.translation, u.rotation).toVar();
-    const direction = normalize(transformedWorld.sub(origin)).toVar();
-    const aabbMin = vec3(-0.5).mul(u.scale).add(u.translation);
-    const aabbMax = vec3(0.5).mul(u.scale).add(u.translation);
+    const inverse = new THREE.Quaternion();
+    const boxMatrix = new THREE.Matrix4();
+    const eye = new THREE.Vector3();
+    const toBox = () => inverse.copy(u.quaternion).conjugate();
+    // worked out here in doubles: far from the origin the shader has no digits left for a difference
+    const matrix = uniform(boxMatrix).onObjectUpdate(({ object }) => {
+        const t = u.translation.value;
+
+        return boxMatrix.makeRotationFromQuaternion(toBox())
+            .multiply(new THREE.Matrix4().makeTranslation(-t.x, -t.y, -t.z))
+            .multiply(object.matrixWorld);
+    });
+    const origin = uniform(eye).onObjectUpdate(({ camera }) => eye.setFromMatrixPosition(camera.matrixWorld)
+        .sub(u.translation.value).applyQuaternion(toBox()));
+    const position = varying(matrix.mul(vec4(TSL.positionGeometry, 1.0)).xyz);
+    const direction = normalize(position.sub(origin)).toVar();
+    const aabbMin = vec3(-0.5).mul(u.scale);
+    const aabbMax = vec3(0.5).mul(u.scale);
 
     return { origin, direction, ...intersectBox(origin, direction, aabbMin, aabbMax) };
 }
@@ -443,7 +464,7 @@ function fragCoordGL() {
 // world, the kit's and the plot's own in view space
 function lightSpaces(u, direction) {
     const unrotate = vec4(u.rotation.xyz.negate(), u.rotation.w);
-    const world = rotateVertexPosition(direction, vec3(0.0), unrotate).toVar();
+    const world = toMarchingSpace(direction, vec3(0.0), unrotate).toVar();
 
     return { world, view: cameraViewMatrix.mul(vec4(world, 0.0)).xyz.toVar() };
 }
@@ -484,9 +505,9 @@ function createVolumeMarch(K3D, u, clip, opts) {
         const tBox = max(0.0, ray.tmin).toVar();
         // the sampling grid is anchored to the whole box, never to the segment - every
         // segmentation samples identical positions, so layer joints cannot seam
-        const gridStart = ray.origin.add(ray.direction.mul(tBox)).sub(u.translation).div(u.scale).add(0.5)
+        const gridStart = ray.origin.add(ray.direction.mul(tBox)).div(u.scale).add(0.5)
             .toVar();
-        const gridSpan = ray.origin.add(ray.direction.mul(ray.tmax)).sub(u.translation).div(u.scale)
+        const gridSpan = ray.origin.add(ray.direction.mul(ray.tmax)).div(u.scale)
             .add(0.5)
             .sub(gridStart)
             .toVar();
@@ -906,10 +927,9 @@ function createLightMapMaterial(u, clip, opts) {
         });
 
         const reducedSamples = u.samples.div(2.0);
-        const aabbMin = vec3(-0.5).mul(u.scale).add(u.translation);
-        const aabbMax = vec3(0.5).mul(u.scale).add(u.translation);
-        const world = local.sub(0.5).mul(u.scale).add(u.translation);
-        const box = intersectBox(world, lightDirection.negate(), aabbMin, aabbMax);
+        const aabbMin = vec3(-0.5).mul(u.scale);
+        const aabbMax = vec3(0.5).mul(u.scale);
+        const box = intersectBox(local.sub(0.5).mul(u.scale), lightDirection.negate(), aabbMin, aabbMax);
         const backoff = length(u.scale.div(u.volumeMapSize)).toVar();
         const dist = select(box.tmin.greaterThanEqual(box.tmax), float(0.0), TSL.abs(box.tmax)).add(backoff).toVar();
 

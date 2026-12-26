@@ -711,6 +711,12 @@ def sparse_voxels(
             and all(d > 0 for d in space_size)
     )
 
+    coords = np.asarray(sparse_voxels)
+
+    if coords.ndim == 2 and coords.shape[1] == 4 and (coords[:, :3] >= np.asarray(space_size)).any():
+        warnings.warn("sparse_voxels reach outside space_size %s: they are drawn elsewhere"
+                      % (tuple(int(d) for d in space_size),), stacklevel=2)
+
     # a named parameter never reaches **kwargs, which is the only thing
     # process_transform_arguments reads - so bounds was accepted and dropped
     if bounds is not None:
@@ -809,12 +815,16 @@ def voxels_group(
     if color_map is None:
         color_map = nice_colors
 
-    for g in voxels_group:
-        g["coord"] = np.array(g["coord"])
-        g["voxels"] = np.array(g["voxels"])
-
-        if "multiple" not in g:
-            g["multiple"] = 1
+    # copies: the dicts are the caller's; bool has no array type in the browser
+    voxels_group = [
+        {
+            "multiple": 1,
+            **g,
+            "coord": np.array(g["coord"]),
+            "voxels": np.array(g["voxels"], np.uint8 if np.asarray(g["voxels"]).dtype == bool else None),
+        }
+        for g in voxels_group
+    ]
 
     return process_transform_arguments(
         VoxelsGroup(

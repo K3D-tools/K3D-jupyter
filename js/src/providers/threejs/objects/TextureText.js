@@ -11,7 +11,7 @@ const { areAllChangesResolve, closestPowOfTwo, commonUpdate } = Fn;
  * @return {Object} 3D object ready to render
  */
 module.exports = {
-    create(config) {
+    create(config, K3D) {
         config.visible = typeof (config.visible) !== 'undefined' ? config.visible : true;
         config.color = typeof (config.color) !== 'undefined' ? config.color : 0xFFFFFF;
         config.font_size = typeof (config.font_size) !== 'undefined' ? config.font_size : 68;
@@ -22,9 +22,8 @@ module.exports = {
 
         // Setup font
         const fontFace = config.font_face || 'Courier New';
-        const fontSize = config.font_size;
         const fontWeight = config.font_weight;
-        const fontSpec = `${fontWeight} ${fontSize}px ${fontFace}`;
+        const { maxTextureSize } = K3D.gpuInfo || {};
         const object = new THREE.Group();
         let i;
 
@@ -32,26 +31,34 @@ module.exports = {
             // Helper canvas
             const canvas = document.createElement('canvas');
             const context = canvas.getContext('2d');
-            context.font = fontSpec;
-
+            let fontSize = config.font_size;
             let text = Array.isArray(config.text) ? config.text[i] : config.text;
             text = text.split('\n');
-            const isMultiline = text.length > 1;
+            context.font = `${fontWeight} ${fontSize}px ${fontFace}`;
 
-            const longestLineWidth = getLongestLineWidth(text, context);
+            let longestLineWidth = getLongestLineWidth(text, context);
+            const lines = text.length > 1 ? fontSize * text.length : 0;
 
             // a text with nothing in it still needs a texture
-            canvas.width = closestPowOfTwo(Math.max(longestLineWidth, 1));
-            canvas.height = ~~canvas.width;
+            canvas.width = closestPowOfTwo(Math.max(longestLineWidth, lines, 1));
 
-            context.font = fontSpec;
+            // larger than a texture may be, it is drawn as large as fits
+            if (canvas.width > maxTextureSize) {
+                fontSize *= maxTextureSize / canvas.width;
+                longestLineWidth *= maxTextureSize / canvas.width;
+                canvas.width = maxTextureSize;
+            }
+
+            canvas.height = canvas.width;
+
+            context.font = `${fontWeight} ${fontSize}px ${fontFace}`;
             context.textBaseline = 'top';
             context.fillStyle = colorToHex(color);
             context.lineWidth = 5;
 
             text.forEach((line, index) => {
                 const x = (canvas.width - longestLineWidth) / 2;
-                const y = canvas.height / 2 - (isMultiline ? fontSize : fontSize / 2) + (fontSize * index);
+                const y = (canvas.height - fontSize * text.length) / 2 + fontSize * index;
 
                 context.strokeText(line, x, y);
                 context.fillText(line, x, y);

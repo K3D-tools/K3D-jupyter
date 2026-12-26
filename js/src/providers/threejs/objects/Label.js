@@ -273,7 +273,9 @@ function toScreenPosition(obj, index, camera, viewport) {
     vector.fromArray(obj.positions, index * 6);
     vector.applyMatrix4(obj.matrixWorld);
 
-    if (camera.frustum && !camera.frustum.containsPoint(vector)) {
+    // a position that is not a number is nowhere, as in the rest of the scene
+    if (!Number.isFinite(vector.x + vector.y + vector.z)
+        || (camera.frustum && !camera.frustum.containsPoint(vector))) {
         return {
             x: -10000,
             y: -10000,

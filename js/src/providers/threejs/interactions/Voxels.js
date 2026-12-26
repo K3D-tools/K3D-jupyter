@@ -72,9 +72,9 @@ function paint(object, coordinate, value) {
 module.exports = function (object, mesh, rollOverMesh, K3D) {
     function getVoxelCoordinate(intersect, outside) {
         const matrix = (new THREE.Matrix4()).copy(mesh.matrixWorld).invert();
-        const normalMatrix = new THREE.Matrix3().getNormalMatrix(matrix);
         const point = intersect.point.clone().applyMatrix4(matrix);
-        const normal = intersect.face.normal.clone().applyMatrix3(normalMatrix).normalize();
+        // of the geometry, as the point is now
+        const normal = intersect.face.normal.clone();
         const dir = outside ? 0.5 : -0.5;
 
         point.add(

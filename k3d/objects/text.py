@@ -1,7 +1,7 @@
 """Text objects for K3D."""
 
 import numpy as np
-from traitlets import Bool, Unicode
+from traitlets import Bool, Enum, Unicode
 
 from ..helpers import (
     Array,
@@ -145,7 +145,7 @@ class Label(Drawable):
     """
 
     type = Unicode(read_only=True).tag(sync=True)
-    mode = Unicode().tag(sync=True)
+    mode = Enum(["dynamic", "local", "side"], default_value="dynamic").tag(sync=True)
     text = TimeSeries(SingleOrList(Unicode())).tag(sync=True)
     is_html = Bool(False).tag(sync=True)
     position = TimeSeries(Array(dtype=np.float32)).tag(
