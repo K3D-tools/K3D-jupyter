@@ -46,7 +46,8 @@ function K3D(provider, targetDOMNode, parameters) {
         fpsMeter: null,
         guiContainer: null,
         listeners: {},
-        listenersIndex: 0,
+        // ids of what the constructor registers: part of the instance, never handed over
+        internalListeners: new Set(),
         removeFullscreenListener: null,
     };
     const currentWindow = targetDOMNode.ownerDocument.defaultView
@@ -216,7 +217,7 @@ function K3D(provider, targetDOMNode, parameters) {
     toolsApi(self, context);
     snapshotApi(self, context);
 
-    const { initializeGUI, removeObjectFromScene } = context;
+    const { initializeGUI, destroyGUI, removeObjectFromScene } = context;
 
     this.dispatch = dispatch;
 
@@ -255,10 +256,10 @@ function K3D(provider, targetDOMNode, parameters) {
         // before the GUI goes away, since stopAutoPlay relabels its button.
         self.stopAutoPlay();
 
+        // self: after a detach the caller holds a copy, and the parts of the instance read self
+        self.disabling = true;
         this.disabling = true;
-        if (this.gui) {
-            this.gui.destroy();
-        }
+        destroyGUI();
 
         Object.keys(world.ObjectsListJson).forEach((K3DIdentifier) => {
             removeObjectFromScene(K3DIdentifier);
@@ -275,15 +276,10 @@ function K3D(provider, targetDOMNode, parameters) {
             shared.fpsMeter = null;
         }
 
-        if (shared.removeFullscreenListener) {
-            shared.removeFullscreenListener();
-            shared.removeFullscreenListener = null;
-        }
-
         shared.listeners = {};
 
-        if (this.resizeObserver) {
-            this.resizeObserver.disconnect();
+        if (self.resizeObserver) {
+            self.resizeObserver.disconnect();
         }
 
         // the device may be shared with other plots: the renderer frees its own resources only
@@ -371,6 +367,10 @@ function K3D(provider, targetDOMNode, parameters) {
 
     self.render();
 
+    Object.values(shared.listeners).forEach((byId) => {
+        Object.keys(byId).forEach((id) => shared.internalListeners.add(id));
+    });
+
     world.targetDOMNode.className += ' k3d-target';
 }
 
@@ -393,6 +393,7 @@ K3D.prototype.events = {
     TIME_CHANGE: 'timeChange',
     AUTO_PLAY_CHANGE: 'autoPlayChange',
     VOXELS_CALLBACK: 'voxelsCallback',
+    VOXELS_PAINTED: 'voxelsPainted',
     MOUSE_MOVE: 'mouseMove',
     MOUSE_CLICK: 'mouseClick',
     MOUSE_LEAVE: 'mouseLeave',

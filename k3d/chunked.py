@@ -12,6 +12,8 @@ A chunk source is recognised by what it offers, so chunky3d is not a dependency:
 
 import numpy as np
 
+from .helpers import check_attribute_color_range
+
 _REQUIRED = ("shape", "chunks", "kchunks_initialized", "get_chunk")
 
 
@@ -36,13 +38,22 @@ def _fill_value(source):
 _INTEGERS = (np.dtype(np.uint8), np.dtype(np.int16), np.dtype(np.int32))
 
 
-def _wire_dtype(dtype, dtypes):
-    """The dtype a chunk travels in: its own when the browser reads it, else float32."""
-    dtype = np.dtype(dtype)
+def _holds(dtype, fill):
+    """Whether a voxel of this dtype can store the fill value of the space around it."""
+    if dtype.kind == "f":
+        return abs(fill) <= np.finfo(dtype).max
 
-    if dtype.kind == "b":
-        return np.dtype(np.uint8)
-    if dtype in dtypes or dtype in _INTEGERS:
+    limits = np.iinfo(dtype)
+
+    return fill == int(fill) and limits.min <= fill <= limits.max
+
+
+def _wire_dtype(dtype, dtypes, fill):
+    """The dtype a chunk travels in: its own when the browser reads it and it holds the fill
+    value, which is packed next to the voxels; else float32."""
+    dtype = np.dtype(np.uint8) if np.dtype(dtype).kind == "b" else np.dtype(dtype)
+
+    if (dtype in dtypes or dtype in _INTEGERS) and _holds(dtype, fill):
         return dtype
 
     return np.dtype(np.float32)
@@ -72,6 +83,7 @@ def chunked_traits(source, dtypes=(np.float32,)):
         raise ValueError(f"a chunked volume is 3D: shape {shape}, chunks {size}")
 
     fill = _fill_value(source)
+    fill_is_number = fill == getattr(source, "fill_value", 0)
     chunks = []
 
     for key in sorted(tuple(int(k) for k in key) for key in source.kchunks_initialized):
@@ -80,15 +92,18 @@ def chunked_traits(source, dtypes=(np.float32,)):
         if data.shape != size:
             raise ValueError(f"chunk {key} has shape {data.shape}, expected {size}")
 
-        # a chunk that only repeats the fill value, or holds nothing but holes, draws nothing
-        if data.dtype.kind == "f":
-            if not np.any(np.isfinite(data) & (data != fill)):
-                continue
-        elif not np.any(data != fill):
+        # a chunk that only repeats the fill value says nothing the space around it does not; nor
+        # does one of holes, unless the space reads as a number: a hole in it is no data
+        repeats = data == fill
+
+        if data.dtype.kind == "f" and not fill_is_number:
+            repeats |= ~np.isfinite(data)
+
+        if np.all(repeats):
             continue
 
         chunks.append({
-            "data": np.ascontiguousarray(data, dtype=_wire_dtype(data.dtype, dtypes)),
+            "data": np.ascontiguousarray(data, dtype=_wire_dtype(data.dtype, dtypes, fill)),
             "coord": np.array([key[2] * size[2], key[1] * size[1], key[0] * size[0]], np.uint32),
         })
 
@@ -101,21 +116,10 @@ def chunked_traits(source, dtypes=(np.float32,)):
 
 def chunked_color_range(traits, color_range=None):
     """The range a colormap spans over chunked data: the one given, else what the data holds."""
-    if color_range is not None and len(color_range) == 2:
-        low, high = float(color_range[0]), float(color_range[1])
-    else:
-        low = high = float(traits["fill_value"])
+    held = {i: chunk["data"] for i, chunk in enumerate(traits["chunks"])}
+    held["fill"] = np.array([traits["fill_value"]])
 
-        for chunk in traits["chunks"]:
-            data = chunk["data"]
-
-            if data.dtype.kind == "f":
-                data = data[np.isfinite(data)]
-
-            if data.size > 0:
-                low, high = min(low, float(data.min())), max(high, float(data.max()))
-
-    return [low, high if high != low else low + 1.0]
+    return check_attribute_color_range(held, color_range)
 
 
 def chunked_bounds(source, cell_centred=False):

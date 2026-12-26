@@ -10,6 +10,19 @@ function maxSizeOf(K3D) {
 }
 
 /**
+ * Throws when a 3D texture of `shape` (z, y, x) is more than the GPU takes: created anyway, it
+ * would spoil the whole frame instead of costing its own object.
+ */
+function checkTexture3DSize(shape, K3D) {
+    const most = maxSizeOf(K3D);
+
+    if (Math.max(shape[0], shape[1], shape[2]) > most) {
+        throw new Error(`A volume of ${shape[2]} x ${shape[1]} x ${shape[0]} voxels does not fit this GPU, `
+            + `which takes 3D textures of up to ${most} per axis`);
+    }
+}
+
+/**
  * The fields of a volumetric object: dense volumes each in a texture of its own, or the one
  * volume its chunks describe. Objects sample a field and never ask which kind it is.
  * @param {Object} config the object's json
@@ -29,10 +42,15 @@ function createVolumeFields(config, options, K3D) {
 
     const volumes = Array.isArray(config.volume) ? config.volume : [config.volume];
 
-    return volumes.map((volume) => dense(volume, options.linear));
+    return volumes.map((volume) => {
+        checkTexture3DSize(volume.shape, K3D);
+
+        return dense(volume, options.linear);
+    });
 }
 
 module.exports = {
     isChunked,
+    checkTexture3DSize,
     createVolumeFields,
 };

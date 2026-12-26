@@ -1,22 +1,31 @@
 const THREE = require('three');
 
-function init(K3D, gui, obj, prefix, dispatch) {
-    function change(render) {
-        obj.length = 0;
+// [a, b, c, d] per plane, out of nested lists or of an array sent as {data, shape}; none for a series
+function planeList(value) {
+    if (!value || !value.data) {
+        return Array.isArray(value) ? value : [];
+    }
 
-        Object.keys(gui[prefix].map).forEach((key) => {
-            if (key !== 'addNew') {
-                const data = gui[prefix].map[key].obj;
+    return Array.from({ length: Math.floor(value.data.length / 4) }, (v, i) => (
+        Array.from(value.data.slice(i * 4, i * 4 + 4))));
+}
 
-                obj.push([data.x, data.y, data.z, data.constant]);
-            }
+function init(K3D, gui, planes, prefix, dispatch) {
+    // a new list each time: whoever holds the previous one compares them to see the change
+    function listPlanes() {
+        return Object.keys(gui[prefix].map).filter((key) => key !== 'addNew').map((key) => {
+            const data = gui[prefix].map[key].obj;
+
+            return [data.x, data.y, data.z, data.constant];
         });
+    }
+
+    function change(render) {
+        dispatch(listPlanes());
 
         if (render) {
             K3D.render();
         }
-
-        dispatch(obj);
     }
 
     function refresh(current, render) {
@@ -49,6 +58,13 @@ function init(K3D, gui, obj, prefix, dispatch) {
         change(render);
     }
 
+    function stopFollowing(current) {
+        if (current.eventId) {
+            K3D.off(K3D.events.CAMERA_CHANGE, current.eventId);
+            current.eventId = null;
+        }
+    }
+
     if (typeof (gui[prefix]) === 'undefined') {
         gui[prefix] = {};
     }
@@ -62,15 +78,13 @@ function init(K3D, gui, obj, prefix, dispatch) {
 
         gui[prefix].map.addNew = gui.add({
             addPlane() {
-                obj.push([1, 0, 0, 0]);
-                init(K3D, gui, obj, prefix, dispatch);
-                K3D.render();
-                dispatch(obj);
+                init(K3D, gui, listPlanes().concat([[1, 0, 0, 0]]), prefix, dispatch);
+                change(true);
             },
         }, 'addPlane').name('Add new');
     }
 
-    while (obj.length < Object.keys(gui[prefix].map).length - 1) {
+    while (planes.length < Object.keys(gui[prefix].map).length - 1) {
         const i = Object.keys(gui[prefix].map).length - 1;
         const controllers = gui[prefix].map[i - 1].folder.controllers;
 
@@ -78,7 +92,8 @@ function init(K3D, gui, obj, prefix, dispatch) {
     }
 
     let index = 0;
-    Object.keys(gui[prefix].map).sort().forEach((key) => {
+    // not sorted: number keys come in their order already, and as texts 10 would come before 2
+    Object.keys(gui[prefix].map).forEach((key) => {
         if (key !== 'addNew') {
             if (parseInt(key, 10) !== index) {
                 gui[prefix].map[index] = gui[prefix].map[key];
@@ -88,7 +103,7 @@ function init(K3D, gui, obj, prefix, dispatch) {
         }
     });
 
-    obj.forEach(function (plane, i) {
+    planes.forEach(function (plane, i) {
         if (typeof (gui[prefix].map[i]) === 'undefined') {
             const current = {
                 folder: gui.addFolder(`Plane #${gui[prefix].count++}`),
@@ -101,6 +116,14 @@ function init(K3D, gui, obj, prefix, dispatch) {
                 },
             };
 
+            const { destroy } = current.folder;
+
+            // with the whole menu too, which destroys its folders
+            current.folder.destroy = () => {
+                stopFollowing(current);
+                destroy.call(current.folder);
+            };
+
             gui[prefix].map[i] = current;
 
             current.folder.add(current.obj, 'x').step(0.001).onChange(change.bind(this, true));
@@ -111,8 +134,7 @@ function init(K3D, gui, obj, prefix, dispatch) {
                 fromCamera() {
                     if (current.eventId) {
                         current.folder.controllers[4].name('From camera [start]');
-                        K3D.off(K3D.events.CAMERA_CHANGE, current.eventId);
-                        current.eventId = null;
+                        stopFollowing(current);
                     } else {
                         current.folder.controllers[4].name('From camera [stop]');
                         current.eventId = K3D.on(K3D.events.CAMERA_CHANGE, refresh.bind(this, current));
@@ -135,11 +157,6 @@ function init(K3D, gui, obj, prefix, dispatch) {
                             const { folder } = gui[prefix].map[key];
 
                             folder.destroy();
-
-                            if (current.eventId) {
-                                K3D.off(K3D.events.CAMERA_CHANGE, current.eventId);
-                                current.eventId = null;
-                            }
 
                             delete gui[prefix].map[key];
                         }
@@ -165,4 +182,5 @@ function init(K3D, gui, obj, prefix, dispatch) {
 
 module.exports = {
     init,
+    planeList,
 };

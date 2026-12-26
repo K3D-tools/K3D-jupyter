@@ -10,9 +10,10 @@ Tractogram
 
 .. code-block:: python3
 
-    filepath = os.path.join('tractogram.npz')
+    import k3d
+    import numpy as np
 
-    data = np.load(filepath)['data']
+    data = np.load('tractogram.npz')['data']
 
     v = data.copy()
     v[1:] = (v[1:] - v[:-1])

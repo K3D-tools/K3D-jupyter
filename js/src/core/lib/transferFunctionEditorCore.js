@@ -373,18 +373,19 @@ function K3DTransferFunctionEditor(targetDOMNode, parameters, onChange) {
     makeDraggable(svg);
 
     colorMap = ensureArraySorted(colorMap, 3);
-    opacityFunction = ensureArraySorted(opacityFunction, 1);
+    opacityFunction = colorMapHelper.opacityOnColorMap(opacityFunction, colorMap);
     refresh();
 
     this.refresh = refresh;
 
     this.setColorMap = function (cm) {
         colorMap = cm;
+        opacityFunction = colorMapHelper.opacityOnColorMap(opacityFunction, colorMap);
         refresh();
     };
 
     this.setOpacityFunction = function (of) {
-        opacityFunction = of;
+        opacityFunction = colorMapHelper.opacityOnColorMap(of, colorMap);
         refresh();
     };
 

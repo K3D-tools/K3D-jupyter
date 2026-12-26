@@ -24,10 +24,12 @@ class PlotDisplayMixin:
 
     def start_auto_play(self) -> None:
         """Start animation of plot with objects using TimeSeries."""
+        self._auto_play = True  # for a view that is yet to come
         self.send({"msg_type": "start_auto_play"})
 
     def stop_auto_play(self) -> None:
         """Stop animation of plot with objects using TimeSeries."""
+        self._auto_play = False
         self.send({"msg_type": "stop_auto_play"})
 
     def close(self) -> None:

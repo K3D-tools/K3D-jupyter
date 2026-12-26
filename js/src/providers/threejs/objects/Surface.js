@@ -1,11 +1,11 @@
 const THREE = require('three');
-const colorMapHelper = require('../../../core/lib/helpers/colorMap');
 const interactionsHelper = require('../helpers/Interactions');
 const { handleColorMap } = require('../helpers/Fn');
 const { areAllChangesResolve } = require('../helpers/Fn');
 const { currentValue } = require('../helpers/Fn');
-const { commonUpdate } = require('../helpers/Fn');
+const { applyModelMatrix, commonUpdate } = require('../helpers/Fn');
 const { scaleToColorRange } = require('../helpers/Fn');
+const { updateColormap, refreshBounds } = require('../helpers/liveFields');
 
 /**
  * Loader strategy to handle Surface object
@@ -27,7 +27,6 @@ module.exports = {
         const heights = config.heights.data;
         const width = config.heights.shape[1];
         const height = config.heights.shape[0];
-        const modelMatrix = new THREE.Matrix4();
         const MaterialConstructor = config.wireframe ? THREE.MeshBasicMaterial : THREE.MeshStandardMaterial;
         const colorRange = config.color_range;
         const colorMap = (config.color_map && config.color_map.data) || null;
@@ -98,8 +97,7 @@ module.exports = {
             handleColorMap(geometry, colorMap, colorRange, attribute, material);
         }
 
-        geometry.computeBoundingSphere();
-        geometry.computeBoundingBox();
+        refreshBounds(geometry);
 
         const object = new THREE.Mesh(geometry, material);
 
@@ -109,15 +107,9 @@ module.exports = {
 
         interactionsHelper.init(config, object, K3D);
 
-        modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-
         object.position.set(-0.5, -0.5, 0);
         object.initialPosition = object.position.clone();
-        object.updateMatrix();
-
-        object.applyMatrix4(modelMatrix);
-
-        object.updateMatrixWorld();
+        applyModelMatrix(object, config.model_matrix);
 
         return Promise.resolve(object);
     },
@@ -141,8 +133,7 @@ module.exports = {
                 obj.geometry.computeVertexNormals();
             }
 
-            obj.geometry.computeBoundingSphere();
-            obj.geometry.computeBoundingBox();
+            refreshBounds(obj.geometry);
 
             resolvedChanges.heights = null;
         }
@@ -184,12 +175,8 @@ module.exports = {
                 resolvedChanges.attribute = null;
             }
 
-            if (typeof (changes.color_map) !== 'undefined' && !changes.color_map.timeSeries
-                && obj.material.map) {
-                obj.material.map.image = colorMapHelper.createCanvasGradient(changes.color_map.data, 1024, 1);
-                obj.material.map.needsUpdate = true;
-
-                resolvedChanges.color_map = null;
+            if (obj.material.map) {
+                updateColormap(config, changes, resolvedChanges, obj.material.map);
             }
         }
 

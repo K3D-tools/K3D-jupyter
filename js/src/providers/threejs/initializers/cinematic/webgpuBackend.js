@@ -71,6 +71,19 @@ module.exports = function createWebGPUBackend(renderer) {
             tracer.clampIndirect = limit;
         }
     }
+
+    function mediumOwner(scene) {
+        let owner = null;
+
+        scene.traverse((node) => {
+            if (node.userData.k3dMediumOwner) {
+                owner = node;
+            }
+        });
+
+        return owner;
+    }
+
     // bumped by everything that discards the accumulation
     let epoch = 0;
     let counts = { min: 0, max: 0, avg: 0 };
@@ -226,6 +239,14 @@ module.exports = function createWebGPUBackend(renderer) {
         ));
     }
 
+    // three builds a kernel over several turns, and a scene handed over between two of them left the
+    // kernel half old, half new - and unbuildable from then on. Only the GPU's part stays asynchronous
+    function buildKernelsInOneTurn() {
+        const nodes = renderer._nodes;
+
+        nodes.getForComputeAsync = async (computeNode) => nodes.getForCompute(computeNode);
+    }
+
     return {
         isSupported() {
             return this.unsupportedReason() === null;
@@ -254,6 +275,7 @@ module.exports = function createWebGPUBackend(renderer) {
         },
 
         init() {
+            buildKernelsInOneTurn();
             tracer = new WebGPUPathTracer(renderer);
             // one kernel per sample round rather than the wavefront's logic/material/trace chain:
             // on an RTX 4070 the wavefront reached 67 spp/s on a mesh and 59 on a CT volume at
@@ -325,13 +347,8 @@ module.exports = function createWebGPUBackend(renderer) {
         },
 
         setScene(scene, camera) {
-            let owner = null;
+            const owner = mediumOwner(scene);
 
-            scene.traverse((node) => {
-                if (node.userData.k3dMediumOwner) {
-                    owner = node;
-                }
-            });
             tracedScene = scene;
             clampForDispersion(scene);
 
@@ -486,12 +503,17 @@ module.exports = function createWebGPUBackend(renderer) {
             return countsEpoch === epoch ? counts.avg : 0;
         },
 
+        // null when traceable right now, or a promise of the volume's majorant grid
         updateMaterials() {
             if (tracedScene) {
                 clampForDispersion(tracedScene);
             }
             tracer.updateMaterials();
             invalidateCounts();
+
+            const owner = tracedScene && mediumOwner(tracedScene);
+
+            return owner ? medium.update(owner.userData.k3dVolume) : null;
         },
 
         // the loop's counters, for an error that has to tell a stalled GPU from a slow one

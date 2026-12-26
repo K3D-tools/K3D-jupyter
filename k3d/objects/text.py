@@ -3,7 +3,15 @@
 import numpy as np
 from traitlets import Bool, Unicode
 
-from ..helpers import Array, Float, Int, array_serialization_wrap, get_bounding_box_point
+from ..helpers import (
+    Array,
+    Float,
+    Int,
+    _flatten_frames,
+    array_serialization_wrap,
+    get_bounding_box_point,
+    minmax,
+)
 from .base import EPSILON, Drawable, SingleOrList, TimeSeries
 
 
@@ -211,4 +219,6 @@ class TextureText(Drawable):
         self.set_trait("type", "TextureText")
 
     def get_bounding_box(self):
-        return get_bounding_box_point(self.position, self.model_matrix)
+        radius = 0.5 * minmax(_flatten_frames(self.size))[1]
+
+        return get_bounding_box_point(self.position, self.model_matrix, radius)

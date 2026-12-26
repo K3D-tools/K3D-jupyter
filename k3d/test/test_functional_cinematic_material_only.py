@@ -49,3 +49,31 @@ def test_material_edit_keeps_the_traced_scene():
     _traced_frame()
 
     assert _scene_uuid() != before
+
+
+def test_a_surface_edit_leaves_a_wireframe_alone():
+    prepare()
+    pytest.plot.renderer = "cinematic"
+    pytest.plot.cinematic_samples = REF_SAMPLES
+    # unlit: a fresh plot traces it matt whatever these two say
+    surface = k3d.surface(np.zeros((4, 4), np.float32), wireframe=True, roughness=0.4, metalness=0.0)
+    pytest.plot += surface
+    _traced_frame()
+
+    surface.roughness = 0.05
+    surface.metalness = 1.0
+    _traced_frame()
+
+    traced = pytest.headless.browser.execute_script("""
+    var found = [];
+
+    window.__k3dTracer.scene.traverse(function (node) {
+        if (node.material && node.geometry.attributes.position.count === 16) {
+            found.push([node.material.roughness, node.material.metalness]);
+        }
+    });
+
+    return found;
+    """)
+
+    assert traced == [[1, 0]]

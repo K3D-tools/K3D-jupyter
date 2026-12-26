@@ -16,6 +16,7 @@ module.exports = function viewApi(self, context) {
         shared,
         dispatch,
         initializeGUI,
+        destroyGUI,
     } = context;
 
     self.setMinimumFps = function (fpsTarget) {
@@ -175,27 +176,8 @@ module.exports = function viewApi(self, context) {
             if (!self.gui) {
                 initializeGUI();
             }
-        } else if (self.gui) {
-            if (shared.removeFullscreenListener) {
-                shared.removeFullscreenListener();
-                shared.removeFullscreenListener = null;
-            }
-
-            Object.keys(self.gui_map || {}).forEach((id) => {
-                const folder = self.gui_map[id];
-
-                if (folder && folder.listenersId) {
-                    self.off(self.events.OBJECT_REMOVED, folder.listenersId);
-                }
-            });
-
-            self.gui_map = {};
-            self.gui_groups = {};
-            self.gui_counts = {};
-            self.gui.destroy();
-            self.gui.domElement.remove();
-
-            self.gui = null;
+        } else {
+            destroyGUI();
         }
     };
 

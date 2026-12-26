@@ -1,6 +1,9 @@
 const loader = require('../lib/Loader');
 const objectsGUIProvider = require('../lib/objectsGUIprovider');
 const timeSeries = require('../lib/timeSeries');
+const serialize = require('../lib/helpers/serialize');
+const { hasColorRange } = require('../lib/colorMapLegend');
+const _ = require('../../lodash');
 
 /**
  * Objects of the plot: loading, updating in place, removing.
@@ -13,61 +16,175 @@ module.exports = function objectsApi(self, context) {
 
     let objectIndex = 1;
 
-    // ids removed while a load was still resolving; the loader finishes on image.onload and
-    // would otherwise put the object back after the removal
-    const removedWhileLoading = new Set();
-    let pendingLoads = 0;
+    // loads finish out of order: one lands only if nothing newer was applied to its id
+    let sequence = 0;
+    const applied = {};
+    const inFlight = new Set();
+    // the loader hands back the json it was given: a proxy tells which request that was
+    const requestOf = new WeakMap();
+
+    function isCurrent(request) {
+        return !(applied[request.id] > request.number);
+    }
+
+    function startLoad(jsons, changes, isNew = false) {
+        const requests = jsons.map((json) => {
+            sequence += 1;
+
+            const request = {
+                id: json.id, json, number: sequence, changes, isNew,
+            };
+            const handle = new Proxy(json, {});
+
+            requestOf.set(handle, request);
+
+            return { request, handle };
+        });
+        const data = { objects: requests.map(({ handle }) => handle) };
+
+        if (changes) {
+            data.changes = [changes];
+        }
+
+        const loading = loader(self, data);
+
+        requests.forEach(({ request }) => inFlight.add(request));
+
+        return loading.then((objects) => objects.map((object) => {
+            if (!object) {
+                return null;
+            }
+
+            const request = requestOf.get(object.json)
+                || requests.find(({ handle }) => handle.id === object.json.id).request;
+
+            return { request, json: request.json, obj: object.obj };
+        })).finally(() => {
+            requests.forEach(({ request }) => inFlight.delete(request));
+        });
+    }
+
+    // what a reload still under way was to change goes along, or it would be lost with it
+    function withPendingChanges(json, changes) {
+        const pending = Array.from(inFlight).filter((request) => request.id === json.id
+            && !request.isNew && isCurrent(request)).map((request) => request.changes);
+
+        if (pending.every((c) => !c) && (!changes || pending.length === 0)) {
+            return changes;
+        }
+
+        // no changes given means a new moment of the time series
+        return Object.assign({}, ...pending.concat(changes).map((c) => c
+            || _.pickBy(json, (value, key) => key !== 'custom_data' && value && value.timeSeries)));
+    }
+
+    // the object of a finished load takes its place in the registry; false when it came too late
+    function register(object) {
+        const { request, json } = object;
+
+        if (!isCurrent(request)) {
+            return false;
+        }
+
+        applied[json.id] = request.number;
+        world.ObjectsListJson[json.id] = json;
+        world.ObjectsById[json.id] = object.obj;
+
+        return true;
+    }
+
+    // which of the objects came first, by id: what draws first where nothing else decides
+    const drawingOrder = new Map();
+    let drawnObjects = 0;
+
+    function supersedeLoads(id) {
+        sequence += 1;
+        applied[id] = sequence;
+    }
+
+    function disposeObject(object) {
+        if (object.onRemove) {
+            object.onRemove();
+        }
+
+        // Deleting an object in manipulate mode would otherwise leave its gizmo in the scene.
+        if (object.transformControls) {
+            world.removeGizmo(object);
+        }
+
+        // Voxels, vectors and labels nest their meshes in a group, which carries no geometry
+        // or material of its own, so disposing only the top level released nothing for them.
+        object.traverse((node) => {
+            // every Sprite draws one geometry three keeps for all of them: disposed, the
+            // WebGPU backend destroys its buffers under the sprites still on screen
+            if (node.geometry && !node.isSprite) {
+                node.geometry.dispose();
+            }
+
+            if (node.material) {
+                [].concat(node.material).forEach((material) => {
+                    if (material.map) {
+                        material.map.dispose();
+                    }
+
+                    if (material.uniforms && material.uniforms.colormap && material.uniforms.colormap.value) {
+                        material.uniforms.colormap.value.dispose();
+                    }
+
+                    material.dispose();
+                });
+            }
+        });
+
+        if (object.mesh) {
+            object.mesh.dispose();
+        }
+    }
 
     function removeObjectFromScene(id) {
-        let object = self.Provider.Helpers.getObjectById(world, id);
+        const object = self.Provider.Helpers.getObjectById(world, id);
+
         if (object) {
             world.K3DObjects.remove(object);
             delete world.ObjectsById[id];
-
-            if (object.onRemove) {
-                object.onRemove();
-            }
-
-            // Deleting an object in manipulate mode would otherwise leave its gizmo in the scene.
-            if (object.transformControls) {
-                object.transformControls.detach();
-                world.scene.remove(object.transformControls.getHelper());
-                object.transformControls.dispose();
-                delete object.transformControls;
-            }
-
-            // Voxels, vectors and labels nest their meshes in a group, which carries no geometry
-            // or material of its own, so disposing only the top level released nothing for them.
-            object.traverse((node) => {
-                // every Sprite draws one geometry three keeps for all of them: disposed, the
-                // WebGPU backend destroys its buffers under the sprites still on screen
-                if (node.geometry && !node.isSprite) {
-                    node.geometry.dispose();
-                }
-
-                if (node.material) {
-                    [].concat(node.material).forEach((material) => {
-                        if (material.map) {
-                            material.map.dispose();
-                        }
-
-                        material.dispose();
-                    });
-                }
-            });
-
-            if (object.mesh) {
-                object.mesh.dispose();
-            }
-
-            object = undefined;
+            disposeObject(object);
         }
+    }
+
+    let fittingSceneData = null;
+
+    // the grid and the camera planes follow an edit; null when they still fit the scene. Edits
+    // coming faster than the grid is built share one rebuild and at most one more after it
+    function fitSceneData() {
+        if (fittingSceneData === null && self.parameters.renderOnChange && self.sceneDataOutdated()) {
+            fittingSceneData = self.rebuildSceneData().finally(() => {
+                fittingSceneData = null;
+            }).then(fitSceneData);
+        }
+
+        return fittingSceneData;
+    }
+
+    // resolves once the grid fits: the frame itself is not waited for
+    function refreshAfterEdit() {
+        const fitting = fitSceneData();
+
+        if (fitting === null) {
+            self.refreshAfterObjectsChange(true);
+
+            return Promise.resolve();
+        }
+
+        return fitting.then(() => {
+            self.refreshAfterObjectsChange(true);
+        });
     }
 
     self.refreshAfterObjectsChange = function (isUpdate, force) {
         if (self.parameters.renderOnChange || force) {
             if (!isUpdate) {
                 self.getWorld().setCameraToFitScene();
+                self.applyCameraAnimation();
             }
 
             if (GUI.controls) {
@@ -100,6 +217,14 @@ module.exports = function objectsApi(self, context) {
      * @param {Object} K3DObject
      */
     self.addOrUpdateObject = function (object, K3DObject) {
+        const request = requestOf.get(object);
+
+        if (request && !isCurrent(request)) {
+            disposeObject(K3DObject);
+
+            return objectIndex;
+        }
+
         try {
             removeObjectFromScene(object.id);
         } catch (e) {
@@ -108,6 +233,13 @@ module.exports = function objectsApi(self, context) {
 
         // skip non-webgl objects
         if (object.type !== 'Text' && object.type !== 'Text2d') {
+            // a rebuilt or shown again object keeps its place among the others
+            if (!drawingOrder.has(object.id)) {
+                drawnObjects += 1;
+                drawingOrder.set(object.id, drawnObjects);
+            }
+
+            K3DObject.k3dOrder = drawingOrder.get(object.id);
             world.K3DObjects.add(K3DObject);
         }
 
@@ -115,6 +247,12 @@ module.exports = function objectsApi(self, context) {
         // creates for the same id (GUI change + model echo) must see each other, or the
         // earlier instance stays in the scene as an unremovable orphan
         if (typeof (object.id) !== 'undefined') {
+            if (request) {
+                applied[object.id] = request.number;
+            } else {
+                supersedeLoads(object.id);
+            }
+
             world.ObjectsById[object.id] = K3DObject;
         }
 
@@ -144,20 +282,48 @@ module.exports = function objectsApi(self, context) {
     };
 
     /**
+     * Add a voxel chunk, for the groups that name it in chunks_ids, or replace the one of its id
+     * @memberof K3D.Core
+     * @param {Object} chunk as serialized
+     */
+    self.setChunk = function (chunk) {
+        const attributes = Object.keys(chunk).reduce((prev, key) => {
+            prev[key] = serialize.deserialize(chunk[key]);
+
+            return prev;
+        }, {});
+        const isKnown = Boolean(world.chunkList[attributes.id]);
+
+        world.chunkList[attributes.id] = { attributes };
+
+        if (isKnown) {
+            Object.keys(world.ObjectsListJson).forEach((id) => {
+                const object = self.getObjectById(id);
+
+                if (object && object.updateChunk) {
+                    object.updateChunk(attributes);
+                }
+            });
+        }
+    };
+
+    /**
      * Remove object from current world
      * @memberof K3D.Core
      * @param {String} id
      */
     self.removeObject = function (id) {
-        if (pendingLoads > 0) {
-            removedWhileLoading.add(id);
-        }
-
+        supersedeLoads(id);
         removeObjectFromScene(id);
         delete world.ObjectsListJson[id];
+        drawingOrder.delete(id);
 
         if (id === self.parameters.colorbarObjectId) {
             self.setColorMapLegend(-1);
+        }
+
+        if (id === self.parameters.sliceViewerObjectId) {
+            self.setSliceViewer(Object.values(world.ObjectsListJson).find((json) => json.type === 'VolumeSlice') || -1);
         }
 
         dispatch(self.events.OBJECT_REMOVED, id);
@@ -174,34 +340,19 @@ module.exports = function objectsApi(self, context) {
      * @throws {Error} If Loader fails
      */
     self.load = function (json) {
-        pendingLoads += 1;
-
-        return loader(self, json).then((objects) => {
+        return startLoad(json.objects, null, true).then((objects) => {
             objects.forEach((object) => {
-                if (!object) { return; }
-
-                // a texture resolves on image.onload, and a removal that arrived meanwhile
-                // would otherwise be undone here - the object goes back into the registry and
-                // stays in the scene with nothing left to remove it
-                if (removedWhileLoading.has(object.json.id)) {
-                    removeObjectFromScene(object.json.id);
-
-                    return;
-                }
+                if (!object || !register(object)) { return; }
 
                 objectsGUIProvider.update(self, object.json, GUI.objects, null);
 
-                world.ObjectsListJson[object.json.id] = object.json;
-
-                // a concurrent create may have evicted this instance already - never
-                // point the registry back at a disposed object
-                if (!world.ObjectsById[object.json.id] || world.ObjectsById[object.json.id] === object.obj) {
-                    world.ObjectsById[object.json.id] = object.obj;
+                // a mask that arrives after the slices were set is sectioned with the next frame
+                if (world.controls.reslice
+                    && self.parameters.sliceViewerMaskObjectIds.indexOf(object.json.id) !== -1) {
+                    world.controls.reslice();
                 }
 
-                if ((self.parameters.colorbarObjectId === -1
-                        && object.json.color_range
-                        && object.json.color_range.length === 2)
+                if ((self.parameters.colorbarObjectId === -1 && hasColorRange(object.json))
                     || self.parameters.colorbarObjectId === object.json.id) { // auto
                     self.setColorMapLegend(object.json);
                 }
@@ -211,12 +362,6 @@ module.exports = function objectsApi(self, context) {
             self.refreshAfterObjectsChange(false);
 
             return objects;
-        }).finally(() => {
-            pendingLoads -= 1;
-
-            if (pendingLoads === 0) {
-                removedWhileLoading.clear();
-            }
         });
     };
 
@@ -235,6 +380,9 @@ module.exports = function objectsApi(self, context) {
                 // nothing
             }
 
+            supersedeLoads(json.id);
+            world.ObjectsListJson[json.id] = json;
+
             // the loader path below announces itself and this early return did not, so a renderer
             // holding a scene of its own - cinematic - kept tracing the object it had just lost
             dispatch(self.events.OBJECT_LOADED);
@@ -243,21 +391,26 @@ module.exports = function objectsApi(self, context) {
             // first leaves the object on screen until something else triggers a new one
             if (timeSeriesReload !== true) {
                 objectsGUIProvider.update(self, json, GUI.objects, changes);
-                self.refreshAfterObjectsChange(true);
+
+                return refreshAfterEdit().then(() => true);
             }
 
             return Promise.resolve(true);
         }
 
-        const data = { objects: [json] };
+        changes = withPendingChanges(json, changes);
 
-        if (changes !== null) {
-            data.changes = [changes];
-        }
+        // read before the load: a create puts its object in the registry on its own
+        const shown = world.ObjectsById[json.id];
 
-        return loader(self, data).then((objects) => {
+        return startLoad([json], changes).then((objects) => {
             // an update in place keeps the instance, so what a renderer cached from it holds
             let rebuilt = false;
+
+            // something newer is on screen already, and reports for itself
+            if (objects.some((object) => object && !isCurrent(object.request))) {
+                return objects;
+            }
 
             objects.forEach((object) => {
                 if (!object) { // Loader could not create it; already reported
@@ -266,24 +419,17 @@ module.exports = function objectsApi(self, context) {
                     return;
                 }
 
-                if (world.ObjectsById[object.json.id] !== object.obj) {
+                if (shown !== object.obj) {
                     rebuilt = true;
                 }
+
+                register(object);
 
                 if (timeSeriesReload !== true) {
                     objectsGUIProvider.update(self, object.json, GUI.objects, changes);
                 }
 
-                world.ObjectsListJson[object.json.id] = object.json;
-
-                // same eviction rule as in load: a newer create wins the registry
-                if (!world.ObjectsById[object.json.id] || world.ObjectsById[object.json.id] === object.obj) {
-                    world.ObjectsById[object.json.id] = object.obj;
-                }
-
-                if ((self.parameters.colorbarObjectId === -1
-                        && object.json.color_range
-                        && object.json.color_range.length === 2)
+                if ((self.parameters.colorbarObjectId === -1 && hasColorRange(object.json))
                     || self.parameters.colorbarObjectId === object.json.id) { // auto
                     self.setColorMapLegend(object.json);
                 }
@@ -297,7 +443,7 @@ module.exports = function objectsApi(self, context) {
             dispatch(self.events.OBJECT_LOADED, loaded);
 
             if (timeSeriesReload !== true) {
-                self.refreshAfterObjectsChange(true);
+                return refreshAfterEdit().then(() => objects);
             }
 
             return objects;

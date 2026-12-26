@@ -76,7 +76,7 @@ You can control the animation from the :ref:`K3D panel <panel>` or through sever
 
     plot.fps # Number of frame
 
-    plot.time = O.5 # Read animation at a specific time
+    plot.time = 0.5 # Read animation at a specific time
 
 ------------------
 Discrete timesteps

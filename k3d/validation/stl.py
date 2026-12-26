@@ -21,14 +21,15 @@ float_re = r"""
 
 stl_re = (
         r"""
+    (?: \s*
         solid .* \n  # header
         (?:
-            \s* facet \s normal (?: \s """
+            \s* facet \s+ normal (?: \s+ """
         + float_re
         + r""" ){3}
-        \s* outer \s loop
+        \s* outer \s+ loop
         (?:
-            \s* vertex (?: \s """
+            \s* vertex (?: \s+ """
         + float_re
         + r""" ){3}
         ){3}
@@ -36,6 +37,7 @@ stl_re = (
         \s* endfacet
     ) + # at least 1 facet.
     \s* endsolid (?: .*)?
+    ) + # one file may hold several solids
     \s* $ # allow trailing WS
 """
 )

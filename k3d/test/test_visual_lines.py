@@ -39,7 +39,7 @@ def test_lines_simple():
     prepare()
 
     lines = k3d.lines(
-        vertices, indices, flat_shading=False, shader="simple", color=0xFF
+        vertices, indices, shader="simple", color=0xFF
     )
     pytest.plot += lines
 
@@ -52,7 +52,7 @@ def test_lines_simple_colors():
     prepare()
 
     lines = k3d.lines(
-        vertices, indices, flat_shading=False, shader="simple", colors=colors
+        vertices, indices, shader="simple", colors=colors
     )
     pytest.plot += lines
 
@@ -67,7 +67,6 @@ def test_lines_simple_attribute():
     lines = k3d.lines(
         vertices,
         indices,
-        flat_shading=False,
         shader="simple",
         attribute=phi,
         color_map=k3d.matplotlib_color_maps.twilight,
@@ -85,7 +84,6 @@ def test_lines_simple_attribute_segment():
     lines = k3d.lines(
         vertices,
         indices,
-        flat_shading=False,
         shader="simple",
         attribute=phi,
         indices_type="segment",
@@ -102,7 +100,7 @@ def test_lines_thick():
     prepare()
 
     lines = k3d.lines(
-        vertices, indices, flat_shading=False, shader="thick", width=0.003, color=0xFF
+        vertices, indices, shader="thick", width=0.003, color=0xFF
     )
     pytest.plot += lines
 
@@ -117,7 +115,6 @@ def test_lines_thick_colors():
     lines = k3d.lines(
         vertices,
         indices,
-        flat_shading=False,
         shader="thick",
         width=0.003,
         colors=colors,
@@ -135,7 +132,6 @@ def test_lines_thick_attribute():
     lines = k3d.lines(
         vertices,
         indices,
-        flat_shading=False,
         shader="thick",
         width=0.003,
         attribute=phi,
@@ -154,7 +150,6 @@ def test_lines_thick_attribute_segment():
     lines = k3d.lines(
         vertices,
         indices,
-        flat_shading=False,
         shader="thick",
         width=0.003,
         attribute=phi,
@@ -172,7 +167,7 @@ def test_lines_mesh():
     prepare()
 
     lines = k3d.lines(
-        vertices, indices, flat_shading=False, shader="mesh", width=0.003, color=0xFF
+        vertices, indices, shader="mesh", width=0.003, color=0xFF
     )
     pytest.plot += lines
 
@@ -192,7 +187,6 @@ def test_lines_mesh_colors():
     lines = k3d.lines(
         vertices,
         indices,
-        flat_shading=False,
         shader="mesh",
         width=0.003,
         color=0xFF,
@@ -216,7 +210,6 @@ def test_lines_mesh_attribute():
     lines = k3d.lines(
         vertices,
         indices,
-        flat_shading=False,
         shader="mesh",
         width=0.003,
         color=0xFF,
@@ -236,7 +229,6 @@ def test_lines_mesh_attribute_segment():
     lines = k3d.lines(
         vertices,
         indices,
-        flat_shading=False,
         shader="mesh",
         width=0.003,
         color=0xFF,
@@ -257,7 +249,6 @@ def test_lines_mesh_attribute_no_depth_peels():
     lines = k3d.lines(
         vertices,
         indices,
-        flat_shading=False,
         shader="mesh",
         opacity=0.95,
         width=0.003,
@@ -278,7 +269,6 @@ def test_lines_mesh_attribute_depth_peels():
     lines = k3d.lines(
         vertices,
         indices,
-        flat_shading=False,
         shader="mesh",
         opacity=0.95,
         width=0.003,

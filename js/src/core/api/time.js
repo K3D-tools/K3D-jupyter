@@ -14,6 +14,9 @@ module.exports = function timeApi(self, context) {
         changeParameters,
     } = context;
 
+    // of several views playing one plot a single one moves the time: the widget says which
+    self.leadsTime = () => true;
+
     self.startAutoPlay = function () {
         timeSeries.startAutoPlay(self, changeParameters);
     };
@@ -79,6 +82,25 @@ module.exports = function timeApi(self, context) {
     };
 
     /**
+     * Put the camera where its animation has it at the current time
+     * @memberof K3D.Core
+     */
+    self.applyCameraAnimation = function () {
+        const camera = self.parameters.cameraAnimation;
+
+        if (!camera || Object.keys(camera).length === 0) {
+            return;
+        }
+
+        camera.timeSeries = true;
+
+        const time = self.requestedTime === undefined ? self.parameters.time : self.requestedTime;
+        const { json } = timeSeries.interpolateTimeSeries({ camera }, time, self.parameters.timeInterpolation);
+
+        world.setupCamera(json.camera, null, true);
+    };
+
+    /**
      * Set time of the scene. Used by TimeSeries properties
      * @memberof K3D.Core
      * @public
@@ -87,6 +109,7 @@ module.exports = function timeApi(self, context) {
     self.setTime = function (time) {
         const timeSeriesInfo = timeSeries.getObjectsWithTimeSeriesAndMinMax(self);
 
+        self.requestedTime = time;
         self.parameters.time = Math.min(Math.max(time, timeSeriesInfo.min), timeSeriesInfo.max);
 
         const promises = timeSeriesInfo.objects.reduce((previousValue, obj) => {
@@ -95,16 +118,7 @@ module.exports = function timeApi(self, context) {
             return previousValue;
         }, []);
 
-        if (Object.keys(self.parameters.cameraAnimation).length > 0) {
-            const json = {
-                camera: self.parameters.cameraAnimation,
-            };
-            json.camera.timeSeries = true;
-
-            const newCamera = timeSeries.interpolateTimeSeries(json, time);
-
-            world.setupCamera(newCamera.json.camera, null, true);
-        }
+        self.applyCameraAnimation();
 
         if (GUI.controls) {
             GUI.controls.controllersMap.time.updateDisplay();

@@ -1,20 +1,25 @@
 const THREE = require('three');
 const _ = require('../../../lodash');
-const colorMapHelper = require('../../../core/lib/helpers/colorMap');
 const { closestPowOfTwo } = require('../helpers/Fn');
 const { volumeChannels } = require('../helpers/Fn');
 const { isChunked, createVolumeFields } = require('../helpers/volumeField');
 const { volumeShape } = require('../../../core/lib/helpers/chunkedField');
 const { areAllChangesResolve } = require('../helpers/Fn');
-const { commonUpdate } = require('../helpers/Fn');
+const { applyModelMatrix, commonUpdate, modelMatrix } = require('../helpers/Fn');
 const { ensure256size } = require('../helpers/Fn');
-const { depthFromViewZ, filterableScalarData } = require('../helpers/nodes');
+const { depthFromViewZ } = require('../helpers/nodes');
+const {
+    isChanged, createColormap, updateColormap, replaceTextureData,
+} = require('../helpers/liveFields');
 const {
     emptyShadow, createClipPlanes, createVolumeUniforms, uniformsContract, createVolumeMarch,
     createLightMapMaterial, marchMaterial, aoShellFragment,
 } = require('../helpers/volumeNodes');
 
 const { TSL } = THREE;
+
+// the colour of an RGB volume is its own, the ramp carries only the alpha
+const rampOptions = (config) => ({ ramp: true, rgb: volumeChannels(volumeShape(config)) > 1 });
 
 /**
  * Loader strategy to handle Volume object
@@ -39,18 +44,12 @@ module.exports = {
 
         const randomMul = typeof (window.randomMul) !== 'undefined' ? window.randomMul : 255.0;
         const geometry = new THREE.BoxGeometry(1, 1, 1);
-        const modelMatrix = new THREE.Matrix4();
         const translation = new THREE.Vector3();
         const rotation = new THREE.Quaternion();
         const scale = new THREE.Vector3();
         const maxTextureSize = (K3D.gpuInfo && K3D.gpuInfo.maxTextureSize) || 8192;
         let lightMapSize = config.shadow_res;
-        const colorMap = (config.color_map && config.color_map.data) || null;
-        let opacityFunction = (config.opacity_function && config.opacity_function.data) || null;
-        const isRgbVolume = volumeChannels(volumeShape(config)) > 1;
-        // an RGB volume maps nothing, so the gradient is there only to carry the alpha ramp:
-        // white at both ends leaves opacity_function as the only thing it encodes
-        const rampColorMap = isRgbVolume ? [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] : colorMap;
+        const isRgbVolume = rampOptions(config).rgb;
         const colorRange = config.color_range;
         const { samples } = config;
         let mask = null;
@@ -71,14 +70,7 @@ module.exports = {
             throw new Error(`To big light map size. maxTextureDimension2D=${maxTextureSize}`);
         }
 
-        if (opacityFunction === null || opacityFunction.length === 0) {
-            opacityFunction = [
-                rampColorMap[0], 0.0, rampColorMap[rampColorMap.length - 4], 1.0,
-            ];
-        }
-
-        modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-        modelMatrix.decompose(translation, rotation, scale);
+        modelMatrix(config.model_matrix).decompose(translation, rotation, scale);
 
         // a NaN of a chunked volume is no data: the lowest value falls under the window and is skipped
         const [field] = createVolumeFields(config, { linear: config.interpolation, hole: 'lowest' }, K3D);
@@ -98,16 +90,7 @@ module.exports = {
         jitterTexture.generateMipmaps = false;
         jitterTexture.needsUpdate = true;
 
-        const canvas = colorMapHelper.createCanvasGradient(rampColorMap, 1024, 1, opacityFunction);
-        const colormap = new THREE.CanvasTexture(
-            canvas,
-            THREE.UVMapping,
-            THREE.ClampToEdgeWrapping,
-            THREE.ClampToEdgeWrapping,
-            THREE.NearestFilter,
-            THREE.NearestFilter,
-        );
-        colormap.needsUpdate = true;
+        const colormap = createColormap(config, rampOptions(config));
 
         if (config.shadow !== 'off') {
             textureRTT = new THREE.RenderTarget(lightMapRenderTargetSize, lightMapRenderTargetSize, {
@@ -188,8 +171,7 @@ module.exports = {
 
         // the peel loop renders volumes as ray segments between layer depths (#277)
         object.userData.k3dVolumeSegments = true;
-        object.applyMatrix4(modelMatrix);
-        object.updateMatrixWorld();
+        applyModelMatrix(object, config.model_matrix);
 
         // the volume's occluder shell for the AO prepass: the same march, exiting with
         // the depth of the point where accumulated opacity crosses one half
@@ -216,7 +198,7 @@ module.exports = {
             quadRTT.frustumCulled = false;
 
             // for clipping planes
-            quadRTT.applyMatrix4(modelMatrix);
+            quadRTT.applyMatrix4(modelMatrix(config.model_matrix));
             quadRTT.updateMatrixWorld();
 
             cameraRTT = new THREE.OrthographicCamera(
@@ -247,6 +229,9 @@ module.exports = {
                         translation.clone().sub(cameraPosition).normalize(),
                     );
                 }
+
+                // the light map is marched in the volume's unrotated space
+                lightMap.lightDirection.value.applyQuaternion(rotation.clone().invert());
 
                 K3D.getWorld().camera.updateMatrixWorld();
                 clip.refresh(object);
@@ -307,6 +292,8 @@ module.exports = {
             jitterTexture = undefined;
 
             if (sceneRTT) {
+                quadRTT.geometry.dispose();
+                quadRTT.material.dispose();
                 sceneRTT = undefined;
             }
 
@@ -332,10 +319,7 @@ module.exports = {
 
         // the march reads the box off these uniforms, and only create() ever filled them
         if (typeof (changes.model_matrix) !== 'undefined' && !changes.model_matrix.timeSeries) {
-            const matrix = new THREE.Matrix4();
-
-            matrix.set.apply(matrix, changes.model_matrix.data);
-            matrix.decompose(
+            modelMatrix(changes.model_matrix).decompose(
                 obj.material.uniforms.translation.value,
                 obj.material.uniforms.rotation.value,
                 obj.material.uniforms.scale.value,
@@ -349,61 +333,34 @@ module.exports = {
             resolvedChanges.color_range = null;
         }
 
-        if (typeof (changes.volume) !== 'undefined' && !changes.volume.timeSeries && !isChunked(config)) {
-            if (obj.material.uniforms.volumeTexture.value.image.data.constructor
-                    === filterableScalarData(changes.volume.data).constructor
-                && obj.material.uniforms.volumeTexture.value.image.data.length === changes.volume.data.length
-                && obj.material.uniforms.volumeTexture.value.image.width === changes.volume.shape[2]
-                && obj.material.uniforms.volumeTexture.value.image.height === changes.volume.shape[1]
-                && obj.material.uniforms.volumeTexture.value.image.depth === changes.volume.shape[0]) {
-                obj.material.uniforms.volumeTexture.value.image.data = filterableScalarData(changes.volume.data);
-                obj.material.uniforms.volumeTexture.value.needsUpdate = true;
-
-                resolvedChanges.volume = null;
-            }
+        if (isChanged(changes, 'volume') && !isChunked(config)
+            && replaceTextureData(obj.material.uniforms.volumeTexture.value, changes.volume)) {
+            resolvedChanges.volume = null;
         }
 
-        if (typeof (changes.mask) !== 'undefined' && !changes.mask.timeSeries) {
-            if (obj.material.uniforms.mask.value !== null) {
-                if (obj.material.uniforms.mask.value.image.data.constructor === changes.mask.data.constructor
-                    && obj.material.uniforms.mask.value.image.width === changes.mask.shape[2]
-                    && obj.material.uniforms.mask.value.image.height === changes.mask.shape[1]
-                    && obj.material.uniforms.mask.value.image.depth === changes.mask.shape[0]) {
-                    obj.material.uniforms.mask.value.image.data = changes.mask.data;
-                    obj.material.uniforms.mask.value.needsUpdate = true;
-
-                    resolvedChanges.mask = null;
-                }
-            }
+        if (isChanged(changes, 'mask') && obj.material.uniforms.mask.value !== null
+            && replaceTextureData(obj.material.uniforms.mask.value, changes.mask)) {
+            resolvedChanges.mask = null;
         }
 
         if (typeof (changes.mask_opacities) !== 'undefined' && !changes.mask_opacities.timeSeries) {
             // maskOpacities is always a 256-entry array; the mask texture is what says whether
-            // the shader has USE_MASK at all, and without it the object has to be rebuilt
-            if (obj.material.uniforms.mask.value !== null) {
+            // the shader has USE_MASK at all, and without it the object has to be rebuilt; so it
+            // has when the opacities are cleared: there is no mask then, not one of zeros
+            if (obj.material.uniforms.mask.value !== null && changes.mask_opacities.data.length > 0) {
                 obj.material.uniforms.maskOpacities.value = ensure256size(changes.mask_opacities.data);
 
                 resolvedChanges.mask_opacities = null;
             }
         }
 
-        if ((typeof (changes.color_map) !== 'undefined' && !changes.color_map.timeSeries)
-            || (typeof (changes.opacity_function) !== 'undefined' && !changes.opacity_function.timeSeries)) {
-            const canvas = colorMapHelper.createCanvasGradient(
-                (changes.color_map && changes.color_map.data) || config.color_map.data,
-                1024,
-                1,
-                (changes.opacity_function && changes.opacity_function.data) || config.opacity_function.data,
-            );
-
-            obj.material.uniforms.colormap.value.image = canvas;
-            obj.material.uniforms.colormap.value.needsUpdate = true;
-
-            // the light map samples the same colormap node
-
-            resolvedChanges.color_map = null;
-            resolvedChanges.opacity_function = null;
-        }
+        updateColormap(
+            config,
+            changes,
+            resolvedChanges,
+            obj.material.uniforms.colormap.value,
+            { ramp: true, rgb: obj.material.userData.k3dRgbVolume },
+        );
 
         ['samples', 'alpha_coef', 'gradient_step',
             'roughness', 'metalness', 'light_scale'].forEach((key) => {

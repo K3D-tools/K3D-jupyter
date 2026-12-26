@@ -1,9 +1,6 @@
 const THREE = require('three');
-const BufferGeometryUtils = require('three/examples/jsm/utils/BufferGeometryUtils');
-const buffer = require('../../../core/lib/helpers/buffer');
-const MeshLine = require('../helpers/THREE.MeshLine')(THREE);
-const { getTwoColorsArray } = require('../helpers/Fn');
-const { generateArrow } = require('../helpers/Fn');
+const { colorsToFloat32Array } = require('../../../core/lib/helpers/buffer');
+const addArrows = require('../helpers/Arrows');
 const Text = require('./Text');
 const Fn = require('../helpers/Fn');
 
@@ -28,100 +25,39 @@ module.exports = {
         config.head_size = config.head_size || 1.0;
         config.line_width = config.line_width || 0.01;
 
-        const modelMatrix = new THREE.Matrix4();
         const originColor = new THREE.Color(config.origin_color);
         const headColor = new THREE.Color(config.head_color);
         const vectors = config.vectors.data;
         const origins = config.origins.data;
-        let colors = (config.colors && config.colors.data) || [];
-        const useHead = config.use_head;
-        const headSize = config.head_size;
-        const object = new THREE.Group();
-        let origin;
-        let destination;
-        let i;
-        const labelSize = config.label_size;
         const { labels } = config;
+        const object = new THREE.Group();
         const labelsObjects = [];
-        let heads = null;
-        const lineVertices = [];
-
-        // colours multiply origin_color and head_color, pair by pair
-        colors = colors.length > 0 ? tintPairs(buffer.colorsToFloat32Array(colors), originColor, headColor)
-            : getTwoColorsArray(originColor, headColor, (vectors.length / 3) * 2);
 
         if (vectors.length !== origins.length) {
-            throw new Error('vectors and origins should have the same length');
+            return Promise.reject(new Error('vectors and origins should have the same length'));
         }
 
-        if (colors && colors.length / 2 !== vectors.length) {
-            throw new Error('there should be 2 colors for each vector');
-        }
+        const colors = Fn.perItem(config, 'colors', (vectors.length / 3) * 2, 'vectors');
+        const removeArrows = addArrows(object, K3D, {
+            origins,
+            vectors,
+            // colours multiply origin_color and head_color, pair by pair
+            colors: colors ? tintPairs(colorsToFloat32Array(colors), originColor, headColor)
+                : Fn.getTwoColorsArray(originColor, headColor, (vectors.length / 3) * 2),
+            useHead: config.use_head,
+            headSize: config.head_size,
+            lineWidth: config.line_width,
+        });
 
-        const singleConeGeometry = new THREE.CylinderGeometry(
-            0,
-            0.025 * headSize,
-            0.2 * headSize,
-            5,
-            1,
-        ).translate(0, -0.1 * headSize, 0);
+        for (let i = 0; labels && i < vectors.length; i += 3) {
+            if (labels[i / 3]) {
+                const center = [0, 1, 2].map((c) => origins[i + c] + vectors[i + c] / 2);
 
-        for (i = 0; i < vectors.length; i += 3) {
-            origin = new THREE.Vector3(origins[i], origins[i + 1], origins[i + 2]);
-            destination = new THREE.Vector3(vectors[i], vectors[i + 1], vectors[i + 2]).add(origin);
-
-            heads = generateArrow(
-                useHead ? singleConeGeometry : null,
-                lineVertices,
-                heads,
-                origin,
-                destination,
-                new THREE.Color(colors[i * 2 + 3], colors[i * 2 + 4], colors[i * 2 + 5]),
-                0.2 * headSize,
-            );
-
-            if (labels) {
-                if (labels[i / 3]) {
-                    labelsObjects.push(
-                        createText(labels[i / 3], origin, destination, labelSize, K3D),
-                    );
-                }
+                labelsObjects.push(createText(labels[i / 3], center, config.label_size, K3D));
             }
         }
 
-        if (useHead) {
-            addHeads(heads, object);
-        }
-
-        let line = new MeshLine.MeshLine();
-        const material = new MeshLine.MeshLineMaterial({
-            color: new THREE.Color(1, 1, 1),
-            opacity: 1.0,
-            sizeAttenuation: true,
-            transparent: true,
-            lineWidth: config.line_width,
-            resolution: new THREE.Vector2(K3D.getWorld().width, K3D.getWorld().height),
-            side: THREE.DoubleSide,
-        }, K3D);
-
-        line.setGeometry(new Float32Array(lineVertices), true, null, colors);
-        line.geometry.computeBoundingSphere();
-        line.geometry.computeBoundingBox();
-
-        line = new THREE.Mesh(line.geometry, material);
-        object.add(line);
-
-        if (config.model_matrix) {
-            modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-            object.applyMatrix4(modelMatrix);
-        }
-
-        object.updateMatrixWorld();
-
-        const resizelistenerId = K3D.on(K3D.events.RESIZED, () => {
-            line.material.uniforms.resolution.value.x = K3D.getWorld().width;
-            line.material.uniforms.resolution.value.y = K3D.getWorld().height;
-        });
+        Fn.applyModelMatrix(object, config.model_matrix);
 
         return Promise.all(labelsObjects).then((texts) => {
             texts.forEach((text) => {
@@ -133,7 +69,7 @@ module.exports = {
                     text.onRemove();
                 });
 
-                K3D.off(K3D.events.RESIZED, resizelistenerId);
+                removeArrows();
             };
 
             return object;
@@ -165,23 +101,9 @@ function tintPairs(colors, originColor, headColor) {
     return colors;
 }
 
-function addHeads(heads, object) {
-    heads = BufferGeometryUtils.mergeGeometries(heads);
-    heads.computeBoundingSphere();
-    heads.computeBoundingBox();
-
-    object.add(
-        new THREE.Mesh(
-            heads,
-            new THREE.MeshBasicMaterial({ vertexColors: true }),
-        ),
-    );
-}
-
-function createText(text, origin, destination, labelSize, K3D) {
-    const center = origin.clone().add(destination).divideScalar(2);
+function createText(text, position, labelSize, K3D) {
     const textConfig = {
-        position: [center.x, center.y, center.z],
+        position,
         // reference_point, the name Text reads: camelCase here silently fell back to 'lb'
         reference_point: 'cb',
         text,

@@ -376,9 +376,18 @@ module.exports = function cinematic(K3D, renderer, hooks) {
             // recompile the program, and the first sample after that rebuilds the stratified
             // texture - warm up like a rebuild does, or the noise pattern shifts.
             proxy.syncMaterials();
-            backend.updateMaterials();
             materialsDirty = false;
             needsWarmup = true;
+
+            const settling = backend.updateMaterials();
+
+            if (settling !== null) {
+                buildPromise = settling.finally(() => {
+                    buildPromise = null;
+                });
+
+                return buildPromise.then(ensurePrepared);
+            }
         }
 
         if (key !== envKey) {

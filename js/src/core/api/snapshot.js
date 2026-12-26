@@ -105,13 +105,7 @@ module.exports = function snapshotApi(self, context) {
             });
 
             Object.keys(data.chunkList).forEach((k) => {
-                const chunk = data.chunkList[k];
-                world.chunkList[chunk.id] = {
-                    attributes: Object.keys(chunk).reduce((prev, p) => {
-                        prev[p] = serialize.deserialize(chunk[p]);
-                        return prev;
-                    }, {}),
-                };
+                self.setChunk(data.chunkList[k]);
             });
 
             data.objects.forEach((o) => {

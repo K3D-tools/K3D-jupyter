@@ -1,5 +1,5 @@
 const _ = require('../../lodash');
-const { getColorLegend } = require('../lib/colorMapLegend');
+const { getColorLegend, hasColorRange } = require('../lib/colorMapLegend');
 const objectsGUIProvider = require('../lib/objectsGUIprovider');
 
 /**
@@ -11,6 +11,15 @@ const objectsGUIProvider = require('../lib/objectsGUIprovider');
 module.exports = function toolsApi(self, context) {
     const { world, GUI, changeParameters } = context;
 
+    // by id: a folder may sit in a group, not in the tree's root
+    function refreshCheckboxes(property) {
+        Object.values(self.gui_map || {}).forEach(({ controllersMap }) => {
+            if (controllersMap[property]) {
+                controllersMap[property].updateDisplay();
+            }
+        });
+    }
+
     self.setSliceViewerMaskObjects = function (objectIds) {
         objectIds = _.cloneDeep(objectIds);
         self.parameters.sliceViewerMaskObjectIds.length = 0;
@@ -18,6 +27,10 @@ module.exports = function toolsApi(self, context) {
         objectIds.forEach((o) => {
             self.parameters.sliceViewerMaskObjectIds.push(o);
         });
+
+        if (world.controls.masks) {
+            world.controls.masks.release(objectIds);
+        }
 
         Object.keys(world.ObjectsListJson).forEach((id) => {
             const flag = self.parameters.sliceViewerMaskObjectIds.indexOf(parseInt(id, 10)) !== -1;
@@ -81,15 +94,7 @@ module.exports = function toolsApi(self, context) {
                 world.ObjectsListJson[newValue].sliceViewer = true;
             }
 
-            if (GUI.objects) {
-                Object.keys(GUI.objects.folders).forEach((k) => {
-                    GUI.objects.folders[k].controllers.forEach((controller) => {
-                        if (controller.property === 'sliceViewer') {
-                            controller.updateDisplay();
-                        }
-                    });
-                });
-            }
+            refreshCheckboxes('sliceViewer');
 
             world.controls.update();
             self.render();
@@ -97,6 +102,10 @@ module.exports = function toolsApi(self, context) {
     };
 
     self.setColorMapLegend = function (v) {
+        if (v === -1) { // auto
+            v = Object.values(world.ObjectsListJson).find(hasColorRange) || v;
+        }
+
         const newValue = v.id || v;
 
         if (self.parameters.colorbarObjectId !== newValue) {
@@ -113,15 +122,7 @@ module.exports = function toolsApi(self, context) {
                 world.ObjectsListJson[newValue].colorLegend = true;
             }
 
-            if (GUI.objects) {
-                Object.keys(GUI.objects.folders).forEach((k) => {
-                    GUI.objects.folders[k].controllers.forEach((controller) => {
-                        if (controller.property === 'colorLegend') {
-                            controller.updateDisplay();
-                        }
-                    });
-                });
-            }
+            refreshCheckboxes('colorLegend');
         }
 
         getColorLegend(self, world.ObjectsListJson[self.parameters.colorbarObjectId] || v);

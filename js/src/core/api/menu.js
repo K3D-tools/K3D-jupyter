@@ -10,6 +10,7 @@ const { cameraModeGUI } = require('../lib/cameraMode');
 const { cameraUpAxisGUI } = require('../lib/cameraUpAxis');
 const manipulate = require('../lib/manipulate');
 const objectsGUIProvider = require('../lib/objectsGUIprovider');
+const clippingPlanesGUIProvider = require('../lib/clippingPlanesGUIProvider');
 const timeSeries = require('../lib/timeSeries');
 
 /**
@@ -59,10 +60,10 @@ module.exports = function menuApi(self, context) {
             }
         }
 
-        GUI.controls.add(self.parameters, 'cameraAutoFit').onChange(changeParameters.bind(
-            self,
-            'camera_auto_fit',
-        ));
+        GUI.controls.add(self.parameters, 'cameraAutoFit').onChange((value) => {
+            self.setCameraAutoFit(value);
+            changeParameters.call(self, 'camera_auto_fit', value);
+        });
         GUI.controls.add(self.parameters, 'gridAutoFit').onChange((value) => {
             self.setGridAutoFit(value);
             changeParameters.call(self, 'grid_auto_fit', value);
@@ -315,7 +316,37 @@ module.exports = function menuApi(self, context) {
         Object.keys(world.ObjectsListJson).forEach((id) => {
             objectsGUIProvider.update(self, world.ObjectsListJson[id], GUI.objects, null);
         });
+
+        clippingPlanesGUIProvider(self, GUI.clippingPlanes);
+        manipulate.refreshManipulateGUI(self, GUI);
     }
 
-    return { initializeGUI };
+    function destroyGUI() {
+        if (!self.gui) {
+            return;
+        }
+
+        if (shared.removeFullscreenListener) {
+            shared.removeFullscreenListener();
+            shared.removeFullscreenListener = null;
+        }
+
+        Object.keys(self.gui_map || {}).forEach((id) => {
+            const folder = self.gui_map[id];
+
+            if (folder && folder.listenersId) {
+                self.off(self.events.OBJECT_REMOVED, folder.listenersId);
+            }
+        });
+
+        self.gui_map = {};
+        self.gui_groups = {};
+        self.gui_counts = {};
+        self.gui.destroy();
+        self.gui.domElement.remove();
+
+        self.gui = null;
+    }
+
+    return { initializeGUI, destroyGUI };
 };

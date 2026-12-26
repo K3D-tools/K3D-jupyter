@@ -86,7 +86,7 @@ FACTORIES = {
     "volume": lambda **kw: k3d.volume(np.zeros((2, 2, 2), np.float32), **kw),
     "volume_slice": lambda **kw: k3d.volume_slice(np.zeros((2, 2, 2), np.float32), **kw),
     "voxels": lambda **kw: k3d.voxels(np.zeros((2, 2, 2), np.uint8), **kw),
-    "voxels_group": lambda **kw: k3d.voxels_group([2, 2, 2], voxels=[], **kw),
+    "voxels_group": lambda **kw: k3d.voxels_group([2, 2, 2], **kw),
 }
 
 

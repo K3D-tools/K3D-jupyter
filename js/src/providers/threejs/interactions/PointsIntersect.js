@@ -18,6 +18,8 @@ function pixelToWorld(object, raycaster, K3D) {
 }
 
 module.exports = {
+    pixelToWorld,
+
     prepareGeometry(geometry) {
         const bvhGeometry = geometry.clone();
         const indices = [];
@@ -32,7 +34,7 @@ module.exports = {
     },
 
     Intersect(object, K3D) {
-        return function (raycaster) {
+        return function (raycaster, isShown = () => true) {
             const intersects = [];
 
             const inverseMatrix = new THREE.Matrix4();
@@ -45,9 +47,21 @@ module.exports = {
             const sizeToRadius = object.userData.pointSizeInPixels
                 ? pixelToWorld(object, raycaster, K3D) : 0.5;
 
-            let threshold = object.material.size * sizeToRadius || 1;
-            let localThreshold = threshold / ((object.scale.x + object.scale.y + object.scale.z) / 3);
-            let localThresholdSq = localThreshold * localThreshold;
+            const { size, sizes } = object.k3dPoints;
+            const largest = sizes ? sizes.reduce((max, v) => Math.max(max, v), 0) : size;
+            // the spheres scale with the object, a billboard keeps its size in the world
+            const isLocal = object.isInstancedMesh;
+            const reach = new THREE.Vector3().setScalar(largest * 0.5);
+
+            if (!isLocal) {
+                const e = inverseMatrix.elements;
+
+                reach.set(
+                    Math.hypot(e[0], e[4], e[8]),
+                    Math.hypot(e[1], e[5], e[9]),
+                    Math.hypot(e[2], e[6], e[10]),
+                ).multiplyScalar(largest * sizeToRadius);
+            }
 
             let ret = null;
 
@@ -64,39 +78,21 @@ module.exports = {
                         return threeMeshBVH.NOT_INTERSECTED;
                     }
 
-                    box.expandByScalar(localThreshold);
+                    box.expandByVector(reach);
                     return ray.intersectsBox(box) ? threeMeshBVH.INTERSECTED : threeMeshBVH.NOT_INTERSECTED;
                 },
                 intersectsTriangle(triangle, triangleIndex) {
                     const point = bvhIndex.getX(triangleIndex * 3);
-                    const distancesToRaySq = ray.distanceSqToPoint(triangle.a);
+                    const radius = (sizes ? sizes[point] : size) * sizeToRadius;
+                    const worldPoint = triangle.a.clone().applyMatrix4(object.matrixWorld);
+                    const distanceSq = isLocal ? ray.distanceSqToPoint(triangle.a)
+                        : raycaster.ray.distanceSqToPoint(worldPoint);
 
-                    if (object.geometry.attributes.sizes || object.isInstancedMesh) {
-                        if (object.isInstancedMesh) {
-                            const matrix = new THREE.Matrix4()
-                                .fromArray(object.instanceMatrix.array, point * 16);
-
-                            // the instance scale is relative to the icosahedron, which already has
-                            // point_size baked into its radius - and it is already in the object's
-                            // own space, so its scale must not divide it a second time
-                            localThreshold = (matrix.getMaxScaleOnAxis()
-                                * (object.userData.builtPointSize || 1.0)) / 2.0;
-                        } else {
-                            threshold = object.geometry.attributes.sizes.array[point] * sizeToRadius;
-                            localThreshold = threshold
-                                / ((object.scale.x + object.scale.y + object.scale.z) / 3);
-                        }
-
-                        localThresholdSq = localThreshold * localThreshold;
-                    }
-
-                    if (distancesToRaySq < localThresholdSq) {
+                    if (distanceSq < radius * radius) {
                         const distanceToPoint = ray.origin.distanceTo(triangle.a);
 
-                        if (distanceToPoint < closestDistance) {
+                        if (distanceToPoint < closestDistance && isShown(worldPoint)) {
                             closestDistance = distanceToPoint;
-
-                            const worldPoint = triangle.a.clone().applyMatrix4(object.matrixWorld);
 
                             ret = {
                                 object,
