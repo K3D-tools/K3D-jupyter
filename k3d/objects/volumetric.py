@@ -1,7 +1,9 @@
 """Volumetric objects for K3D."""
 
+import warnings
+
 import numpy as np
-from traitlets import Bool, HasTraits, List, TraitError, Unicode, validate
+from traitlets import Bool, HasTraits, List, TraitError, Unicode, observe, validate
 
 from ..helpers import (
     Array,
@@ -32,6 +34,28 @@ class ChunkedVolume(HasTraits):
         sync=True, **array_serialization_wrap("space_size")
     )
     fill_value = Float(default_value=0.0).tag(sync=True)
+
+    @validate("chunks")
+    def _validate_chunks(self, proposal):
+        chunks = proposal["value"]
+
+        if chunks:
+            size = np.max([np.shape(chunk["data"])[::-1] for chunk in chunks], axis=0)
+
+            if any(np.any(np.asarray(chunk["coord"]) % size) for chunk in chunks):
+                warnings.warn(
+                    "the coord of a chunk has to be a multiple of the size of a chunk, here %s: "
+                    "one that is not is drawn at the nearest multiple below" % size.tolist(),
+                    stacklevel=2,
+                )
+
+        return chunks
+
+    @observe("volume", "scalar_field")
+    def _dense_replaces_chunks(self, change):
+        # chunks come before the dense array: left there, the new one would never be drawn
+        if self.chunks and (isinstance(change["new"], dict) or np.size(change["new"]) > 0):
+            self.chunks = []
 
 
 class MarchingCubes(ChunkedVolume, DrawableWithCallback):

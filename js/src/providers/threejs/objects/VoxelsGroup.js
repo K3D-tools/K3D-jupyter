@@ -115,7 +115,8 @@ function prepareChunk(group, idx) {
         size: [group.voxels.shape[2], group.voxels.shape[1], group.voxels.shape[0]],
         offset: group.coord.data,
         multiple: group.multiple,
-        id: group.id || idx,
+        // one given inline has no id: negative, apart from those of chunks_ids
+        id: group.id || -(idx + 1),
         idx,
     };
 }
@@ -130,6 +131,66 @@ function knownChunks(K3D, ids) {
         }
 
         return Boolean(chunkList[id]);
+    });
+}
+
+function meshesOf(obj) {
+    return new Map(obj.children.filter((g) => g.voxel).map((g) => [g.voxel.chunk.id, g]));
+}
+
+// takes chunks out and puts chunks in by id; the neighbours of both see it across their borders
+function exchangeChunks(K3D, obj, removed, wanted) {
+    const meshes = meshesOf(obj);
+    const affectedIds = new Set();
+
+    removed.forEach((id) => {
+        const mesh = meshes.get(id);
+
+        mesh.voxel.chunk.voxels.neighbours.forEach((value) => {
+            affectedIds.add(value.id);
+        });
+
+        obj.remove(mesh);
+
+        if (obj.outlineBatches) {
+            obj.outlineBatches.remove(mesh);
+        }
+
+        obj.voxelsChunks = obj.voxelsChunks.filter((v) => v.id !== id);
+
+        mesh.children.forEach(({ geometry, material }) => {
+            geometry.dispose();
+            material.dispose();
+        });
+        meshes.delete(id);
+    });
+
+    const added = knownChunks(K3D, wanted);
+
+    added.forEach((id) => {
+        const chunk = prepareChunk(K3D.getWorld().chunkList[id].attributes, obj.voxelsChunks.length);
+
+        obj.voxelsChunks.push(chunk);
+        meshes.set(id, obj.addChunk(chunk));
+    });
+
+    obj.voxelsChunks.forEach((chunk) => {
+        chunk.voxels.setNeighbours(obj.voxelsChunks, chunk);
+    });
+
+    added.forEach((id) => {
+        const { chunk } = meshes.get(id).voxel;
+
+        affectedIds.add(chunk.id);
+        chunk.voxels.neighbours.forEach((value) => {
+            affectedIds.add(value.id);
+        });
+    });
+
+    affectedIds.forEach((id) => {
+        if (meshes.has(id)) {
+            obj.updateChunk(meshes.get(id).voxel.chunk, true);
+        }
     });
 }
 
@@ -165,77 +226,24 @@ module.exports = {
             chunkList,
             config.space_size.data,
             K3D,
-        );
+        ).then((obj) => {
+            obj.replaceChunk = (id) => exchangeChunks(K3D, obj, [id], [id]);
+
+            return obj;
+        });
     },
 
     update(config, changes, obj, K3D) {
         return VoxelsHelper.update(config, changes, obj, K3D, (resolvedChanges) => {
             if (typeof (changes.chunks_ids) !== 'undefined' && !changes.chunks_ids.timeSeries) {
-                const idsMap = {};
-                const affectedIds = new Set();
+                const ids = Array.from(meshesOf(obj).keys()).filter((id) => id > 0);
 
-                obj.children.forEach((g) => {
-                    if (g.voxel) {
-                        idsMap[g.voxel.chunk.id] = g;
-                    }
-                });
-
-                const ids = Object.keys(idsMap).reduce((p, v) => {
-                    p.push(parseInt(v, 10));
-                    return p;
-                }, []);
-
-                // Remove
-                _.difference(ids, changes.chunks_ids).forEach((id) => {
-                    idsMap[id].voxel.chunk.voxels.neighbours.forEach((value) => {
-                        affectedIds.add(value.id);
-                    });
-
-                    obj.remove(idsMap[id]);
-
-                    if (obj.outlineBatches) {
-                        obj.outlineBatches.remove(idsMap[id]);
-                    }
-
-                    obj.voxelsChunks = obj.voxelsChunks.filter((v) => v.id !== id);
-
-                    idsMap[id].children.forEach((mesh) => {
-                        mesh.geometry.dispose();
-                        mesh.material.dispose();
-                    });
-                    idsMap[id] = null;
-                });
-
-                const added = knownChunks(K3D, _.difference(changes.chunks_ids, ids));
-
-                // Add new
-                added.forEach((id) => {
-                    const chunk = prepareChunk(K3D.getWorld().chunkList[id].attributes, obj.voxelsChunks.length);
-                    const mesh = obj.addChunk(chunk);
-
-                    obj.voxelsChunks.push(chunk);
-                    idsMap[id] = mesh;
-                });
-
-                obj.voxelsChunks.forEach((chunk) => {
-                    chunk.voxels.setNeighbours(obj.voxelsChunks, chunk);
-                });
-
-                added.forEach((id) => {
-                    const { chunk } = idsMap[id].voxel;
-
-                    affectedIds.add(chunk.id);
-                    chunk.voxels.neighbours.forEach((value) => {
-                        affectedIds.add(value.id);
-                    });
-                });
-
-                // Update
-                affectedIds.forEach((id) => {
-                    if (idsMap[id]) {
-                        obj.updateChunk(idsMap[id].voxel.chunk, true);
-                    }
-                });
+                exchangeChunks(
+                    K3D,
+                    obj,
+                    _.difference(ids, changes.chunks_ids),
+                    _.difference(changes.chunks_ids, ids),
+                );
 
                 resolvedChanges.chunks_ids = null;
             }

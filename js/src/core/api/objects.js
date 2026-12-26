@@ -169,17 +169,29 @@ module.exports = function objectsApi(self, context) {
         return fittingSceneData;
     }
 
-    // resolves once the grid fits: the frame itself is not waited for
-    function refreshAfterEdit() {
-        const fitting = fitSceneData();
+    // what an object looks like, never how much room it takes
+    const LOOKS = ['color', 'colors', 'color_map', 'color_range', 'opacity', 'opacities', 'opacity_function',
+        'roughness', 'metalness', 'emissive', 'emissive_intensity', 'name', 'group'];
+    let checking = null;
 
-        if (fitting === null) {
+    // resolves once the grid fits: the frame itself is not waited for
+    function refreshAfterEdit(changes) {
+        if (changes && Object.keys(changes).every((key) => LOOKS.indexOf(key) !== -1)) {
             self.refreshAfterObjectsChange(true);
 
             return Promise.resolve();
         }
 
-        return fitting.then(() => {
+        // the check goes through every object: one for all the edits of a burst
+        if (checking === null) {
+            checking = Promise.resolve().then(() => {
+                checking = null;
+
+                return fitSceneData();
+            });
+        }
+
+        return checking.then(() => {
             self.refreshAfterObjectsChange(true);
         });
     }
@@ -396,7 +408,7 @@ module.exports = function objectsApi(self, context) {
             if (timeSeriesReload !== true) {
                 objectsGUIProvider.update(self, json, GUI.objects, changes);
 
-                return refreshAfterEdit().then(() => true);
+                return refreshAfterEdit(changes).then(() => true);
             }
 
             return Promise.resolve(true);
@@ -447,7 +459,7 @@ module.exports = function objectsApi(self, context) {
             dispatch(self.events.OBJECT_LOADED, loaded);
 
             if (timeSeriesReload !== true) {
-                return refreshAfterEdit().then(() => objects);
+                return refreshAfterEdit(changes).then(() => objects);
             }
 
             return objects;

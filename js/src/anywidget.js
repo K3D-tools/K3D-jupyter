@@ -273,6 +273,10 @@ function initObject({ model }) {
                     shape: property.shape,
                     compression_level: attrs.compression_level,
                 });
+            } else if (Array.isArray(property)) {
+                property = serialize.serialize(property);
+            } else if (property && property.timeSeries) {
+                property = serialize.serialize(_.pickBy(property, (v, k) => k !== 'timeSeries'));
             } else if (_.isObject(property) && property !== null) {
                 // force change detection for plain objects echoed back unchanged
                 property = { ...property, _lastModified: Date.now() };

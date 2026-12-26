@@ -72,3 +72,28 @@ def test_an_attribute_edit_of_a_thick_line_still_arrives():
     obj.attribute = np.linspace(1, 0, 30).astype(np.float32)
 
     np.testing.assert_array_equal(image(), fresh)
+
+
+@pytest.mark.parametrize("trait", ["color", "model_matrix"])
+def test_edits_of_many_objects_look_at_the_whole_scene_a_few_times(trait):
+    prepare()
+    meshes = [k3d.mesh(TRIANGLE + i, [[0, 1, 2]]) for i in range(30)]
+    for mesh in meshes:
+        pytest.plot += mesh
+    pytest.headless.sync(hold_until_refreshed=True)
+    js("""
+        window.boxes = 0;
+        window.outdated = K3DInstance.sceneDataOutdated;
+        K3DInstance.sceneDataOutdated = () => { window.boxes += 1; return window.outdated(); };
+    """)
+
+    try:
+        for mesh in meshes:
+            setattr(mesh, trait, 0xFF0000 if trait == "color" else k3d.transform(translation=[0, 0, 5]).model_matrix)
+        pytest.headless.sync(hold_until_refreshed=True)
+        looked = js("return window.boxes")
+    finally:
+        js("K3DInstance.sceneDataOutdated = window.outdated")
+
+    # the sync itself looks once
+    assert looked <= (1 if trait == "color" else 5)

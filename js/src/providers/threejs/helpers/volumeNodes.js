@@ -361,8 +361,9 @@ function rayOf(u) {
         .sub(u.translation.value).applyQuaternion(toBox()));
     const position = varying(matrix.mul(vec4(TSL.positionGeometry, 1.0)).xyz);
     const direction = normalize(position.sub(origin)).toVar();
-    const aabbMin = vec3(-0.5).mul(u.scale);
-    const aabbMax = vec3(0.5).mul(u.scale);
+    // a mirrored axis has a negative scale and the same box
+    const aabbMin = vec3(-0.5).mul(TSL.abs(u.scale));
+    const aabbMax = vec3(0.5).mul(TSL.abs(u.scale));
 
     return { origin, direction, ...intersectBox(origin, direction, aabbMin, aabbMax) };
 }
@@ -927,8 +928,8 @@ function createLightMapMaterial(u, clip, opts) {
         });
 
         const reducedSamples = u.samples.div(2.0);
-        const aabbMin = vec3(-0.5).mul(u.scale);
-        const aabbMax = vec3(0.5).mul(u.scale);
+        const aabbMin = vec3(-0.5).mul(TSL.abs(u.scale));
+        const aabbMax = vec3(0.5).mul(TSL.abs(u.scale));
         const box = intersectBox(local.sub(0.5).mul(u.scale), lightDirection.negate(), aabbMin, aabbMax);
         const backoff = length(u.scale.div(u.volumeMapSize)).toVar();
         const dist = select(box.tmin.greaterThanEqual(box.tmax), float(0.0), TSL.abs(box.tmax)).add(backoff).toVar();

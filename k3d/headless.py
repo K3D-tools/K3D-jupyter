@@ -409,6 +409,7 @@ class k3d_remote:
         self.thread.start()
 
         self._sync = _SyncState(k3d_plot)
+        self._synced = False
 
         @self.api.route("/<path:path>")
         def static_file(path):
@@ -478,16 +479,31 @@ class k3d_remote:
                 "k3dRefresh is not defined in the browser after 5 attempts."
             )
 
+        self._synced = True
+
         if hold_until_refreshed:
-            deadline = time.monotonic() + self.refresh_timeout
-            while not self.browser.execute_script("return window.refreshed"):
-                if time.monotonic() > deadline:
-                    raise TimeoutError(
-                        "window.refreshed was not set within %g s - the render never "
-                        "completed.%s"
-                        % (self.refresh_timeout, _browser_errors(self.browser))
-                    )
-                time.sleep(0.1)
+            self._wait_until_refreshed()
+
+    def _wait_until_refreshed(self):
+        deadline = time.monotonic() + self.refresh_timeout
+        while not self.browser.execute_script("return window.refreshed"):
+            if time.monotonic() > deadline:
+                raise TimeoutError(
+                    "window.refreshed was not set within %g s - the render never "
+                    "completed.%s"
+                    % (self.refresh_timeout, _browser_errors(self.browser))
+                )
+            time.sleep(0.1)
+
+    def _ensure_plot(self):
+        """The page builds its plot of the first sync: whatever asks for it sooner starts that."""
+        if self.browser.execute_script("return typeof(K3DInstance) !== 'undefined' && Boolean(K3DInstance)"):
+            return
+
+        if self._synced:
+            self._wait_until_refreshed()
+        else:
+            self.sync(hold_until_refreshed=True)
 
     def get_memory(self, collect=True):
         """The page's JS heap in megabytes, or None where the browser does not report it.
@@ -586,6 +602,7 @@ class k3d_remote:
         return self.browser.get_screenshot_as_png()
 
     def camera_reset(self, factor=1.5):
+        self._ensure_plot()
         self.browser.execute_script("K3DInstance.resetCamera(%f)" % factor)
         # refresh dom elements
         self.browser.execute_script("K3DInstance.refreshGrid()")
@@ -607,6 +624,7 @@ class k3d_remote:
            format and quality.
         """
         mime, quality = screenshot_encoding(format, quality)
+        self._ensure_plot()
 
         self._screenshot = None
         self._screenshot_ready.clear()

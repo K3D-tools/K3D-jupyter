@@ -23,27 +23,26 @@ function K3DVoxelsMap(config) {
         this._map.set(voxelKey(config, x, y, z), value);
 
         if (updateSparseVoxels) {
+            // a voxel may be listed more than once
+            const rows = [];
+
             for (let i = 0; i < v.length; i += 4) {
                 if (v[i] === x && v[i + 1] === y && v[i + 2] === z) {
-                    if (value === 0) {
-                        // Remove
-                        newArray = new v.constructor(v.length - 4);
-
-                        newArray.set(v.subarray(0, i));
-                        newArray.set(v.subarray(i + 4, v.length), i);
-                        config.sparse_voxels.data = newArray;
-                        config.sparse_voxels.shape[0]--;
-                    } else {
-                        // Change
-                        v[i + 3] = value;
-                    }
-
-                    return;
+                    rows.push(i);
                 }
             }
 
-            // Add new
-            if (value !== 0) {
+            if (rows.length > 0 && value !== 0) {
+                rows.forEach((i) => { v[i + 3] = value; });
+            } else if (rows.length > 0) {
+                newArray = new v.constructor(v.length - 4 * rows.length);
+
+                [-4, ...rows].forEach((row, k) => {
+                    newArray.set(v.subarray(row + 4, k < rows.length ? rows[k] : v.length), row + 4 - 4 * k);
+                });
+                config.sparse_voxels.data = newArray;
+                config.sparse_voxels.shape[0] -= rows.length;
+            } else if (value !== 0) {
                 newArray = new v.constructor(v.length + 4);
 
                 newArray.set(v);

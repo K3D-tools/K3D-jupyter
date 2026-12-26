@@ -139,3 +139,35 @@ def test_poly_data_empty_and_misnamed():
     sphere.Update()
     with pytest.raises(ValueError, match="no point array 'normal' in the poly data; it has .'Normals'"):
         k3d.vtk_poly_data(sphere.GetOutput(), color_attribute=("normal", 0, 1))
+
+
+def test_the_box_of_points_masks_only_what_is_not_finite(monkeypatch):
+    points = np.random.default_rng(0).random((1000, 3), np.float32)
+    expected = np.stack([points.min(axis=0), points.max(axis=0)], axis=1).ravel()
+    asked = []
+    isfinite = np.isfinite
+    monkeypatch.setattr(np, "isfinite", lambda a, *args: asked.append(np.size(a)) or isfinite(a, *args))
+
+    np.testing.assert_allclose(k3d.points(points, point_size=1e-6).get_bounding_box(), expected, atol=1e-6)
+    assert max(asked, default=0) < 1000
+
+    gaps = np.concatenate([points, [[np.nan, 9, 9], [9, np.inf, 9]]]).astype(np.float32)
+    np.testing.assert_allclose(k3d.points(gaps, point_size=1e-6).get_bounding_box(), expected, atol=1e-6)
+
+
+def test_a_large_array_is_not_compared_element_by_element(monkeypatch):
+    from traitlets import Undefined
+
+    compared = []
+    monkeypatch.setattr(type(Undefined), "__eq__", lambda self, other: compared.append(1) or self is other,
+                        raising=False)
+    texture = k3d.texture(attribute=np.zeros((50, 50), np.float32), color_map=[0, 0, 0, 0, 1, 1, 1, 1])
+    assert len(compared) < 2500
+
+    # edited in place and assigned again: still sent
+    seen = []
+    texture.observe(lambda change: seen.append(change), "attribute")
+    values = texture.attribute
+    values[0, 0] = 1
+    texture.attribute = values
+    assert len(seen) == 1

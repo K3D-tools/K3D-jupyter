@@ -85,6 +85,18 @@ class TimeSeries(Union):
 
         return super().default(obj)
 
+    def set(self, obj, value):
+        # comparing whole arrays costs a call per element, only to notify whatever comes out
+        if not isinstance(value, np.ndarray):
+            super().set(obj, value)
+
+            return
+
+        new = self._validate(obj, value)
+        old = obj._trait_values.get(self.name, self.default_value)
+        obj._trait_values[self.name] = new
+        obj._notify_trait(self.name, old, new)
+
     def validate(self, obj, value):
         if not isinstance(value, dict):
             return super().validate(obj, value)

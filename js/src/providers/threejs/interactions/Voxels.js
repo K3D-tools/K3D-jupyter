@@ -1,4 +1,5 @@
 const THREE = require('three');
+const { MeshBVH } = require('three-mesh-bvh');
 const { viewModes } = require('../../../core/lib/viewMode');
 
 function updateObject(object, chunk) {
@@ -15,6 +16,13 @@ function updateObject(object, chunk) {
             previous.boundsTree = null;
             previous.dispose();
         }
+    }
+
+    const { geometry } = chunk.children[0];
+
+    // every pointer move casts a ray at it, and the tree sorts the faces as it does on creation
+    if (geometry.attributes.position.count > 0) {
+        geometry.boundsTree = new MeshBVH(geometry);
     }
 
     if (object.outlineBatches) {

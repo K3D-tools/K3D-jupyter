@@ -80,3 +80,21 @@ def test_what_only_a_new_plot_can_take_reaches_the_page(bundle, request, logarit
     # on WebGPU the precision comes from a reversed buffer instead
     assert (depth or reversed_depth) is logarithmic
     assert samples == 0
+
+
+def test_a_screenshot_and_a_camera_reset_need_no_sync_before_them(bundle, request):
+    if request.config.getoption("--no-browser"):
+        pytest.skip("needs a browser")
+
+    plot = k3d.plot(antialias=0)
+    plot += k3d.points([[0, 0, 0], [1, 1, 1]], point_size=0.5)
+    remote = k3d_remote(plot, get_headless_driver(), port=0, width=320, height=240)
+
+    try:
+        remote.camera_reset()
+        first = remote.get_screenshot()
+        remote.sync(hold_until_refreshed=True)
+        assert remote.browser.execute_script("return K3DInstance.getWorld().K3DObjects.children.length") == 1
+        assert len(first) > 1000
+    finally:
+        remote.close()

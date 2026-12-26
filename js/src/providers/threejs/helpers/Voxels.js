@@ -265,6 +265,12 @@ function rebuildChunk(object, forRebuild) {
     forRebuild.clear();
 }
 
+// a chunk edited live that was moved or resized: its mesh and its map were made for another place
+function isElsewhere({ offset, size }, { coord, voxels }) {
+    return Boolean(coord && voxels.shape)
+        && [0, 1, 2].some((axis) => offset[axis] !== coord.data[axis] || size[axis] !== voxels.shape[2 - axis]);
+}
+
 module.exports = {
     create(config, voxelsChunks, size, K3D) {
         const forRebuild = new Set();
@@ -308,6 +314,12 @@ module.exports = {
             object.updateChunk = function (chunk, skipNeighbours) {
                 object.children.some((obj) => {
                     if (obj.voxel && obj.voxel.chunk.id === chunk.id) {
+                        if (object.replaceChunk && isElsewhere(obj.voxel.chunk, chunk)) {
+                            object.replaceChunk(chunk.id);
+
+                            return true;
+                        }
+
                         obj.voxel.chunk.voxels.data = chunk.voxels.data;
 
                         forRebuild.add(chunk.id);

@@ -919,12 +919,22 @@ def get_bounding_box_points(arr, model_matrix, radius=0.0):
     """
     d = _flatten_frames(arr)
     points = d[:d.shape[0] // 3 * 3].reshape(-1, 3)
-    points = points[np.isfinite(points).all(axis=1)]
 
     if points.shape[0] == 0:
         return None
 
-    boundary = np.dstack([points.min(axis=0) - radius, points.max(axis=0) + radius]).flatten()
+    # a mask copies every point: only where the ends show that some are not finite
+    ends = np.array([[column.min(), column.max()] for column in points.T])
+
+    if not np.isfinite(ends).all():
+        points = points[np.isfinite(points).all(axis=1)]
+
+        if points.shape[0] == 0:
+            return None
+
+        ends = np.array([[column.min(), column.max()] for column in points.T])
+
+    boundary = (ends + [-radius, radius]).flatten()
 
     return get_bounding_box(model_matrix, boundary)
 

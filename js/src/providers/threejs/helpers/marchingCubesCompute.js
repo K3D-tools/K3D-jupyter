@@ -355,7 +355,9 @@ module.exports = {
 
         return width > 1 && height > 1 && length > 1
             && Math.max(width, height, length) <= limits.maxTextureDimension3D
-            && Math.ceil(rows / GROUP) <= limits.maxComputeWorkgroupsPerDimension;
+            && Math.ceil(rows / GROUP) <= limits.maxComputeWorkgroupsPerDimension
+            // a GPU may take denormals, and differences of values this small, for zero
+            && data.some((value) => Math.abs(value) > 1e-30);
     },
 
     /**
