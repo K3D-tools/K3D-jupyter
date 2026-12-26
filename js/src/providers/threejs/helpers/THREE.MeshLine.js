@@ -287,7 +287,7 @@ module.exports = function (THREE) {
             const w = select(
                 sizeAttenuation.equal(1.0),
                 // a hair over a pixel, or a distant line breaks up
-                max(pixelWidth.mul(unit).mul(2.08), lineWidth.mul(width).mul(unit)),
+                max(pixelWidth.mul(unit).mul(3.6 / Math.sqrt(3.0)), lineWidth.mul(width).mul(unit)),
                 pixelWidth.mul(lineWidth).mul(width).mul(unit),
             );
 

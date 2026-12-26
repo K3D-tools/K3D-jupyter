@@ -6,6 +6,9 @@ const MeshLine = require('../helpers/THREE.MeshLine')(THREE);
 const { pow10ceil } = require('../../../core/lib/helpers/math');
 const { recalculateFrustum } = require('../helpers/Fn');
 
+// the grid and the compass keep the look they had when a line was drawn 1.8 / tan(60) of its width
+const LINE_LOOK = 1.8 / Math.sqrt(3.0);
+
 // The grid, its tick labels and the axes helper, rebuilt from the scene's bounding box - which is
 // also what decides the camera's clipping range.
 
@@ -49,7 +52,7 @@ function generateAxesHelper(K3D, axesHelper) {
         colors: { data: [colors[0], colors[0], colors[1], colors[1], colors[2], colors[2]] },
         origins: { data: [0, 0, 0, 0, 0, 0, 0, 0, 0] },
         vectors: { data: [].concat(directions.x, directions.y, directions.z) },
-        line_width: 0.05,
+        line_width: 0.05 * LINE_LOOK,
         head_size: 2.5,
     }, K3D);
 
@@ -426,7 +429,7 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
                     opacity: 0.75,
                     sizeAttenuation: true,
                     transparent: true,
-                    lineWidth: minorScale * 0.052,
+                    lineWidth: minorScale * 0.05 * LINE_LOOK,
                     resolution: new THREE.Vector2(K3D.getWorld().width, K3D.getWorld().height),
                     side: THREE.DoubleSide,
                 }, K3D);
