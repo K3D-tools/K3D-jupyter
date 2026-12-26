@@ -73,7 +73,7 @@ LIVE = {
     "mesh_volume": (lambda **kw: k3d.mesh(VERTICES, [[0, 1, 2]], **kw), "volume", FIELD),
     "surface": (lambda **kw: k3d.surface(FIELD[0], **kw), "attribute", FIELD[0]),
     "marching_cubes": (lambda **kw: k3d.marching_cubes(FIELD, level=9, **kw), "attribute", FIELD),
-    "texture": (lambda **kw: k3d.texture(**kw), "attribute", FIELD[0]),
+    "texture": (k3d.texture, "attribute", FIELD[0]),
     "volume_slice": (lambda **kw: k3d.volume_slice(**{"volume": None, **kw}), "volume", [FIELD, 2 * FIELD]),
 }
 

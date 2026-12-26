@@ -108,7 +108,7 @@ SERIES = {"0": np.eye(4), "1": np.diag([2, 2, 2, 1.0])}
     lambda **kw: k3d.mesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]], **kw),
     lambda **kw: k3d.voxels(np.ones((2, 2, 2), np.uint8), **kw),
     lambda **kw: k3d.text("a", **kw),
-    lambda **kw: k3d.light(**kw),
+    k3d.light,
 ], ids=["points", "mesh", "voxels", "text", "light"])
 def test_factories_take_a_model_matrix_series(make):
     series = make(model_matrix=SERIES, translation=[1, 2, 3]).model_matrix

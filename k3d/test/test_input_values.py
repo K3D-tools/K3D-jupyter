@@ -21,9 +21,10 @@ def test_a_masked_value_is_not_in_the_color_range(factory):
 
 
 def test_the_range_of_a_large_constant_is_not_empty():
-    low, high = check_attribute_color_range(np.full(4, 2e7, np.float32))
+    color_range = check_attribute_color_range(np.full(4, 2e7, np.float32))
 
-    assert np.float32(low) < np.float32(high)
+    assert len(color_range) == 2
+    assert np.float32(color_range[0]) < np.float32(color_range[1])
 
 
 @pytest.mark.parametrize("key", [np.int64, np.float32])

@@ -102,7 +102,7 @@ class TimeSeries(Union):
                 raise TraitError("%s: a time series is keyed by time, not by %r" % (self.name, key)) from None
 
         value = {key.item() if isinstance(key, np.generic) else key: frame for key, frame in value.items()}
-        error = None
+        error = TraitError("%s: takes no time series" % self.name)
 
         with obj.cross_validation_lock:
             for trait in self.trait_types[:len(self.value_traits)]:
