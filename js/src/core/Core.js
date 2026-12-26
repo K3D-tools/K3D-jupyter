@@ -98,7 +98,10 @@ function K3D(provider, targetDOMNode, parameters) {
     };
 
     this.resizeHelper = function () {
-        if (!self.disabling) {
+        // out of the document it measures nothing; its size comes back with its place
+        const away = self.keepDetached && !world.targetDOMNode.isConnected;
+
+        if (!self.disabling && !away) {
             if (self.gui) {
                 self.gui.domElement.parentNode.style['max-height'] = `${world.targetDOMNode.offsetHeight}px`;
             }

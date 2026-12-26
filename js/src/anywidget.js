@@ -198,6 +198,15 @@ function saveChanges(model, key, value, { owner = model, always = false } = {}) 
     }
 }
 
+// the kernel reads the ticks sent during a cell after it: each names the time set in Python it
+// follows, so that one from before the latest does not overwrite it
+function saveTime(view, time) {
+    view._k3dOwnChange = (view._k3dOwnChange || 0) + 1;
+    view.model.set('_tick', [view.model.get('_time_rev'), time]);
+    view._k3dOwnChange -= 1;
+    saveChanges(view.model, 'time', time, { owner: view });
+}
+
 // an answer equal to the previous one would not reach the kernel; base64 and HTML ignore the newline
 function saveAnswer(view, key, value) {
     saveChanges(view.model, key, value === view.model.get(key) ? `${value}\n` : value, { owner: view });
@@ -379,7 +388,17 @@ const PLOT_HANDLERS = {
     height: (v) => { v.containerEnvelope.style.height = `${v.model.get('height')}px`; },
     grid: (v) => v.K3DInstance.setGrid(v.model.get('grid')),
     render_on_change: (v) => v.K3DInstance.setRenderOnChange(v.model.get('render_on_change')),
-    camera: (v) => v.K3DInstance.setCamera(v.model.get('camera')),
+    camera: (v) => {
+        // sent back, a camera of a loop would reach the kernel after the loop and undo its end
+        v.pendingCamera = null;
+        v.cameraFromKernel = true;
+
+        try {
+            v.K3DInstance.setCamera(v.model.get('camera'));
+        } finally {
+            v.cameraFromKernel = false;
+        }
+    },
     camera_animation: (v) => v.K3DInstance.setCameraAnimation(v.model.get('camera_animation')),
     clipping_planes: (v) => v.K3DInstance.setClippingPlanes(v.model.get('clipping_planes')),
     slice_viewer_mask_object_ids: (v) => v.K3DInstance.setSliceViewerMaskObjects(
@@ -507,6 +526,8 @@ function renderPlot({ model, el }) {
         lastCameraSync: Date.now(),
         cameraSyncTimeout: null,
         pendingCamera: null,
+        cameraFromKernel: false,
+        autoPlayed: false,
         evalInContext() {
             const K3DInstance = view.K3DInstance;
             // eslint-disable-next-line no-eval
@@ -709,6 +730,8 @@ function renderPlot({ model, el }) {
             return;
         }
 
+        // the cleanup below ends the plot, not a cell output folded for a while
+        view.K3DInstance.keepDetached = true;
         view.K3DInstance.setClearColor(model.get('background_color'));
         view.K3DInstance.setChunkList(REG.chunks);
 
@@ -721,6 +744,10 @@ function renderPlot({ model, el }) {
         requestMissingObjects(view, model.get('object_ids'));
 
         view.cameraChangeId = view.K3DInstance.on(view.K3DInstance.events.CAMERA_CHANGE, (control) => {
+            if (view.cameraFromKernel) {
+                return;
+            }
+
             const now = Date.now();
             const sinceLast = now - view.lastCameraSync;
 
@@ -783,15 +810,29 @@ function renderPlot({ model, el }) {
 
         view.GUIParametersChanges = view.K3DInstance.on(
             view.K3DInstance.events.PARAMETERS_CHANGE,
-            (change) => saveChanges(model, change.key, change.value, { owner: view }),
+            (change) => {
+                if (change.key === 'time') {
+                    saveTime(view, change.value);
+                } else {
+                    saveChanges(model, change.key, change.value, { owner: view });
+                }
+            },
         );
 
-        const playing = () => viewsOf(model).filter((v) => v.K3DInstance.autoPlayed);
+        const playing = () => viewsOf(model).filter((v) => v.autoPlayed);
 
         view.K3DInstance.leadsTime = () => playing()[0] === view;
 
-        view.autoPlayChange = view.K3DInstance.on(view.K3DInstance.events.AUTO_PLAY_CHANGE, () => {
+        view.autoPlayChange = view.K3DInstance.on(view.K3DInstance.events.AUTO_PLAY_CHANGE, (autoPlayed) => {
+            const led = playing()[0] === view;
+
+            view.autoPlayed = autoPlayed;
             saveChanges(model, '_auto_play', playing().length > 0, { owner: view });
+
+            // the ticks before the stop may be refused: where the time came to rest is not one of them
+            if (!autoPlayed && led) {
+                saveTime(view, view.K3DInstance.parameters.time);
+            }
         });
 
         // started before this view was there to hear it

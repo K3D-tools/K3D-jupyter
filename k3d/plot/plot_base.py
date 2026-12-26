@@ -6,7 +6,7 @@ from typing import List as TypingList
 
 import ipywidgets as widgets
 from traitlets import Any as TraitAny
-from traitlets import Bool, Dict, List, TraitError, Unicode, default, validate
+from traitlets import Bool, Dict, List, TraitError, Unicode, default, observe, validate
 
 from .._version import __version__ as version
 from .._widget import K3DAnyWidget
@@ -42,6 +42,9 @@ class PlotBase(K3DAnyWidget):
     screenshot_scale = Float().tag(sync=True)
     time = Float().tag(sync=True)
     _auto_play = Bool(False).tag(sync=True)
+    # counts the times set in Python; a tick of the page, [count, time], names the one it follows
+    _time_rev = Int(0).tag(sync=True)
+    _tick = List(default_value=[]).tag(sync=True)
     # what the views of one plot know each other by: every view gets a model object of its own
     _plot_id = Unicode(read_only=True).tag(sync=True)
 
@@ -239,6 +242,28 @@ class PlotBase(K3DAnyWidget):
     )
 
     objects: TypingList[Drawable] = []
+    _page_time = None
+
+    def set_state(self, sync_data):
+        """State from the page. A tick older than the last time set here is let go."""
+        if "_tick" in sync_data:
+            revision, time = sync_data["_tick"]
+            sync_data = {key: value for key, value in sync_data.items() if key not in ("_tick", "time")}
+
+            if revision == self._time_rev:
+                sync_data["time"] = time
+
+        self._page_time = sync_data.get("time")
+
+        try:
+            super().set_state(sync_data)
+        finally:
+            self._page_time = None
+
+    @observe("time")
+    def _count_time(self, change):
+        if change.new != self._page_time:
+            self._time_rev += 1
 
     def _handle_custom_msg(self, content, buffers):
         # the anywidget module lives under a blob: URL, so the HTML-snapshot button

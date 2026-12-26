@@ -170,6 +170,7 @@ module.exports = function (K3D) {
     let mouseCoordOnDown;
     let lastFrameTime = null;
     let wasAttached = false;
+    let away = false;
     const intervals = new Float32Array(64);
     let intervalsPtr = 0;
     let qualityFactor = 1.0;
@@ -279,9 +280,20 @@ module.exports = function (K3D) {
         // refresh() runs once from this initializer, so a bare "not in the document" test would
         // tear down a host that inserts its subtree later, Panel among them.
         if (attached) {
+            if (away) {
+                away = false;
+                K3D.render();
+            }
+
             wasAttached = true;
         } else if (wasAttached) {
-            K3D.disable();
+            // a host that says itself when the plot is over may put the node back, as a
+            // notebook does with a collapsed output
+            if (K3D.keepDetached) {
+                away = true;
+            } else {
+                K3D.disable();
+            }
         }
 
         if (K3D.disabling) {

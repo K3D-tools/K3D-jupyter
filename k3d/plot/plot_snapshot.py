@@ -87,6 +87,31 @@ def _inline_script(code: str) -> str:
 
 
 class PlotSnapshotMixin:
+    def _feed(
+            self,
+            generator: Generator[Any, Any, None],
+            trait: str,
+            decode: Callable[[str], Any],
+            finished: Callable[[], None] = lambda: None,
+    ) -> None:
+        """Run the generator, sending it each new value of `trait`, until it ends or raises."""
+
+        def step(value: Any) -> None:
+            try:
+                generator.send(value)
+            except BaseException as e:
+                self.unobserve(send_new_value, trait)
+                finished()
+
+                if not isinstance(e, StopIteration):
+                    raise
+
+        def send_new_value(change: Any) -> None:
+            step(decode(change.new))
+
+        self.observe(send_new_value, trait)
+        step(None)
+
     def fetch_screenshot(
             self, only_canvas: bool = False, format: Optional[str] = None, quality: Optional[float] = None
     ) -> None:
@@ -143,24 +168,11 @@ class PlotSnapshotMixin:
         def decorate(function: Callable[[], Generator[bytes, None, None]]) -> Callable[[], None]:
             @wraps(function)
             def inner() -> None:
-                generator = function()
-
-                def finish() -> None:
-                    self.unobserve(send_new_value, "screenshot")
+                def reset() -> None:
                     self._screenshot_encoding = ("png", None)
 
-                def send_new_value(change: Any) -> None:
-                    try:
-                        generator.send(base64.b64decode(change.new))
-                    except StopIteration:
-                        finish()
-
                 self._screenshot_encoding = chosen
-                self.observe(send_new_value, "screenshot")
-                try:
-                    generator.send(None)
-                except StopIteration:
-                    finish()
+                self._feed(function(), "screenshot", base64.b64decode, reset)
 
             return inner
 
@@ -191,16 +203,7 @@ class PlotSnapshotMixin:
 
         @wraps(generator_function)
         def inner() -> None:
-            generator = generator_function()
-
-            def send_new_value(change: Any) -> None:
-                try:
-                    generator.send(change.new)
-                except StopIteration:
-                    self.unobserve(send_new_value, "snapshot")
-
-            self.observe(send_new_value, "snapshot")
-            generator.send(None)
+            self._feed(generator_function(), "snapshot", str)
 
         return inner
 
@@ -242,16 +245,7 @@ class PlotSnapshotMixin:
 
         @wraps(generator_function)
         def inner() -> None:
-            generator = generator_function()
-
-            def send_new_value(change: Any) -> None:
-                try:
-                    generator.send(base64.b64decode(change.new))
-                except StopIteration:
-                    self.unobserve(send_new_value, "gltf")
-
-            self.observe(send_new_value, "gltf")
-            generator.send(None)
+            self._feed(generator_function(), "gltf", base64.b64decode)
 
         return inner
 
