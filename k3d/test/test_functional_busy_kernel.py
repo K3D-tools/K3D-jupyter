@@ -2,10 +2,12 @@
 import time
 
 import numpy as np
+import pytest
 
 import k3d
 
 CLOUD = np.random.default_rng(0).random((50, 3)).astype(np.float32)
+CLOSE = [2.0, -3.0, 1.2, 0, 0, 0, 0, 0, 1]
 CAMERA = "return plot(arguments[0]).getWorld().controls.getCameraArray();"
 
 
@@ -151,3 +153,58 @@ def test_a_folded_output_comes_back_alive(bridge):
 
     np.testing.assert_array_equal(back, bridge.image("fresh"))
     assert bridge.errors() == []
+
+
+def test_a_stop_with_nothing_playing_keeps_the_time_just_picked(bridge):
+    plot = bridge.plot(moving())
+    bridge.show(plot)
+
+    for python_after, wanted in ((None, 3.0), (5.0, 5.0)):
+        bridge.js("plot('view').GUI.controls.controllersMap.time.setValue(3)")
+        plot.stop_auto_play()
+
+        if python_after is not None:
+            plot.time = python_after
+
+        push(bridge)
+        bridge.pump()
+
+        assert plot.time == wanted
+        assert bridge.js("return plot('view').parameters.time") == wanted
+
+
+def test_a_late_tick_after_an_observer_leaves_page_and_kernel_together(bridge):
+    plot = bridge.plot(moving())
+    bridge.show(plot)
+    far = [4.0, 4.0, 4.0, 0, 0, 0, 0, 0, 1]
+
+    def jump(change):
+        if change.new == 3.0:
+            plot.time = 8.0
+            plot.camera = far
+
+    plot.observe(jump, "time")
+    slide = "plot('view').GUI.controls.controllersMap.time.setValue(arguments[0])"
+    camera_rev = plot._camera_rev
+
+    for value in (3, 3.1):
+        bridge.js(slide, value)
+
+    bridge.pump()
+    plot.set_state({"camera": CLOSE, "_camera_answer": [camera_rev, CLOSE]})
+
+    assert plot.time == pytest.approx(3.1)
+    assert bridge.js("return plot('view').parameters.time") == pytest.approx(3.1)
+    assert list(plot.camera) == far
+
+
+def test_a_time_set_before_the_camera_animation_is_taken_up(bridge):
+    plot = bridge.plot(k3d.points(CLOUD, point_size=0.1))
+    bridge.show(plot)
+    plot.time = 5.0
+    bridge.pump()
+    plot.camera_animation = {0: CLOSE, 10: [*CLOSE[:2], 3.0, *CLOSE[3:]]}
+    bridge.pump()
+
+    assert bridge.js("return plot('view').parameters.time") == 5.0
+    assert plot.time == 5.0

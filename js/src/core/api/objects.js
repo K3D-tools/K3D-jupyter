@@ -127,9 +127,13 @@ module.exports = function objectsApi(self, context) {
 
             if (node.material) {
                 [].concat(node.material).forEach((material) => {
-                    if (material.map) {
-                        material.map.dispose();
-                    }
+                    const { k3dColorMap } = material.userData;
+
+                    [...Object.values(material), k3dColorMap && k3dColorMap.value].forEach((value) => {
+                        if (value && value.isTexture) {
+                            value.dispose();
+                        }
+                    });
 
                     if (material.uniforms && material.uniforms.colormap && material.uniforms.colormap.value) {
                         material.uniforms.colormap.value.dispose();

@@ -105,6 +105,13 @@ def _srgb(linear):
     return np.where(linear <= 0.0031308, linear * 12.92, 1.055 * np.power(linear, 1.0 / 2.4) - 0.055)
 
 
+def _linear(color):
+    """Packed 0xRRGGBB, as displayed, to linear (glTF)."""
+    display = np.array([color >> 16 & 255, color >> 8 & 255, color & 255], dtype=np.float64) / 255
+
+    return np.where(display <= 0.04045, display / 12.92, ((display + 0.055) / 1.055) ** 2.4)
+
+
 def _pack(rgb):
     """Packed 0xRRGGBB out of rows of display-space floats in 0..1."""
     channels = np.clip(np.rint(np.asarray(rgb) * 255.0), 0, 255).astype(np.uint32)
@@ -597,7 +604,9 @@ class _Builder:
             reader.warn("vertex colours of unlit materials")
         if "COLOR_0" in attributes:
             rgba = attributes["COLOR_0"].astype(np.float32)
-            colors = _pack(_srgb(rgba[:, :3])).astype(np.uint32)
+            # Lines take their colours alone; meshes and points multiply them by the material
+            factor = 1.0 if triangles or mode == POINTS else _linear(params["color"])
+            colors = _pack(_srgb(rgba[:, :3] * factor)).astype(np.uint32)
             if rgba.shape[1] == 4:
                 opacities = rgba[:, 3].astype(np.float32)
 

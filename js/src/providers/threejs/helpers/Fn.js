@@ -662,13 +662,14 @@ module.exports = {
                 obj.material.uniforms.opacity.value = changes.opacity;
             }
 
-            if (K3D.parameters.depthPeels === 0) {
-                // alpha also comes from per-point opacities and from an opacity function, the
-                // same way every create() computes these two flags
-                const hasAlpha = nonEmpty(config.opacities) || nonEmpty(config.opacity_function);
+            // alpha also comes from per-point opacities and from an opacity function, the
+            // same way every create() computes these two flags
+            const hasAlpha = nonEmpty(config.opacities) || nonEmpty(config.opacity_function);
 
-                obj.material.depthWrite = changes.opacity === 1.0 && !hasAlpha;
-                obj.material.transparent = changes.opacity !== 1.0 || hasAlpha;
+            obj.material.transparent = changes.opacity !== 1.0 || hasAlpha;
+
+            if (K3D.parameters.depthPeels === 0) {
+                obj.material.depthWrite = !obj.material.transparent;
             }
 
             obj.material.needsUpdate = true;

@@ -145,6 +145,10 @@ module.exports = function cameraApi(self, context) {
     self.setCameraAnimation = function (config) {
         self.parameters.cameraAnimation = config;
 
+        if (config && Object.keys(config).length > 0) {
+            timeSeries.adoptRequestedTime(self);
+        }
+
         if (GUI.controls) {
             timeSeries.refreshTimeScale(self, GUI);
         }

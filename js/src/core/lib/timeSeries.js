@@ -351,9 +351,10 @@ module.exports = {
         }, {});
     },
 
-    // the time asked for before there was a series to hold it, once `incoming` objects bring one
-    adoptRequestedTime(K3D, incoming, changes = null) {
-        const bringsSeries = incoming.some((json, i) => {
+    // the time asked for before there was a series to hold it, once `incoming` objects bring one,
+    // or the camera got its animation
+    adoptRequestedTime(K3D, incoming = null, changes = null) {
+        const bringsSeries = incoming === null || incoming.some((json, i) => {
             const change = changes && changes[i];
             const news = change && !change.visible ? change : json;
 
@@ -364,7 +365,7 @@ module.exports = {
             return;
         }
 
-        const { min, max } = getObjectsWithTimeSeriesAndMinMax(K3D, incoming);
+        const { min, max } = getObjectsWithTimeSeriesAndMinMax(K3D, incoming || []);
         const requested = typeof (K3D.requestedTime) === 'number' ? K3D.requestedTime : K3D.parameters.time;
 
         K3D.parameters.time = Math.min(Math.max(requested, min), max);

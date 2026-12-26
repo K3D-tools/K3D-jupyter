@@ -406,6 +406,8 @@ module.exports = function (THREE) {
             removePointer(event);
 
             if (scope._pointers.length === 0) {
+                // the end of a touch, read with its last finger still counted, leaves a touch state
+                _state = STATE.NONE;
                 scope.domElement.releasePointerCapture(event.pointerId);
 
                 scope.domElement.removeEventListener('pointermove', onPointerMove);
@@ -415,6 +417,10 @@ module.exports = function (THREE) {
 
         function onPointerCancel(event) {
             removePointer(event);
+
+            if (scope._pointers.length === 0) {
+                _state = STATE.NONE;
+            }
         }
 
         function keydown(event) {

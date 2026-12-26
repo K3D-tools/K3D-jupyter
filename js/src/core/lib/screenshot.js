@@ -15,8 +15,8 @@ function getScreenshot(K3D, scale, onlyCanvas) {
         // lowers to hold minimum_fps, so a file would shrink because the last frames were slow, and
         // the display's pixel ratio would make the same plot produce different files on different
         // machines. With minimum_fps off, which is the default, this is what the canvas already is.
-        const width = Math.floor(world.width * scale);
-        const height = Math.floor(world.height * scale);
+        const width = Math.max(1, Math.floor(world.width * scale));
+        const height = Math.max(1, Math.floor(world.height * scale));
 
         finalCanvas.width = width;
         htmlElementCanvas.width = width;
@@ -109,8 +109,8 @@ function screenshotGUI(gui, K3D) {
 
                     FileSaver.saveAs(blob, filename);
                 });
-            }, () => {
-                console.error('Failed to render screenshot.');
+            }, (e) => {
+                console.error('Failed to render screenshot.', e);
             });
         },
     };

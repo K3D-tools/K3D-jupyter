@@ -322,11 +322,9 @@ module.exports = function installLighting(K3D, self) {
             self.scene.environment = environmentTarget.texture;
 
             const rotation = environmentRotation(K3D);
-            // the angles WebGLRenderer negated, conjugated by the y flip r186 sampled PMREMs with and r187 dropped
-            const raster = new THREE.Euler(rotation.x, -rotation.y, rotation.z, rotation.order);
 
-            self.scene.environmentRotation.copy(raster);
-            self.scene.backgroundRotation.copy(raster);
+            self.scene.environmentRotation.copy(rotation);
+            self.scene.backgroundRotation.copy(rotation);
             self.scene.background = null;
         } else {
             self.scene.environment = null;

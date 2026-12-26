@@ -248,7 +248,9 @@ class PlotBase(K3DAnyWidget):
     objects: TypingList[Drawable] = []
     # what the page answers, and the trait that counts how often Python set it
     _counters = {"time": "_time_rev", "camera": "_camera_rev"}
-    _from_page = False
+    # what the page is telling just now; its observers may set something else meanwhile
+    _from_page = {}
+    _corrected = frozenset()
 
     def set_state(self, sync_data):
         """State from the page. An answer older than what was last set here is let go."""
@@ -264,12 +266,21 @@ class PlotBase(K3DAnyWidget):
                 if answer[0] == getattr(self, counter):
                     sync_data[key] = answer[1]
 
-        self._from_page = True
+        waiting = self._corrected - sync_data.keys()
+        overtaken = self._corrected - waiting
+        self._corrected = frozenset()
+        self._from_page = sync_data
 
         try:
             super().set_state(sync_data)
         finally:
-            self._from_page = False
+            self._from_page = {}
+
+        # it was on its way when an observer corrected the one before: the page shows the correction
+        for name in overtaken - self._corrected:
+            self.send_state(name)
+
+        self._corrected |= waiting
 
     def send_state(self, key=None):
         """The count goes with the value: an answer sent between the two would pass for a newer one."""
@@ -283,7 +294,11 @@ class PlotBase(K3DAnyWidget):
     def _count_set_here(self, proposal):
         name, value = proposal["trait"].name, proposal["value"]
 
-        if not self._from_page:
+        if name in self._from_page:
+            # not counted: the rest of a drag, on its way already, is newer
+            if not np.array_equal(self._from_page[name], value):
+                self._corrected |= {name}
+        else:
             self._trait_values[self._counters[name]] = getattr(self, self._counters[name]) + 1
 
             # no change here, but the page may have moved since

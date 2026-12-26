@@ -207,3 +207,52 @@ def test_a_key_let_go_in_another_window_does_not_stay_down(bridge):
 
     np.testing.assert_allclose(before, CAMERA, atol=1e-3)
     assert turned(before, after) > 5
+
+
+@pytest.mark.parametrize("make, trait", [
+    (lambda: k3d.line([[0, 0, 0], [1, 1, 1]], width=0.02), "width"),
+    (lambda: k3d.points(POINTS, point_size=0.2), "point_size"),
+    (lambda: k3d.text("k3d", size=0.5), "size"),
+    (lambda: k3d.vectors(POINTS, POINTS, head_size=0.3, line_width=0.02), "line_width"),
+    (lambda: k3d.volume(BALL, gradient_step=0.005, **WINDOW), "gradient_step"),
+    (lambda: k3d.label("k3d", max_length=0.8), "max_length"),
+], ids=["width", "point_size", "size", "line_width", "gradient_step", "max_length"])
+def test_the_wheel_over_a_field_of_a_size_stays_in_what_python_takes(bridge, make, trait):
+    obj = make()
+    bridge.show(bridge.plot(obj))
+    before = getattr(obj, trait)
+
+    for turn, lower in ((100, True), (-100, False)):
+        for _ in range(3):
+            bridge.js("""
+                const { $input } = plot('view').gui_map[arguments[0]].controllersMap[arguments[1]];
+                $input.focus();
+                $input.dispatchEvent(new Event('focus'));
+                $input.dispatchEvent(new WheelEvent('wheel', { deltaY: arguments[2], cancelable: true }));
+            """, obj.id, trait, turn)
+            bridge.pump()
+
+        value = getattr(obj, trait)
+        page = bridge.js("return plot('view').getWorld().ObjectsListJson[arguments[0]][arguments[1]]", obj.id, trait)
+        assert page == pytest.approx(value, abs=1e-5)
+
+        if trait == "max_length":
+            assert 0 <= value <= 1  # a slider, from end to end in a notch
+        else:
+            assert before / 3 < value < before if lower else value > before / 3
+
+
+@pytest.mark.parametrize("mode", ["trackball", "orbit"])
+def test_the_mouse_turns_the_camera_right_after_a_touch(bridge, mode):
+    bridge.show(bridge.plot(quad(), camera_mode=mode, menu_visibility=False))
+    x, y = bridge.js("const box = plot('view').getWorld().targetDOMNode.getBoundingClientRect();"
+                     "return [box.x + 240, box.y + 180]")
+
+    for kind, points in (("touchStart", [{"x": x, "y": y}]), ("touchEnd", [])):
+        bridge.browser.execute_cdp_cmd("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+    bridge.pump()
+    before = camera(bridge)
+    bridge.drag((240, 180), (300, 180))
+
+    assert turned(before, camera(bridge)) > 5

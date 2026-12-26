@@ -629,7 +629,14 @@ function renderPlot({ model, el }) {
             }
 
             if (obj.msg_type === 'stop_auto_play') {
+                const played = view.autoPlayed;
+
                 view.K3DInstance.stopAutoPlay();
+
+                // nothing to stop, but the time picked here was refused together with the ticks
+                if (!played && viewsOf(model)[0] === view && !viewsOf(model).some((v) => v.autoPlayed)) {
+                    saveAnswered(view, 'time', view.K3DInstance.parameters.time);
+                }
             }
 
             if (obj.msg_type === 'reset_camera') {

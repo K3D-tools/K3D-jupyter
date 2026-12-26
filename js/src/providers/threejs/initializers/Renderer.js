@@ -9,6 +9,7 @@ const createAO = require('./passes/ao');
 const createDepthPeel = require('./passes/depthPeel');
 const createCinematicPresenter = require('./cinematic/present');
 const { createAODepthMaterial } = require('./passes/ao');
+const { recalculateFrustum } = require('../helpers/Fn');
 
 const { uniform } = THREE.TSL;
 
@@ -342,6 +343,8 @@ module.exports = function (K3D) {
 
             applyClippingPlanes();
 
+            // the grid, loaded between two strips, leaves the frustum of the strip: labels are placed by it
+            recalculateFrustum(self.camera);
             K3D.dispatch(K3D.events.BEFORE_RENDER);
 
             ao.compute(size.x, size.y);
@@ -698,7 +701,14 @@ module.exports = function (K3D) {
     }
 
     this.renderOffScreen = function (width, height) {
-        return self.ready.then(() => (K3D.parameters.renderer === 'cinematic'
+        return self.ready.then(() => {
+            const { maxTextureSize: limit } = K3D.gpuInfo;
+
+            if (Math.max(width, height) > limit) {
+                throw new Error(`K3D: a ${width}x${height} screenshot is over the ${limit} px this GPU can draw: `
+                    + 'lower screenshot_scale');
+            }
+        }).then(() => (K3D.parameters.renderer === 'cinematic'
             ? cinematicPresenter.offScreen(width, height)
             : frameFinished().then(() => renderOffScreen(width, height))));
     };

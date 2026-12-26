@@ -629,6 +629,20 @@ def test_indexed_points_draw_only_the_vertices_they_name():
     np.testing.assert_array_equal(points.colors, [0x0000FF, 0xFF0000])
 
 
+def test_the_colours_of_lines_are_multiplied_by_the_material():
+    doc = Document()
+    positions = np.arange(6, dtype=np.float32).reshape(2, 3)
+    rgb = np.array([[1, 1, 1], [0, 0.5, 1]], np.float32)
+    material = doc.material(pbrMetallicRoughness={"baseColorFactor": [0.5, 1, 0.25, 1]})
+    doc.mesh([{"attributes": {"POSITION": doc.accessor(positions), "COLOR_0": doc.accessor(rgb)},
+               "mode": 1, "material": material}])
+
+    colors = only(read(doc, up="z")).colors
+    channels = colors[:, None] >> np.array([16, 8, 0]) & 255
+
+    np.testing.assert_allclose(channels, [[188, 255, 137], [0, 188, 137]], atol=1)
+
+
 def test_what_is_left_out_is_said_once():
     doc = Document()
     doc.mesh([doc.triangle(material=doc.material(extensions={"KHR_materials_clearcoat": {}}))])

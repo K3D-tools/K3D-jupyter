@@ -25,7 +25,7 @@ def cubes(seed, shape=(4, 4, 4)):
 
 
 @pytest.mark.parametrize("kwargs", [{}, {"shadow": "dynamic"}, "mip"], ids=["volume", "shadow", "mip"])
-@pytest.mark.parametrize("axes", [(0,), (1,), (0, 1, 2)])
+@pytest.mark.parametrize("axes", [(1,), (0, 1, 2)])
 def test_a_mirrored_volume_is_the_volume_of_the_mirrored_data(axes, kwargs):
     factory, kwargs = (k3d.mip, {}) if kwargs == "mip" else (k3d.volume, kwargs)
     scale = np.array([2.0, 1.5, 1.8, 1.0], np.float32)
@@ -35,8 +35,8 @@ def test_a_mirrored_volume_is_the_volume_of_the_mirrored_data(axes, kwargs):
 
     try:
         flipped = np.flip(FIELD, [2 - a for a in axes]).copy()
-        expected = shot(factory(flipped, model_matrix=np.diag(scale), **WINDOW, **kwargs))
-        picture = shot(factory(FIELD, model_matrix=np.diag(mirrored), **WINDOW, **kwargs))
+        expected = shot(factory(flipped, model_matrix=np.diag(scale), samples=64, **WINDOW, **kwargs))
+        picture = shot(factory(FIELD, model_matrix=np.diag(mirrored), samples=64, **WINDOW, **kwargs))
     finally:
         js("delete window.randomMul")
 

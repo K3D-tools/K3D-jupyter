@@ -35,6 +35,8 @@ function slicedShape(json) {
     return volumeShape(json);
 }
 
+// fields of the panel that have to stay above zero
+const SIZES = ['head_size', 'line_width', 'size', 'point_size', 'samples', 'gradient_step'];
 const SLICES = { slice_x: 2, slice_y: 1, slice_z: 0 };
 
 function lastSlice(json, param) {
@@ -98,6 +100,11 @@ function update(K3D, json, GUI, changes) {
         folder.controllersMap[param] = controller;
 
         return controller;
+    }
+
+    // a free field of a size: a wheel notch changes it by a tenth, never to what Python refuses
+    function addSizeController(folder, obj, param) {
+        return addController(folder, obj, param, 1e-6).step((Math.abs(obj[param]) || 1) / 1000, false);
     }
 
     function addColorController(folder, obj, param) {
@@ -363,9 +370,13 @@ function update(K3D, json, GUI, changes) {
                 // the trait has no ceiling; 1 is neutral and a few times that is plenty
                 light_scale: [0.0, 4.0, 0.05],
                 mask_opacity: [0.0, 1.0, 0.01],
+                max_length: [0.0, 1.0, 0.01],
             };
 
-            addController(K3D.gui_map[json.id], json, param, ...(ranges[param] || []))
+            const isSize = SIZES.includes(param) && typeof (json[param]) === 'number';
+
+            (isSize ? addSizeController(K3D.gui_map[json.id], json, param)
+                : addController(K3D.gui_map[json.id], json, param, ...(ranges[param] || [])))
                 .onChange(changeParameter.bind(this, K3D, json, param));
         }
 
@@ -503,7 +514,7 @@ function update(K3D, json, GUI, changes) {
                 break;
             case 'width':
                 if (dependent.width()) {
-                    addController(K3D.gui_map[json.id], json, param).onChange(
+                    addSizeController(K3D.gui_map[json.id], json, param).onChange(
                         changeParameter.bind(this, K3D, json, param),
                     );
                 }
