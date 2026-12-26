@@ -426,7 +426,7 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
                     opacity: 0.75,
                     sizeAttenuation: true,
                     transparent: true,
-                    lineWidth: minorScale * 0.05,
+                    lineWidth: minorScale * 0.052,
                     resolution: new THREE.Vector2(K3D.getWorld().width, K3D.getWorld().height),
                     side: THREE.DoubleSide,
                 }, K3D);

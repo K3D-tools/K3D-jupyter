@@ -5,6 +5,7 @@ import pytest
 import k3d
 
 from .live_edit import differing, image, image_at, ink, shot
+from .plot_compare import prepare
 
 POINTS = np.array([[-1, 0, 0], [0, 0.5, 0.4], [1, -0.3, 0.1]], np.float32)
 MOVED = POINTS * [1, -1, 0.5]
@@ -110,3 +111,31 @@ def test_shader_series_beside_another_series():
     single = shot(line(shader="mesh", color=0x0000FF))
 
     assert differing(moment, single) == 0
+
+
+@pytest.mark.parametrize("fov", [20.0, 60.0, 100.0])
+def test_a_thick_line_is_as_wide_as_it_says_at_any_camera_angle(fov):
+    prepare()
+    plot = pytest.plot
+    before = plot.grid_visible, plot.camera_fov, plot.camera_auto_fit
+    plot.grid_visible, plot.camera_fov, plot.camera_auto_fit = False, fov, False
+    plot.camera = [0, -2.2 / np.tan(np.deg2rad(fov / 2)), 0, 0, 0, 0, 0, 0, 1]
+    ends = np.array([[-1, 0, 0], [1, 0, 0]], np.float32)
+    strip = np.array([[-1, 0, -0.15], [1, 0, -0.15], [1, 0, 0.15], [-1, 0, 0.15]], np.float32)
+    heights = []
+
+    for obj in (
+        k3d.mesh(strip, [[0, 1, 2], [0, 2, 3]], side="double", color=0x0000FF),
+        k3d.line(ends, width=0.3, color=0x0000FF),
+        k3d.vectors(ends[:1], [[2, 0, 0]], use_head=False, line_width=0.3, color=0x0000FF),
+    ):
+        plot += obj
+        picture = image()
+        heights.append(int((picture[:, picture.shape[1] // 2, 0] < 200).sum()))
+        plot -= obj
+
+    plot.grid_visible, plot.camera_fov, plot.camera_auto_fit = before
+    pytest.headless.sync(hold_until_refreshed=True)
+
+    assert heights[0] > 30
+    assert max(abs(height - heights[0]) for height in heights) <= 2
