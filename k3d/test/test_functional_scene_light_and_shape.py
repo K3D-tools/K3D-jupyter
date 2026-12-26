@@ -185,3 +185,23 @@ def test_an_added_object_leaves_the_camera_to_its_animation(scene):
 
     assert pytest.headless.browser.execute_script(
         "return K3DInstance.getWorld().camera.position.toArray();") == pytest.approx([3, -3, 1], abs=1e-4)
+
+
+@pytest.mark.parametrize("renderer", ["simple", "advanced"])
+def test_a_point_is_lit_from_the_side_a_mesh_is(scene, renderer):
+    scene.renderer = renderer
+    scene.camera = [0, -3, 0, 0, 0, 0, 0, 0, 1]
+    shades = []
+
+    for shader in ("3d", "mesh"):
+        points = k3d.points([[0, 0, 0]], point_size=2, shader=shader, mesh_detail=5, color=0x808080)
+        scene += points
+        image = _image().mean(axis=2)
+        scene -= points
+        rows, columns = np.nonzero(image < 250)
+        middle = int(columns.mean())
+        third = (rows.max() - rows.min()) // 3
+        shades.append(image[rows.min() + third // 2, middle] - image[rows.max() - third // 2, middle])
+
+    # brighter above than below, on both
+    assert min(shades) > 5

@@ -86,8 +86,7 @@ function createImpostor(K3D, shader, opts) {
         return clip;
     })();
 
-    // gl_PointCoord's y ran downwards
-    const impostor = TSL.vec2(corner.x, corner.y.negate());
+    const impostor = corner;
     const distanceFromCenter = TSL.length(impostor);
     const normalizedDepth = TSL.sqrt(TSL.float(1.0).sub(distanceFromCenter.mul(distanceFromCenter)));
     // the sphere this fragment belongs to: with per-point sizes the uniform is the wrong radius
