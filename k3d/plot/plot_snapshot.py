@@ -1,5 +1,6 @@
 import base64
 import re
+import uuid
 from functools import wraps
 from typing import Any, Callable, Generator, List, Optional
 from typing import Dict as TypingDict
@@ -348,7 +349,7 @@ class PlotSnapshotMixin:
             # that trait carries anywidget's range, so the unpkg URL came out as k3d@~0.9.*
             template = template.replace("[VERSION]", version)
             template = template.replace("[HEIGHT]", str(self.height))
-            template = template.replace("[ID]", str(id(self)))
+            template = template.replace("[ID]", str(uuid.uuid4().int))
         # the title of every template carries it, and an unsubstituted placeholder is what a
         # viewer saw in its tab
         template = template.replace(

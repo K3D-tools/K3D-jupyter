@@ -3,6 +3,7 @@ const FileSaver = require('file-saver');
 const { GLTFExporter } = require('three/examples/jsm/exporters/GLTFExporter.js');
 const timeSeries = require('./timeSeries');
 const trilinearSampler = require('./helpers/trilinearSampler');
+const { bakeInjectedColorMap } = require('./helpers/bakeColorMap');
 
 // Text is drawn as DOM over the canvas and TextureText as camera-facing sprites, so neither has
 // geometry to hand over. Label is listed because it also keeps a stub line for its leader, which
@@ -98,6 +99,86 @@ function fieldCoordinate(at, { attribute, color_range: [low, high] }) {
     return withV(new THREE.BufferAttribute(u, 1));
 }
 
+const hasData = (field) => Boolean(field && field.data && field.data.length > 0);
+
+// the corners of one triangle, segment or point after another
+function cornersOf({ index, attributes, drawRange }, size, strip) {
+    const total = index ? index.count : attributes.position.count;
+    const from = Math.min(drawRange.start, total);
+    const count = Math.min(drawRange.count, total - from);
+    const at = (i) => (index ? index.getX(from + i) : from + i);
+
+    return strip ? Array.from({ length: Math.max(count - 1, 0) * 2 }, (unused, i) => at((i + 1) >> 1))
+        : Array.from({ length: count - (count % size) }, (unused, i) => at(i));
+}
+
+// a NaN vertex draws nothing, and has no place in a file: it goes with all that touches it
+function withoutGaps(geometry, size, strip) {
+    const { position } = geometry.attributes;
+    const finite = (i) => Number.isFinite(position.getX(i)) && Number.isFinite(position.getY(i))
+        && Number.isFinite(position.getZ(i));
+    let gap = false;
+
+    for (let i = 0; i < position.count && !gap; i++) {
+        gap = !finite(i);
+    }
+
+    if (!gap) {
+        return { geometry, segments: false };
+    }
+
+    const corners = cornersOf(geometry, size, strip);
+    const renumbered = new Map();
+    const index = [];
+
+    for (let i = 0; i < corners.length; i += size) {
+        const part = corners.slice(i, i + size);
+
+        if (part.every(finite)) {
+            part.forEach((from) => {
+                if (!renumbered.has(from)) {
+                    renumbered.set(from, renumbered.size);
+                }
+
+                index.push(renumbered.get(from));
+            });
+        }
+    }
+
+    const result = new THREE.BufferGeometry();
+
+    Object.keys(geometry.attributes).forEach((name) => {
+        const { array, itemSize, normalized } = geometry.attributes[name];
+        const kept = new array.constructor(renumbered.size * itemSize);
+
+        renumbered.forEach((to, from) => {
+            kept.set(array.subarray(from * itemSize, (from + 1) * itemSize), to * itemSize);
+        });
+        result.setAttribute(name, new THREE.BufferAttribute(kept, itemSize, normalized));
+    });
+    result.setIndex(index);
+
+    if (result.attributes.normal && !result.attributes.normal.array.every(Number.isFinite)) {
+        result.computeVertexNormals();
+    }
+
+    return { geometry: result, segments: strip };
+}
+
+// glTF draws the front of a one-sided surface: what shows its back is turned over
+function turnedOver(geometry) {
+    const { normal } = geometry.attributes;
+
+    geometry.setIndex(cornersOf(geometry, 3, false).map((at, i, all) => all[i - (i % 3) + 2 - (i % 3)]));
+    geometry.setDrawRange(0, Infinity);
+
+    if (normal) {
+        geometry.setAttribute('normal', new THREE.BufferAttribute(normal.array.map((n) => -n), 3));
+    }
+
+    return geometry;
+}
+
 function exportGeometry(source, { flat, wireframe, field }) {
     const geometry = new THREE.BufferGeometry();
 
@@ -115,7 +196,7 @@ function exportGeometry(source, { flat, wireframe, field }) {
         let attribute = source.attributes[name];
 
         // a mesh without normals is flat in glTF, and the ones a flat one carries are not drawn with
-        if (attribute.isInstancedBufferAttribute || (name === 'normal' && flat)) {
+        if (attribute.isInstancedBufferAttribute || (name === 'normal' && flat) || name === 'k3dColorMapValue') {
             return;
         }
         if (name === 'k3dFieldCoord') {
@@ -143,7 +224,9 @@ function exportMaterial(source, overrides) {
     const material = Object.create(source);
 
     material.uuid = THREE.MathUtils.generateUUID();
-    ['color', 'emissive'].forEach((key) => {
+    // K3D's own notes, of no use in a file
+    material.userData = {};
+    ['color', 'emissive', 'attenuationColor'].forEach((key) => {
         if (source[key]) {
             material[key] = source[key].clone().convertSRGBToLinear();
         }
@@ -192,13 +275,19 @@ function instanceColours(mesh) {
 // one instanced mesh per colour, steps coarser than 8 bits only when there are too many of them
 function exportInstances(mesh, geometry) {
     const colours = instanceColours(mesh);
+    const matrix = new THREE.Matrix4();
+    const drawn = colours.map((unused, i) => i).filter((i) => {
+        mesh.getMatrixAt(i, matrix);
+
+        return matrix.elements.every(Number.isFinite);
+    });
     let steps = 255;
     let groups;
 
     do {
         groups = new Map();
 
-        for (let i = 0; i < colours.length; i++) {
+        drawn.forEach((i) => {
             const key = colours[i].map((c) => Math.round(Math.min(Math.max(c, 0), 1) * steps)).join();
 
             if (!groups.has(key)) {
@@ -206,12 +295,10 @@ function exportInstances(mesh, geometry) {
             }
 
             groups.get(key).push(i);
-        }
+        });
 
         steps = Math.floor(steps * 0.8);
     } while (groups.size > MAX_COLOURS);
-
-    const matrix = new THREE.Matrix4();
 
     return Array.from(groups.values()).map((instances) => {
         const [r, g, b, opacity] = colours[instances[0]];
@@ -252,22 +339,57 @@ function exportScene(root, names, excluded, jsonOf) {
     const materials = new Map();
     const cachedMaterial = (source, overrides) => cached(materials, source, () => exportMaterial(source, overrides));
 
-    const copy = (node) => {
+    // under peels a material is not flagged as blended
+    const blended = (material, json) => Boolean(material.transparent || material.opacity < 1.0
+        || (material.map && material.map.userData.k3dAlpha)
+        || (json && (json.alpha_mode === 'blend' || hasData(json.opacity_function))));
+
+    const copy = (node, owner) => {
+        const json = jsonOf(node) || owner;
         const children = node.children.filter((child) => child.visible && !excluded.has(child))
-            .map(copy).filter(Boolean);
+            .map((child) => copy(child, json)).filter(Boolean);
         let result = new THREE.Group();
 
         if (isExportable(node)) {
-            const { flatShading: flat, wireframe, uniforms } = Array.isArray(node.material) ? {} : node.material;
-            const field = node.geometry.attributes.k3dFieldCoord && uniforms && uniforms.colormap ? jsonOf(node) : null;
+            const several = Array.isArray(node.material);
+            const {
+                flatShading: flat, wireframe, uniforms, side, userData,
+            } = several ? {} : node.material;
+            const field = node.geometry.attributes.k3dFieldCoord && uniforms && uniforms.colormap ? json : null;
+            const baked = Boolean(userData && userData.k3dColorMap && node.geometry.attributes.k3dColorMapValue);
+            const back = node.isMesh && !wireframe && side === THREE.BackSide;
+            let size = 1;
+
+            if (node.isMesh && !wireframe) {
+                size = 3;
+            } else if (node.isMesh || node.isLine) {
+                size = 2;
+            }
             // shared by objects drawn the same way, which only a plain one can be
-            const geometry = cached(
+            const { geometry, segments } = cached(
                 geometries,
-                flat || wireframe || field ? node.material : node.geometry,
-                () => exportGeometry(node.geometry, { flat, wireframe, field }),
+                flat || wireframe || field || baked || back ? node.material : node.geometry,
+                () => {
+                    const source = baked ? bakeInjectedColorMap(
+                        node.geometry,
+                        json.color_map.data,
+                        hasData(json.opacity_function) ? json.opacity_function.data : null,
+                    ) : node.geometry;
+                    const whole = withoutGaps(
+                        exportGeometry(source, { flat, wireframe, field }),
+                        size,
+                        Boolean(node.isLine && !node.isLineSegments),
+                    );
+
+                    return back ? { ...whole, geometry: turnedOver(whole.geometry) } : whole;
+                },
             );
 
-            if (node.isInstancedMesh) {
+            if (geometry.attributes.position.count === 0) {
+                if (children.length === 0) {
+                    return null;
+                }
+            } else if (node.isInstancedMesh) {
                 const parts = exportInstances(node, geometry);
 
                 if (parts.length === 1) {
@@ -277,13 +399,17 @@ function exportScene(root, names, excluded, jsonOf) {
                     children.push(...parts);
                 }
             } else {
-                const material = Array.isArray(node.material)
-                    ? node.material.map((m) => cachedMaterial(m)) : cachedMaterial(node.material, {
+                const material = several
+                    ? node.material.map((m) => cachedMaterial(m, { transparent: blended(m, json) }))
+                    : cachedMaterial(node.material, {
+                        transparent: blended(node.material, json),
                         ...(wireframe && { wireframe: false }),
                         ...(field && { map: uniforms.colormap.value }),
+                        ...(baked && { vertexColors: true }),
+                        ...(back && { side: THREE.FrontSide }),
                     });
 
-                result = wireframe
+                result = wireframe || segments
                     ? new THREE.LineSegments(geometry, material) : new node.constructor(geometry, material);
             }
         } else if (children.length === 0 && node !== root) {
@@ -360,11 +486,15 @@ function getGLTF(K3D) {
         );
     }
 
-    const scene = exportScene(world.K3DObjects, names, excluded, (node) => timeSeries.interpolateTimeSeries(
-        world.ObjectsListJson[node.K3DIdentifier],
-        K3D.parameters.time,
-        K3D.parameters.timeInterpolation,
-    ).json);
+    const scene = exportScene(world.K3DObjects, names, excluded, (node) => {
+        const json = world.ObjectsListJson[node.K3DIdentifier];
+
+        return json ? timeSeries.interpolateTimeSeries(
+            json,
+            K3D.parameters.time,
+            K3D.parameters.timeInterpolation,
+        ).json : null;
+    });
 
     // K3D's z up is glTF's y up: -90 degrees about x, exact
     scene.matrix.premultiply(new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1));

@@ -6,7 +6,7 @@ const streamLine = require('../../helpers/Streamline');
 const Fn = require('../../helpers/Fn');
 const { uniqueEdges, tubeGeometry } = require('../../helpers/LineData');
 const { createMediumOwner } = require('./medium');
-const colorMapHelper = require('../../../../core/lib/helpers/colorMap');
+const { colorMapSampler, bakeInjectedColorMap } = require('../../../../core/lib/helpers/bakeColorMap');
 const timeSeries = require('../../../../core/lib/timeSeries');
 const trilinearSampler = require('../../../../core/lib/helpers/trilinearSampler');
 
@@ -26,18 +26,6 @@ function opacityFunctionOf(json) {
 function usesColorMap(json) {
     return hasData(json.attribute) && hasData(json.color_map)
         && json.color_range && json.color_range.length === 2;
-}
-
-// the same 1024x1 gradient canvas the GPU paths sample, so baked colors match exactly
-function colorMapSampler(colorMap, opacityFunction) {
-    const canvas = colorMapHelper.createCanvasGradient(colorMap, 1024, 1, opacityFunction);
-    const pixels = canvas.getContext('2d').getImageData(0, 0, 1024, 1).data;
-
-    return function sample(t) {
-        const i = Math.max(0, Math.min(1023, Math.round(t * 1023))) * 4;
-
-        return [pixels[i] / 255.0, pixels[i + 1] / 255.0, pixels[i + 2] / 255.0, pixels[i + 3] / 255.0];
-    };
 }
 
 // the path tracer requires identical wrap/filter flags on every texture in the scene
@@ -106,36 +94,6 @@ function bakeWorldMatrix(node, source) {
     return node;
 }
 
-// a colormap injected next to image maps is lost with onBeforeCompile: baked into the colours
-function bakeInjectedColorMap(geometry, json) {
-    const values = geometry.getAttribute('k3dColorMapValue');
-    const sample = colorMapSampler(json.color_map.data, opacityFunctionOf(json));
-    const existing = geometry.getAttribute('color');
-    const itemSize = existing ? existing.itemSize : 3;
-    const colors = new Float32Array(values.count * itemSize);
-
-    for (let i = 0; i < values.count; i++) {
-        const rgba = sample(values.getX(i));
-
-        for (let c = 0; c < itemSize; c++) {
-            const base = existing ? existing.array[i * itemSize + c] : 1.0;
-
-            colors[i * itemSize + c] = c < 3 ? base * rgba[c] : base;
-        }
-    }
-
-    // the raster object keeps its geometry; this shares every buffer but the colours
-    const baked = new THREE.BufferGeometry();
-
-    baked.index = geometry.index;
-    Object.keys(geometry.attributes).forEach((name) => {
-        baked.setAttribute(name, geometry.attributes[name]);
-    });
-    baked.setAttribute('color', new THREE.BufferAttribute(colors, itemSize));
-
-    return baked;
-}
-
 // every buffer shared but the index, which the BVH build sorts, and without a bounds tree
 function tracerOwnGeometry(source) {
     const geometry = new THREE.BufferGeometry();
@@ -201,7 +159,7 @@ function buildPassthrough(sourceObj, json) {
         let geometry = obj.geometry;
 
         if (obj.material.userData.k3dColorMap && geometry.getAttribute('k3dColorMapValue')) {
-            geometry = bakeInjectedColorMap(geometry, json);
+            geometry = bakeInjectedColorMap(geometry, json.color_map.data, opacityFunctionOf(json));
             material.vertexColors = true;
         }
 
