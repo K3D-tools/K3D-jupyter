@@ -62,6 +62,7 @@ function gradient(points) {
     return colorMapHelper.createCanvasGradient(points.colorMap, 1024, 1, points.opacityFunction);
 }
 
+// not DynamicDrawUsage: three uploads such a buffer every frame, changed or not
 function setInstanced(geometry, name, values, itemSize) {
     const attribute = geometry.attributes[name];
 
@@ -69,8 +70,7 @@ function setInstanced(geometry, name, values, itemSize) {
         attribute.array.set(values);
         attribute.needsUpdate = true;
     } else {
-        geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(values), itemSize)
-            .setUsage(THREE.DynamicDrawUsage));
+        geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(values), itemSize));
     }
 }
 

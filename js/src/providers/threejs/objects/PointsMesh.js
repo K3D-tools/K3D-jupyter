@@ -99,7 +99,6 @@ module.exports = {
         }
 
         const object = new THREE.InstancedMesh(geometry, material, points.count);
-        object.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         // the picking scales it by the instance
         object.userData.builtPointSize = builtPointSize;
         object.k3dPoints = points;

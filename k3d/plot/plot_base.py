@@ -47,6 +47,9 @@ class PlotBase(K3DAnyWidget):
     # the one it follows
     _time_rev = Int(0).tag(sync=True)
     _camera_rev = Int(0).tag(sync=True)
+    # and how often an observer corrected the page: its answer ends with the last one it has seen
+    _time_fix = Int(0).tag(sync=True)
+    _camera_fix = Int(0).tag(sync=True)
     _time_answer = List(default_value=[]).tag(sync=True)
     _camera_answer = List(default_value=[]).tag(sync=True)
     # what the views of one plot know each other by: every view gets a model object of its own
@@ -250,11 +253,12 @@ class PlotBase(K3DAnyWidget):
     _counters = {"time": "_time_rev", "camera": "_camera_rev"}
     # what the page is telling just now; its observers may set something else meanwhile
     _from_page = {}
-    _corrected = frozenset()
 
     def set_state(self, sync_data):
         """State from the page. An answer older than what was last set here is let go."""
         sync_data = dict(sync_data)
+
+        overtaken = []
 
         for key, counter in self._counters.items():
             answer = sync_data.pop("_%s_answer" % key, None)
@@ -266,9 +270,10 @@ class PlotBase(K3DAnyWidget):
                 if answer[0] == getattr(self, counter):
                     sync_data[key] = answer[1]
 
-        waiting = self._corrected - sync_data.keys()
-        overtaken = self._corrected - waiting
-        self._corrected = frozenset()
+                    if len(answer) > 2 and answer[2] is not None and answer[2] < getattr(self, "_%s_fix" % key):
+                        overtaken.append(key)
+
+        fixes = [getattr(self, "_%s_fix" % key) for key in overtaken]
         self._from_page = sync_data
 
         try:
@@ -277,16 +282,16 @@ class PlotBase(K3DAnyWidget):
             self._from_page = {}
 
         # it was on its way when an observer corrected the one before: the page shows the correction
-        for name in overtaken - self._corrected:
-            self.send_state(name)
-
-        self._corrected |= waiting
+        for name, fix in zip(overtaken, fixes):
+            if fix == getattr(self, "_%s_fix" % name):
+                self.send_state(name)
 
     def send_state(self, key=None):
         """The count goes with the value: an answer sent between the two would pass for a newer one."""
         if key:
             keys = {key} if isinstance(key, str) else set(key)
-            key = keys | {counter for name, counter in self._counters.items() if name in keys}
+            key = keys | {"_%s_%s" % (name, count) for name in self._counters if name in keys
+                          for count in ("rev", "fix")}
 
         super().send_state(key)
 
@@ -296,8 +301,9 @@ class PlotBase(K3DAnyWidget):
 
         if name in self._from_page:
             # not counted: the rest of a drag, on its way already, is newer
-            if not np.array_equal(self._from_page[name], value):
-                self._corrected |= {name}
+            if not np.array_equal(self._from_page[name], value) \
+                    and not np.array_equal(self._trait_values.get(name), value):
+                self._trait_values["_%s_fix" % name] = getattr(self, "_%s_fix" % name) + 1
         else:
             self._trait_values[self._counters[name]] = getattr(self, self._counters[name]) + 1
 

@@ -87,8 +87,11 @@ module.exports = function gridApi(self, context) {
             });
         }
 
-        self.refreshGrid();
-        self.render();
+        // it does not follow the scene while hidden
+        return Promise.resolve(state && self.fitSceneData()).then(() => {
+            self.refreshGrid();
+            self.render();
+        });
     };
 
     /**

@@ -192,6 +192,9 @@ function exchangeChunks(K3D, obj, removed, wanted) {
             obj.updateChunk(meshes.get(id).voxel.chunk, true);
         }
     });
+
+    // the box of the scene is asked for before the next frame places the new meshes
+    obj.updateMatrixWorld(true);
 }
 
 /**

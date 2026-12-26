@@ -185,13 +185,13 @@ def test_a_late_tick_after_an_observer_leaves_page_and_kernel_together(bridge):
 
     plot.observe(jump, "time")
     slide = "plot('view').GUI.controls.controllersMap.time.setValue(arguments[0])"
-    camera_rev = plot._camera_rev
+    camera_rev, camera_fix = plot._camera_rev, plot._camera_fix
 
     for value in (3, 3.1):
         bridge.js(slide, value)
 
     bridge.pump()
-    plot.set_state({"camera": CLOSE, "_camera_answer": [camera_rev, CLOSE]})
+    plot.set_state({"camera": CLOSE, "_camera_answer": [camera_rev, CLOSE, camera_fix]})
 
     assert plot.time == pytest.approx(3.1)
     assert bridge.js("return plot('view').parameters.time") == pytest.approx(3.1)

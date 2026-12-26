@@ -40,7 +40,13 @@ module.exports = function objectsApi(self, context) {
 
             return { request, handle };
         });
-        const data = { objects: requests.map(({ handle }) => handle), atSetTime };
+        const data = {
+            objects: requests.map(({ handle }) => handle),
+            atSetTime,
+            // an object about to be replaced is not updated: the new one would land over the update
+            replaced: new Set(Array.from(inFlight).filter((r) => r.creates && isCurrent(r)).map((r) => r.id)),
+            created: new Set(),
+        };
 
         if (changes) {
             data.changes = [changes];
@@ -48,7 +54,11 @@ module.exports = function objectsApi(self, context) {
 
         const loading = loader(self, data);
 
-        requests.forEach(({ request }) => inFlight.add(request));
+        requests.forEach(({ request }) => {
+            request.creates = data.created.has(request.id);
+            request.loading = loading;
+            inFlight.add(request);
+        });
 
         return loading.then((objects) => objects.map((object) => {
             if (!object) {
@@ -165,6 +175,12 @@ module.exports = function objectsApi(self, context) {
     // coming faster than the grid is built share one rebuild and at most one more after it
     function fitSceneData() {
         if (fittingSceneData === null && self.parameters.renderOnChange && self.sceneDataOutdated()) {
+            if (!self.parameters.gridVisible) {
+                self.fitCameraPlanes();
+
+                return null;
+            }
+
             fittingSceneData = self.rebuildSceneData().finally(() => {
                 fittingSceneData = null;
             }).then(fitSceneData);
@@ -172,6 +188,9 @@ module.exports = function objectsApi(self, context) {
 
         return fittingSceneData;
     }
+
+    // for what kept the scene data from following the scene: a hidden grid, renderOnChange off
+    self.fitSceneData = fitSceneData;
 
     // what an object looks like, never how much room it takes
     const LOOKS = ['color', 'colors', 'color_map', 'color_range', 'opacity', 'opacities', 'opacity_function',
@@ -317,14 +336,34 @@ module.exports = function objectsApi(self, context) {
         world.chunkList[attributes.id] = { attributes };
 
         if (isKnown) {
-            Object.keys(world.ObjectsListJson).forEach((id) => {
-                const object = self.getObjectById(id);
-
-                if (object && object.updateChunk) {
-                    object.updateChunk(attributes);
-                }
-            });
+            self.updateChunk(attributes);
         }
+    };
+
+    /**
+     * Bring a chunk that was edited up to date in the groups that name it
+     * @memberof K3D.Core
+     * @param {Object} attributes of the chunk, deserialized
+     */
+    self.updateChunk = function (attributes) {
+        const names = (json) => Array.from((json && json.chunks_ids) || []).indexOf(attributes.id) !== -1;
+        const update = (id) => {
+            const object = self.getObjectById(id);
+
+            if (object && object.updateChunk) {
+                object.updateChunk(attributes);
+                refreshAfterEdit();
+            }
+        };
+
+        Object.values(world.ObjectsListJson).filter(names).forEach((json) => update(json.id));
+
+        // a group on its way was made of the chunk as it was
+        inFlight.forEach((request) => {
+            if (names(request.json)) {
+                request.loading.then(() => update(request.id), () => null);
+            }
+        });
     };
 
     /**

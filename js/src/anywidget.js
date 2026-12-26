@@ -199,10 +199,12 @@ function saveChanges(model, key, value, { owner = model, always = false } = {}) 
 }
 
 // the kernel reads what is sent during a cell after it: each time and camera names the one set in
-// Python it follows, so that an older one does not undo it
+// Python it follows, so that an older one does not undo it, and the last correction seen here
 function saveAnswered(view, key, value) {
     view._k3dOwnChange = (view._k3dOwnChange || 0) + 1;
-    view.model.set(`_${key}_answer`, [view.model.get(`_${key}_rev`), _.cloneDeep(value)]);
+    view.model.set(`_${key}_answer`, [
+        view.model.get(`_${key}_rev`), _.cloneDeep(value), view.model.get(`_${key}_fix`),
+    ]);
     view._k3dOwnChange -= 1;
     saveChanges(view.model, key, value, { owner: view });
 }
@@ -317,17 +319,8 @@ function initChunk({ model }) {
 
             attrs[key] = deserialized(model, key);
 
-            Object.keys(REG.objects).forEach((id) => {
-                if (REG.objects[id].attributes.type === 'VoxelsGroup') {
-                    runOnEveryPlot(REG.objects[id].attributes.id, (plot, objInstance) => {
-                        // a hidden group is not in the scene and has no instance to update;
-                        // the edit stays in REG.chunks, which is what rebuilds it
-                        if (objInstance && objInstance.updateChunk) {
-                            objInstance.updateChunk(attrs);
-                        }
-                    });
-                }
-            });
+            // a hidden group has no instance to update: REG.chunks is what rebuilds it
+            REG.plots.filter((plot) => plot.K3DInstance).forEach((plot) => plot.K3DInstance.updateChunk(attrs));
         });
     });
 

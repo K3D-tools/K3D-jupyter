@@ -170,6 +170,11 @@ function sceneDataOutdated(K3D, grids) {
         return false;
     }
 
+    // the camera planes went on without it
+    if (grids.unbuilt && K3D.parameters.gridVisible) {
+        return true;
+    }
+
     const { box } = gridBox(sceneBox(K3D));
 
     // a box that is not a number equals nothing, and would be rebuilt for ever
@@ -278,6 +283,7 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
         // generate new one
         ({ majorScale, minorScale } = gridBox(sceneBoundingBox));
         grids.box = sceneBoundingBox.clone();
+        grids.unbuilt = false;
         size = sceneBoundingBox.getSize(new THREE.Vector3());
 
         grids.planes = {
@@ -451,18 +457,7 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
         }, this);
     }, this);
 
-    const fullSceneDiameter = fullSceneBoundingBox.getSize(new THREE.Vector3()).length();
-
-    const camDistance = (fullSceneDiameter / 2.0) / Math.sin(THREE.MathUtils.degToRad(K3D.parameters.cameraFov / 2.0));
-
-    this.sceneReach = {
-        box: fullSceneBoundingBox,
-        far: (camDistance + fullSceneDiameter / 2) * 5.0,
-        diameter: fullSceneDiameter,
-        stale: false,
-    };
-    // the frustum clips the DOM labels, and it was computed with the previous planes
-    setCameraPlanes(this);
+    setSceneReach(this, K3D, fullSceneBoundingBox);
 
     grids.pending = promises;
 
@@ -475,6 +470,26 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
         grids.pending = null;
         throw error;
     });
+}
+
+function setSceneReach(world, K3D, box) {
+    const diameter = box.getSize(new THREE.Vector3()).length();
+    const camDistance = (diameter / 2.0) / Math.sin(THREE.MathUtils.degToRad(K3D.parameters.cameraFov / 2.0));
+
+    world.sceneReach = {
+        box, far: (camDistance + diameter / 2) * 5.0, diameter, stale: false,
+    };
+    // the frustum clips the DOM labels, and it was computed with the previous planes
+    setCameraPlanes(world);
+}
+
+// what a hidden grid still has to follow: its lines and labels wait until it is shown
+function fitCameraPlanes(K3D, grids) {
+    const { box } = gridBox(sceneBox(K3D));
+
+    grids.box = box.clone();
+    grids.unbuilt = true;
+    setSceneReach(this, K3D, box);
 }
 
 // far enough for the whole scene from where the camera is now, and near enough for what is left of it
@@ -572,6 +587,7 @@ module.exports = {
     cleanup,
     rebuildSceneData,
     sceneDataOutdated,
+    fitCameraPlanes,
     refreshGrid,
     followScene,
 };

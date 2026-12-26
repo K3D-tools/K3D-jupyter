@@ -153,6 +153,8 @@ module.exports = function viewApi(self, context) {
      */
     self.setRenderOnChange = function (flag) {
         self.parameters.renderOnChange = flag;
+        // what was edited meanwhile
+        return Promise.resolve(self.fitSceneData());
     };
 
     /**

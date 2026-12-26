@@ -45,7 +45,7 @@ function loader(K3D, data) {
             if (objectProvider.update && !_.isEmpty(changes)) {
                 const obj = K3D.getObjectById(interpolated.json.id);
 
-                if (typeof (obj) !== 'undefined') {
+                if (typeof (obj) !== 'undefined' && !(data.replaced && data.replaced.has(json.id))) {
                     // update() works on the values of this moment; the stored json keeps the series
                     const updated = objectProvider.update(interpolated.json, changes, obj, K3D);
 
@@ -55,6 +55,10 @@ function loader(K3D, data) {
 
             if (!K3DObjectPromise) {
                 Object.assign(interpolated.json, changes);
+
+                if (data.created) {
+                    data.created.add(json.id);
+                }
 
                 const provider = objectProvider;
 

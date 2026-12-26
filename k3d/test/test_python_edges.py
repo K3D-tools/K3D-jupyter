@@ -116,6 +116,29 @@ def test_a_tick_older_than_the_time_set_here_is_let_go():
     assert plot.time == 8.0
 
 
+def test_only_what_the_page_sent_before_a_correction_is_echoed(monkeypatch):
+    plot = k3d.plot()
+    plot.observe(lambda change: setattr(plot, "time", min(change.new, 0.5)), "time")
+    sent = []
+    send_state = plot.send_state
+    monkeypatch.setattr(plot, "send_state", lambda key=None: (sent.append(key), send_state(key)))
+
+    def answer(value, seen):
+        sent.clear()
+        plot.set_state({"time": value, "_time_answer": [plot._time_rev, value, seen]})
+
+        return plot.time, "time" in sent
+
+    first = plot._time_fix
+    answer(0.8, first)
+    assert plot.time == 0.5 and plot._time_fix == first + 1
+
+    # on its way when the correction was made, and the page shows the correction since
+    assert answer(0.2, first) == (0.2, True)
+    # sent by a page that knows it: an echo would only pull a drag back
+    assert answer(0.4, plot._time_fix) == (0.4, False)
+
+
 def test_a_plot_takes_the_state_of_another():
     plot = k3d.plot(time=2.0)
     copy = k3d.plot()

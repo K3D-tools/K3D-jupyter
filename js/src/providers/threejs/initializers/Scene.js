@@ -2,7 +2,7 @@ const THREE = require('three');
 const { viewModes } = require('../../../core/lib/viewMode');
 const { cameraModes } = require('../../../core/lib/cameraMode');
 const {
-    cleanup, rebuildSceneData, sceneDataOutdated, refreshGrid, followScene,
+    cleanup, rebuildSceneData, sceneDataOutdated, fitCameraPlanes, refreshGrid, followScene,
 } = require('./grid');
 const installLighting = require('./lighting');
 
@@ -163,6 +163,7 @@ module.exports = {
         };
 
         K3D.rebuildSceneData = rebuildSceneData.bind(this, K3D, grids, this.axesHelper);
+        K3D.fitCameraPlanes = fitCameraPlanes.bind(this, K3D, grids);
         K3D.sceneDataOutdated = sceneDataOutdated.bind(this, K3D, grids);
         K3D.getSceneBoundingBox = getSceneBoundingBox.bind(this, K3D);
         K3D.refreshGrid = refreshGrid.bind(this, K3D, grids);
