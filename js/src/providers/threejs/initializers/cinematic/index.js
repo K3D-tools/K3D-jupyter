@@ -59,6 +59,8 @@ module.exports = function cinematic(K3D, renderer, hooks) {
     let sceneDirty = true;
     let materialsDirty = false;
     let envKey = null;
+    // a map is known by identity: every array has the same key
+    let envSource = null;
     let lastBounces = null;
     let lastGlossyFilter = null;
     // the rasterised layer of what the tracer did not take over; rebuilt once per accumulation
@@ -266,6 +268,7 @@ module.exports = function cinematic(K3D, renderer, hooks) {
         sceneDirty = false;
         materialsDirty = false;
         envKey = key;
+        envSource = K3D.parameters.environment;
         setHud('cinematic: building BVH…');
         announceCompile = true;
 
@@ -390,11 +393,12 @@ module.exports = function cinematic(K3D, renderer, hooks) {
             }
         }
 
-        if (key !== envKey) {
+        if (key !== envKey || envSource !== K3D.parameters.environment) {
             // lighting-only change: no BVH rebuild
             applyEnvironment(scene);
             backend.updateEnvironment();
             envKey = key;
+            envSource = K3D.parameters.environment;
             holdSamples();
         }
 
@@ -406,6 +410,14 @@ module.exports = function cinematic(K3D, renderer, hooks) {
     }
 
     // the tracer is usually ready in this very tick; only an off-thread build defers the work
+    // text faces the camera the accumulation starts with
+    function turnTexts() {
+        if (proxy.hasCameraFacing() && builtCameraKnown
+            && !builtCamera.equals(K3D.getWorld().camera.matrixWorld)) {
+            sceneDirty = true;
+        }
+    }
+
     function prepared(run) {
         const building = ensurePrepared();
 
@@ -424,6 +436,7 @@ module.exports = function cinematic(K3D, renderer, hooks) {
     // stall the suite. The interactive path drives itself off rAF instead (see wake()).
     // Not setTimeout: Chrome clamps a self-rescheduling chain to ~4.4 ms, and this one turns
     // once per tile - at 4K that alone floors a 128-sample frame at 45 s.
+    let closeChannel = () => {};
     const yieldToBrowser = (() => {
         if (typeof MessageChannel === 'undefined') {
             return (fn) => setTimeout(fn, 0);
@@ -439,6 +452,9 @@ module.exports = function cinematic(K3D, renderer, hooks) {
                 fn();
             }
         };
+
+        // an open port keeps its handler, and through it the whole plot
+        closeChannel = () => channel.port1.close();
 
         return (fn) => {
             pending.push(fn);
@@ -607,7 +623,7 @@ module.exports = function cinematic(K3D, renderer, hooks) {
         renderBudget(width, height) {
             const budget = K3D.parameters.cinematicSamples;
 
-            return Promise.resolve().then(() => prepared(() => {
+            return Promise.resolve().then(turnTexts).then(() => prepared(() => {
                 backend.updateCamera();
                 backend.setFixedSize(width, height);
                 backend.setTiles(width, height);
@@ -897,7 +913,12 @@ module.exports = function cinematic(K3D, renderer, hooks) {
 
         updateCamera: backend.updateCamera,
         reset: backend.reset,
-        dispose: backend.dispose,
+
+        // the end of the plot: what still runs is stranded where it next yields
+        dispose() {
+            closeChannel();
+            backend.dispose();
+        },
     };
 };
 

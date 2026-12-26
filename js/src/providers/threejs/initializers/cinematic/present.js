@@ -101,7 +101,9 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
                 },
 
                 onError(e) {
-                    error('Cinematic Error', `The cinematic renderer failed: ${e.message}.`, false);
+                    if (!K3D.disabling) {
+                        error('Cinematic Error', `The cinematic renderer failed: ${e.message}.`, false);
+                    }
                 },
 
                 // camera in motion: same scene, materials and environment, light transport rasterised
@@ -576,6 +578,15 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
         abort() {
             if (cinematicMode !== null) {
                 cinematicMode.abort();
+            }
+        },
+
+        dispose() {
+            if (cinematicMode !== null) {
+                cinematicMode.abort();
+                cinematicMode.hideHud();
+                cinematicMode.dispose();
+                cinematicMode = null;
             }
         },
 

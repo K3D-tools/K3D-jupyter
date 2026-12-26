@@ -265,10 +265,15 @@ module.exports = function createAO(K3D, self) {
         // override material, volumes are back-side boxes that would occlude everything
         // behind them. Impostor spheres carry their own depth material and render in a
         // second, depth-tested pass - the override would rasterise their quads.
-        const hidden = [];
+        const hidden = self.scene.children.filter((obj) => obj.isTransformControlsRoot && obj.visible);
         const impostors = [];
         const wireframes = [];
         const occluders = [];
+
+        // the gizmos draw over everything and shade nothing
+        hidden.forEach((obj) => {
+            obj.visible = false;
+        });
 
         world.K3DObjects.traverse((obj) => {
             if (!obj.visible) {

@@ -28,6 +28,8 @@
   }
 
   var K3DInstance, pingFailed = 0;
+  // the objects of the plot, loaded or on their way, by id
+  var known = {};
 
   window.refreshed = false;
 
@@ -179,13 +181,19 @@
             let diff = data.objects_diff[k];
 
             if (diff === null) {
+              delete known[k];
               // the keys of a decoded map are strings; removeObject compares the id with ===
               K3DInstance.removeObject(parseInt(k, 10));
               return;
             }
 
-            let json = K3DInstance.getWorld().ObjectsListJson[diff.id] || {};
-            let load = Object.keys(json).length === 0;
+            // the plot lists an object when its load ends, and an edit may come before
+            let json = K3DInstance.getWorld().ObjectsListJson[diff.id] || known[diff.id];
+            let load = json === undefined;
+
+            if (load) {
+              json = known[diff.id] = {};
+            }
 
             Object.keys(diff).forEach((key) => {
               json[key] = diff[key] = K3DInstance.serialize.deserialize(diff[key]);

@@ -107,7 +107,7 @@ module.exports = function (K3D) {
 
     self.renderer.onDeviceLost = function (info) {
         K3D.disable();
-        error('GPU Error', `Device lost: ${info && info.message}`, false);
+        error('GPU Error', `Device lost: ${info && info.message}. Run the cell again to draw the plot.`, true);
     };
 
     // three asks for the default limits; a volume upload stages through a buffer the size
@@ -117,6 +117,7 @@ module.exports = function (K3D) {
             if (adapter && self.renderer.backend.parameters) {
                 self.renderer.backend.parameters.requiredLimits = {
                     maxBufferSize: adapter.limits.maxBufferSize,
+                    maxTextureDimension2D: adapter.limits.maxTextureDimension2D,
                     maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
                 };
             }
@@ -710,6 +711,7 @@ module.exports = function (K3D) {
         });
         frameTarget = null;
         toneTarget = null;
+        cinematicPresenter.dispose();
         self.renderer.dispose();
     };
 };

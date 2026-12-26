@@ -676,6 +676,9 @@ class k3d_remote:
         return b64decode(gltf)
 
     def close(self):
+        # registered, it would keep the plot and its data to the end of the process
+        atexit.unregister(self.close)
+
         if self.server is not None:
             self.server.shutdown()
             self.server = None

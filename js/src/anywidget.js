@@ -198,13 +198,20 @@ function saveChanges(model, key, value, { owner = model, always = false } = {}) 
     }
 }
 
-// the kernel reads the ticks sent during a cell after it: each names the time set in Python it
-// follows, so that one from before the latest does not overwrite it
-function saveTime(view, time) {
+// the kernel reads what is sent during a cell after it: each time and camera names the one set in
+// Python it follows, so that an older one does not undo it
+function saveAnswered(view, key, value) {
     view._k3dOwnChange = (view._k3dOwnChange || 0) + 1;
-    view.model.set('_tick', [view.model.get('_time_rev'), time]);
+    view.model.set(`_${key}_answer`, [view.model.get(`_${key}_rev`), _.cloneDeep(value)]);
     view._k3dOwnChange -= 1;
-    saveChanges(view.model, 'time', time, { owner: view });
+    saveChanges(view.model, key, value, { owner: view });
+}
+
+// whether the controls made something else of a camera than its rounding
+function isCorrected(camera, asked) {
+    const reach = Math.max(...asked.map(Math.abs));
+
+    return asked.length === 9 && camera.some((v, i) => Math.abs(v - asked[i]) > (i < 6 ? reach : 1) * 1e-6);
 }
 
 // an answer equal to the previous one would not reach the kernel; base64 and HTML ignore the newline
@@ -389,14 +396,22 @@ const PLOT_HANDLERS = {
     grid: (v) => v.K3DInstance.setGrid(v.model.get('grid')),
     render_on_change: (v) => v.K3DInstance.setRenderOnChange(v.model.get('render_on_change')),
     camera: (v) => {
-        // sent back, a camera of a loop would reach the kernel after the loop and undo its end
+        const asked = Array.from(v.model.get('camera'));
+
+        // the kernel knows the camera it sent
         v.pendingCamera = null;
         v.cameraFromKernel = true;
 
         try {
-            v.K3DInstance.setCamera(v.model.get('camera'));
+            v.K3DInstance.setCamera(asked);
         } finally {
             v.cameraFromKernel = false;
+        }
+
+        const camera = v.K3DInstance.getWorld().controls.getCameraArray();
+
+        if (isCorrected(camera, asked)) {
+            saveAnswered(v, 'camera', camera);
         }
     },
     camera_animation: (v) => v.K3DInstance.setCameraAnimation(v.model.get('camera_animation')),
@@ -754,7 +769,7 @@ function renderPlot({ model, el }) {
             if (sinceLast > 200) {
                 view.lastCameraSync = now;
                 view.pendingCamera = null;
-                saveChanges(model, 'camera', control, { owner: view });
+                saveAnswered(view, 'camera', control);
                 return;
             }
 
@@ -766,7 +781,7 @@ function renderPlot({ model, el }) {
 
                     if (view.pendingCamera) {
                         view.lastCameraSync = Date.now();
-                        saveChanges(model, 'camera', view.pendingCamera, { owner: view });
+                        saveAnswered(view, 'camera', view.pendingCamera);
                         view.pendingCamera = null;
                     }
                 }, 200 - sinceLast);
@@ -811,8 +826,8 @@ function renderPlot({ model, el }) {
         view.GUIParametersChanges = view.K3DInstance.on(
             view.K3DInstance.events.PARAMETERS_CHANGE,
             (change) => {
-                if (change.key === 'time') {
-                    saveTime(view, change.value);
+                if (change.key === 'time' && change.value !== model.get('time')) {
+                    saveAnswered(view, 'time', change.value);
                 } else {
                     saveChanges(model, change.key, change.value, { owner: view });
                 }
@@ -831,7 +846,7 @@ function renderPlot({ model, el }) {
 
             // the ticks before the stop may be refused: where the time came to rest is not one of them
             if (!autoPlayed && led) {
-                saveTime(view, view.K3DInstance.parameters.time);
+                saveAnswered(view, 'time', view.K3DInstance.parameters.time);
             }
         });
 
@@ -951,13 +966,31 @@ function renderTFEditor({ model, el }) {
     // change events fire synchronously on set - the flag mutes the echo of our own edits
     let ownEdit = false;
 
+    let disposed = false;
+
     const resizeObserver = new ResizeObserver(() => {
         if (instance) {
             instance.refresh();
         }
     });
 
+    function onColorMap() {
+        if (!ownEdit && !instance.isDragging()) {
+            instance.setColorMap(Array.from(deserialized(model, 'color_map').data));
+        }
+    }
+
+    function onOpacityFunction() {
+        if (!ownEdit && !instance.isDragging()) {
+            instance.setOpacityFunction(Array.from(deserialized(model, 'opacity_function').data));
+        }
+    }
+
     whenConnected(el).then(() => {
+        if (disposed) {
+            return;
+        }
+
         try {
             instance = new K3DTransferFunctionEditor(container, {
                 height: model.get('height'),
@@ -976,25 +1009,21 @@ function renderTFEditor({ model, el }) {
             return;
         }
 
-        model.on('change:color_map', () => {
-            if (ownEdit || instance.isDragging()) {
-                return;
-            }
-            instance.setColorMap(Array.from(deserialized(model, 'color_map').data));
-        });
-
-        model.on('change:opacity_function', () => {
-            if (ownEdit || instance.isDragging()) {
-                return;
-            }
-            instance.setOpacityFunction(Array.from(deserialized(model, 'opacity_function').data));
-        });
+        model.on('change:color_map', onColorMap);
+        model.on('change:opacity_function', onOpacityFunction);
 
         resizeObserver.observe(el);
     });
 
     return () => {
+        disposed = true;
         resizeObserver.disconnect();
+        model.off('change:color_map', onColorMap);
+        model.off('change:opacity_function', onOpacityFunction);
+
+        if (instance) {
+            instance.dispose();
+        }
     };
 }
 

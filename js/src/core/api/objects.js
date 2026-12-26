@@ -121,6 +121,10 @@ module.exports = function objectsApi(self, context) {
                 node.geometry.dispose();
             }
 
+            if (node.userData.k3dAODepthMaterial) {
+                node.userData.k3dAODepthMaterial.dispose();
+            }
+
             if (node.material) {
                 [].concat(node.material).forEach((material) => {
                     if (material.map) {

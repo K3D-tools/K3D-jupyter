@@ -179,7 +179,14 @@ function snapshotGUI(gui, K3D) {
     const targetDomNode = K3D.getWorld().targetDOMNode;
 
     targetDomNode.addEventListener('dragover', handleDragOver, false);
-    targetDomNode.addEventListener('drop', handleFileSelect.bind(null, K3D), false);
+    const handleDrop = handleFileSelect.bind(null, K3D);
+
+    targetDomNode.addEventListener('drop', handleDrop, false);
+
+    return () => {
+        targetDomNode.removeEventListener('dragover', handleDragOver, false);
+        targetDomNode.removeEventListener('drop', handleDrop, false);
+    };
 }
 
 module.exports = {

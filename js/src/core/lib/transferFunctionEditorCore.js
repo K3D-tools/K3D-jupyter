@@ -378,6 +378,10 @@ function K3DTransferFunctionEditor(targetDOMNode, parameters, onChange) {
 
     this.refresh = refresh;
 
+    this.dispose = function () {
+        window.removeEventListener('resize', refresh, false);
+    };
+
     this.setColorMap = function (cm) {
         colorMap = cm;
         opacityFunction = colorMapHelper.opacityOnColorMap(opacityFunction, colorMap);
