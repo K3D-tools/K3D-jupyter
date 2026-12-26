@@ -11,6 +11,8 @@ const { recalculateFrustum } = require('../helpers/Fn');
 
 // the near plane, as a part of the size of the scene
 const NEAR = 0.0001;
+// how many times its own size away from the origin a scene needs matrices made in doubles
+const DISTANT = 1000;
 
 function generateAxesHelper(K3D, axesHelper) {
     const promises = [];
@@ -459,9 +461,8 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
         diameter: fullSceneDiameter,
         stale: false,
     };
-    this.camera.near = fullSceneDiameter * NEAR;
     // the frustum clips the DOM labels, and it was computed with the previous planes
-    setCameraFar(this);
+    setCameraPlanes(this);
 
     grids.pending = promises;
 
@@ -476,13 +477,35 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
     });
 }
 
-// far enough for the whole scene from where the camera is now
-function setCameraFar(world) {
-    const { box, far } = world.sceneReach;
+// far enough for the whole scene from where the camera is now, and near enough for what is left of it
+function setCameraPlanes(world) {
+    const {
+        box, far, diameter, shrunken,
+    } = world.sceneReach;
     const radius = box.getSize(new THREE.Vector3()).length() / 2;
     const distance = box.getCenter(new THREE.Vector3()).distanceTo(world.camera.position);
 
     world.camera.far = Math.max(far, (distance + radius) * 1.01);
+
+    if (shrunken) {
+        // no nearer than it has to be: depth is told apart by the ratio of the two planes
+        const own = shrunken.getSize(new THREE.Vector3()).length() * NEAR;
+        const needed = Math.max(shrunken.distanceToPoint(world.camera.position) * 0.01, own);
+
+        world.camera.near = Math.min(needed, diameter * NEAR);
+    } else {
+        world.camera.near = diameter * NEAR;
+    }
+
+    // far from the origin float32 has no digits left for view * model in the shader; the matrix
+    // made in doubles instead costs an upload per object and frame, so only there
+    const distant = box.getCenter(new THREE.Vector3()).length() > radius * DISTANT;
+
+    if (world.renderer.highPrecision !== distant) {
+        world.renderer.highPrecision = distant;
+        world.renderer.contextNode.needsUpdate = true;
+    }
+
     world.camera.updateProjectionMatrix();
     recalculateFrustum(world.camera);
 }
@@ -502,13 +525,13 @@ function followScene(K3D, world) {
         reach.box.union(box);
         reach.stale = false;
         // a scene that a time series made far smaller would fit whole in front of the near plane
-        camera.near = NEAR * (diameter > 0 && diameter < reach.diameter * 0.1 ? diameter : reach.diameter);
+        reach.shrunken = diameter > 0 && diameter < reach.diameter * 0.1 ? box.clone() : null;
     } else if (reach.camera && reach.camera.equals(camera.position)) {
         return;
     }
 
     reach.camera = camera.position.clone();
-    setCameraFar(world);
+    setCameraPlanes(world);
 }
 
 function refreshGrid(K3D, grids) {

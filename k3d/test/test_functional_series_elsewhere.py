@@ -88,6 +88,18 @@ def test_a_scene_shrinking_in_time_stays_in_sight():
     np.testing.assert_array_equal(image(), start)
 
 
+def test_a_shrunken_scene_seen_from_afar_keeps_its_depth():
+    frames = {"0": np.diag([1, 1, 1, 1]), "1": np.diag([0.09, 0.09, 0.09, 1])}
+    shells = [k3d.mesh(OCTAHEDRON * size, FACES, color=color, model_matrix=frames)
+              for size, color in ((1.0, 0x0000FF), (0.99, 0xFF0000))]
+    shot(*shells, grid_visible=True)
+    pytest.plot.time = 1.0
+    near = js("return K3DInstance.getWorld().camera.near")
+    image()
+
+    assert js("return K3DInstance.getWorld().camera.near") == pytest.approx(near)
+
+
 def test_a_texture_takes_its_attribute_as_a_series():
     frames = [np.eye(4, dtype=np.float32), 1 - np.eye(4, dtype=np.float32)]
     make = lambda data: k3d.texture(attribute=data, color_range=[0, 1], color_map=k3d.colormaps.basic_color_maps.Jet)  # noqa: E731

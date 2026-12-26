@@ -32,6 +32,15 @@ def test_a_masked_value_is_sent_as_nan(make, trait):
     assert np.nanmax(value) == 1
 
 
+@pytest.mark.parametrize("dtype", [np.int16, np.uint8])
+@pytest.mark.parametrize("factory", [k3d.volume, k3d.mip, k3d.volume_slice])
+def test_a_masked_integer_volume_has_holes(factory, dtype):
+    volume = factory(np.ma.masked_greater(np.arange(64, dtype=dtype).reshape(4, 4, 4), 9)).volume
+
+    assert np.isnan(volume).sum() == 54
+    assert np.nanmax(volume) == 9
+
+
 def test_a_subclass_of_ndarray_does_not_warn(tmp_path):
     class Tagged(np.ndarray):
         pass
@@ -96,16 +105,23 @@ def test_a_tick_older_than_the_time_set_here_is_let_go():
     plot = k3d.plot()
     before = plot._time_rev
     plot.time = 5.0
-    plot.set_state({"time": 1.5, "_tick": [before, 1.5]})
+    plot.set_state({"time": 1.5, "_time_answer": [before, 1.5]})
     assert plot.time == 5.0
 
-    plot.set_state({"time": 6.5, "_tick": [plot._time_rev, 6.5]})
+    plot.set_state({"time": 6.5, "_time_answer": [plot._time_rev, 6.5]})
     assert plot.time == 6.5
 
-    now = plot._time_rev
-    plot.time = 7.0
-    plot.time = 6.5
-    assert plot._time_rev == now + 2
+    # a widget linked in the page set the time after the tick, and both came in one message
+    plot.set_state({"time": 8.0, "_time_answer": [before, 1.5]})
+    assert plot.time == 8.0
+
+
+def test_a_plot_takes_the_state_of_another():
+    plot = k3d.plot(time=2.0)
+    copy = k3d.plot()
+    copy.set_state(plot.get_state())
+
+    assert copy.time == 2.0
 
 
 def test_contour_outside_the_data_is_empty():

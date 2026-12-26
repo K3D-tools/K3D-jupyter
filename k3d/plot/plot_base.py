@@ -5,8 +5,9 @@ from typing import Dict as TypingDict
 from typing import List as TypingList
 
 import ipywidgets as widgets
+import numpy as np
 from traitlets import Any as TraitAny
-from traitlets import Bool, Dict, List, TraitError, Unicode, default, observe, validate
+from traitlets import Bool, Dict, List, TraitError, Unicode, default, validate
 
 from .._version import __version__ as version
 from .._widget import K3DAnyWidget
@@ -42,9 +43,12 @@ class PlotBase(K3DAnyWidget):
     screenshot_scale = Float().tag(sync=True)
     time = Float().tag(sync=True)
     _auto_play = Bool(False).tag(sync=True)
-    # counts the times set in Python; a tick of the page, [count, time], names the one it follows
+    # how often Python set the time and the camera; an answer of the page, [count, value], names
+    # the one it follows
     _time_rev = Int(0).tag(sync=True)
-    _tick = List(default_value=[]).tag(sync=True)
+    _camera_rev = Int(0).tag(sync=True)
+    _time_answer = List(default_value=[]).tag(sync=True)
+    _camera_answer = List(default_value=[]).tag(sync=True)
     # what the views of one plot know each other by: every view gets a model object of its own
     _plot_id = Unicode(read_only=True).tag(sync=True)
 
@@ -242,28 +246,51 @@ class PlotBase(K3DAnyWidget):
     )
 
     objects: TypingList[Drawable] = []
-    _page_time = None
+    # what the page answers, and the trait that counts how often Python set it
+    _counters = {"time": "_time_rev", "camera": "_camera_rev"}
+    _from_page = False
 
     def set_state(self, sync_data):
-        """State from the page. A tick older than the last time set here is let go."""
-        if "_tick" in sync_data:
-            revision, time = sync_data["_tick"]
-            sync_data = {key: value for key, value in sync_data.items() if key not in ("_tick", "time")}
+        """State from the page. An answer older than what was last set here is let go."""
+        sync_data = dict(sync_data)
 
-            if revision == self._time_rev:
-                sync_data["time"] = time
+        for key, counter in self._counters.items():
+            answer = sync_data.pop("_%s_answer" % key, None)
 
-        self._page_time = sync_data.get("time")
+            # a value that differs from its answer came later, from a widget linked in the page
+            if answer and sync_data.get(key, answer[1]) == answer[1]:
+                sync_data.pop(key, None)
+
+                if answer[0] == getattr(self, counter):
+                    sync_data[key] = answer[1]
+
+        self._from_page = True
 
         try:
             super().set_state(sync_data)
         finally:
-            self._page_time = None
+            self._from_page = False
 
-    @observe("time")
-    def _count_time(self, change):
-        if change.new != self._page_time:
-            self._time_rev += 1
+    def send_state(self, key=None):
+        """The count goes with the value: an answer sent between the two would pass for a newer one."""
+        if key:
+            keys = {key} if isinstance(key, str) else set(key)
+            key = keys | {counter for name, counter in self._counters.items() if name in keys}
+
+        super().send_state(key)
+
+    @validate("time", "camera")
+    def _count_set_here(self, proposal):
+        name, value = proposal["trait"].name, proposal["value"]
+
+        if not self._from_page:
+            self._trait_values[self._counters[name]] = getattr(self, self._counters[name]) + 1
+
+            # no change here, but the page may have moved since
+            if name in self._trait_values and np.array_equal(self._trait_values[name], value):
+                self.send_state(name)
+
+        return value
 
     def _handle_custom_msg(self, content, buffers):
         # the anywidget module lives under a blob: URL, so the HTML-snapshot button

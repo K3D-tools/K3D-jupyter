@@ -45,7 +45,8 @@ def test_the_time_set_after_a_stop_stays(bridge):
     plot = bridge.plot(moving())
     bridge.show(plot)
 
-    for wanted in (5.0, 2.0):
+    # Python still holds 0 when 0 is set: no change there, but one for the page
+    for wanted in (0.0, 5.0, 2.0):
         plot.start_auto_play()
         push(bridge)
         time.sleep(0.7)
@@ -71,6 +72,51 @@ def test_a_stop_leaves_the_kernel_with_the_time_of_the_page(bridge):
 
     assert plot.time > 0.2
     assert plot.time == bridge.js("return plot('view').parameters.time")
+
+
+def test_a_camera_set_after_a_reset_or_a_drag_stays(bridge):
+    plot = bridge.plot(k3d.points(CLOUD, point_size=0.1))
+    bridge.show(plot)
+    wanted = [5.0, 1.0, 2.0, 0.5, 0.5, 0.5, 0.0, 0.0, 1.0]
+
+    # the second time Python already has this camera, and only the page does not
+    for _ in range(2):
+        plot.camera_reset()
+        push(bridge)
+        time.sleep(0.4)
+        plot.camera = wanted
+        bridge.pump(quiet=0.6)
+
+        assert list(plot.camera) == wanted
+        np.testing.assert_allclose(bridge.js(CAMERA, "view"), wanted, atol=1e-6)
+
+
+def test_the_kernel_learns_a_camera_the_page_corrects_or_changes(bridge):
+    plot = bridge.plot(k3d.points(CLOUD, point_size=0.1), camera_up_axis="z")
+    bridge.show(plot)
+    plot.camera = [3.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.0, 1.0, 0.0]
+    bridge.pump(quiet=0.6)
+    np.testing.assert_allclose(plot.camera, bridge.js(CAMERA, "view"), atol=1e-6)
+    np.testing.assert_allclose(plot.camera[6:], [0, 0, 1], atol=1e-6)
+
+    before = list(plot.camera)
+    plot.camera_reset()
+    bridge.pump(quiet=0.6)
+    assert list(plot.camera) != before
+    np.testing.assert_allclose(plot.camera, bridge.js(CAMERA, "view"), atol=1e-6)
+
+
+def test_an_observer_that_snaps_the_time_hears_the_whole_drag(bridge):
+    plot = bridge.plot(moving())
+    bridge.show(plot)
+    plot.observe(lambda change: setattr(plot, "time", float(round(change.new))), "time")
+
+    for value in (3.2, 5.3, 7.4):
+        bridge.js("plot('view').GUI.controls.controllersMap.time.setValue(arguments[0])", value)
+    bridge.pump()
+
+    assert plot.time == 7.0
+    assert bridge.js("return plot('view').parameters.time") == 7.0
 
 
 def test_a_slider_still_sets_the_time(bridge):

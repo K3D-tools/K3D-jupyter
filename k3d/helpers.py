@@ -82,6 +82,9 @@ class Array(_TraitArray):
 
         if isinstance(value, np.ma.MaskedArray) and np.dtype(self.dtype or value.dtype).kind == "f":
             value = float_array(value) if self.dtype is not None else value.filled(np.nan)
+        elif self.dtype is None and np.ma.is_masked(value) and value.ndim < 4:
+            # integers have no NaN; four axes are measured colours, which have no hole to show
+            value = float_array(value)
 
         if isinstance(value, np.ndarray):
             # a memmap or another subclass would be reported as a dtype that does not match
