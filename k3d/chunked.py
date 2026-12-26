@@ -107,6 +107,13 @@ def chunked_traits(source, dtypes=(np.float32,)):
             "coord": np.array([key[2] * size[2], key[1] * size[1], key[0] * size[0]], np.uint32),
         })
 
+    # one is needed to tell a chunked object from an empty dense one
+    if not chunks:
+        chunks.append({
+            "data": np.full(size, fill, np.float32),
+            "coord": np.zeros(3, np.uint32),
+        })
+
     return {
         "chunks": chunks,
         "space_size": np.array(shape[::-1], np.uint32),

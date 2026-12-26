@@ -1,6 +1,7 @@
 // The ray marchers of Volume and MIP in TSL: the GLSL they replace ported 1:1, with the parts both
 // shaders had copied (box, rotation, peel segments, clipping, gradient, light) written once.
 const THREE = require('three');
+const { setPlane } = require('./Fn');
 const { brdfGGX, envIrradianceAt, MAX_DIR_LIGHTS } = require('./lightingNodes');
 const { scaleToRange } = require('./nodes');
 
@@ -126,9 +127,7 @@ function createClipPlanes(K3D, object) {
         const count = Math.min(world.length, MAX_CLIP_PLANES);
 
         for (let i = 0; i < count; i++) {
-            plane.normal.fromArray(world[i]);
-            plane.constant = world[i][3];
-            plane.applyMatrix4(inverse);
+            setPlane(plane, world[i]).applyMatrix4(inverse);
             planes[i].set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
         }
 

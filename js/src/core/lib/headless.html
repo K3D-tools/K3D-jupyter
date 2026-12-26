@@ -173,6 +173,8 @@
           // objects first: a camera, a grid or a time applied to an empty scene is applied to
           // the wrong scene, and the first sync of a session used to do exactly that
           let objectPromises = [];
+          // built by this sync, before its camera came: their shadow is that of another view
+          let shadowed = [];
 
           // and the voxel chunks before the groups that name them
           data.chunks_diff.forEach(function (chunk) { K3DInstance.setChunk(chunk); });
@@ -198,6 +200,10 @@
             Object.keys(diff).forEach((key) => {
               json[key] = diff[key] = K3DInstance.serialize.deserialize(diff[key]);
             });
+
+            if (json.type === 'Volume' && json.shadow === 'on_demand') {
+              shadowed.push([json.id, K3DInstance.getObjectById(json.id)]);
+            }
 
             if (load) {
               objectPromises.push(K3DInstance.load({objects: [json]}));
@@ -231,6 +237,14 @@
 
             return Promise.all(plotPromises);
           }).then(function () {
+            shadowed.forEach(function (item) {
+              let object = K3DInstance.getObjectById(item[0]);
+
+              if (object && object !== item[1] && object.refreshLightMap) {
+                object.refreshLightMap();
+              }
+            });
+
             window.refreshed = true;
           }).catch(function (error) {
             console.error(error);

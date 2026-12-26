@@ -608,6 +608,21 @@ class k3d_remote:
         self.browser.execute_script("K3DInstance.refreshGrid()")
         self.browser.execute_script("K3DInstance.dispatch(K3DInstance.events.RENDERED)")
 
+    def shadow_map_update(self, volume, direction=None):
+        """Volume.shadow_map_update() for a plot without a widget: shadow='on_demand' anew.
+
+        Parameters
+        ----------
+        volume : Volume
+            A volume of this plot.
+        direction : array_like, optional
+            Where the light goes; away from the camera when left out."""
+        self.sync(hold_until_refreshed=True)
+        self.browser.execute_script(
+            "const o = K3DInstance.getObjectById(arguments[0]);"
+            "if (o && o.refreshLightMap) { o.refreshLightMap(arguments[1]); K3DInstance.render(); }",
+            volume.id, None if direction is None else [float(v) for v in direction])
+
     def get_screenshot(self, only_canvas=False, timeout=None, format="png", quality=None):
         """The rendered image as encoded bytes, posted back over this session's own HTTP server.
 

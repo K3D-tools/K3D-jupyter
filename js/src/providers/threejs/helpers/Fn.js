@@ -610,6 +610,14 @@ module.exports = {
         return indices;
     },
 
+    // [A, B, C, D] of a plane as the user gives it; three's own maths takes a unit normal for granted
+    setPlane(plane, coefficients) {
+        plane.normal.fromArray(coefficients);
+        plane.constant = coefficients[3];
+
+        return plane.normal.lengthSq() > 0 ? plane.normalize() : plane;
+    },
+
     recalculateFrustum(camera) {
         // three refreshes the inverse only while rendering
         camera.updateMatrixWorld();

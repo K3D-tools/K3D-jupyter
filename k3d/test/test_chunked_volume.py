@@ -81,7 +81,8 @@ def test_a_chunk_of_holes_travels_when_the_space_around_it_is_a_value(fill, kept
     source = Source((8, 8, 8), fill_value=fill)
     source.set_chunk((1, 1, 1), np.nan)
 
-    assert len(chunked_traits(source)["chunks"]) == kept
+    # with nothing to send, a chunk of the fill value stands at the origin
+    assert sum(c["coord"].any() for c in chunked_traits(source)["chunks"]) == kept
 
 
 @pytest.mark.parametrize("dtype, wire", [

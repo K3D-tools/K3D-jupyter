@@ -199,10 +199,6 @@ module.exports = {
             quadRTT.material.uniforms = { volumeTexture: u.volume, colormap: u.colormap };
             quadRTT.frustumCulled = false;
 
-            // for clipping planes
-            quadRTT.applyMatrix4(modelMatrix(config.model_matrix));
-            quadRTT.updateMatrixWorld();
-
             cameraRTT = new THREE.OrthographicCamera(
                 lightMapRenderTargetSize / -2,
                 lightMapRenderTargetSize / 2,

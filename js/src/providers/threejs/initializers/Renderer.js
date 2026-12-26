@@ -9,7 +9,7 @@ const createAO = require('./passes/ao');
 const createDepthPeel = require('./passes/depthPeel');
 const createCinematicPresenter = require('./cinematic/present');
 const { createAODepthMaterial } = require('./passes/ao');
-const { recalculateFrustum } = require('../helpers/Fn');
+const { recalculateFrustum, setPlane } = require('../helpers/Fn');
 
 const { uniform } = THREE.TSL;
 
@@ -234,7 +234,7 @@ module.exports = function (K3D) {
 
     function applyClippingPlanes() {
         self.K3DObjects.clippingPlanes = K3D.parameters.clippingPlanes.map(
-            (plane) => new THREE.Plane(new THREE.Vector3().fromArray(plane), plane[3]),
+            (plane) => setPlane(new THREE.Plane(), plane),
         );
     }
 

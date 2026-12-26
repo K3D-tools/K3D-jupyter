@@ -4,7 +4,7 @@ const { handleColorMap } = require('../helpers/Fn');
 const { areAllChangesResolve } = require('../helpers/Fn');
 const { currentValue } = require('../helpers/Fn');
 const { applyModelMatrix, commonUpdate, modelMatrix } = require('../helpers/Fn');
-const { getSide } = require('../helpers/Fn');
+const { getSide, setPlane } = require('../helpers/Fn');
 const { guardIndices } = require('../helpers/Fn');
 const { scaleToColorRange } = require('../helpers/Fn');
 const { baseColor } = require('../helpers/Fn');
@@ -45,8 +45,7 @@ const IMAGE_MAPS = [
 
 function getSlicePlanesUniform(slicePlanes, matrix) {
     const planes = slicePlanes.slice(0, maximumSlicePlanes).map((p) => {
-        const mathPlane = new THREE.Plane(new THREE.Vector3().fromArray(p), p[3]);
-        const localPlane = mathPlane.clone().applyMatrix4(matrix.clone().invert());
+        const localPlane = setPlane(new THREE.Plane(), p).applyMatrix4(matrix.clone().invert());
 
         return new THREE.Vector4().set(
             localPlane.normal.x,
