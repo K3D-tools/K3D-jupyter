@@ -1,16 +1,18 @@
+import uuid
 import warnings
 from typing import Any, Optional
 from typing import Dict as TypingDict
 from typing import List as TypingList
 
 import ipywidgets as widgets
+import numpy as np
 from traitlets import Any as TraitAny
-from traitlets import Bool, Dict, List, TraitError, Unicode, validate
+from traitlets import Bool, Dict, List, TraitError, Unicode, default, validate
 
 from .._version import __version__ as version
 from .._widget import K3DAnyWidget
 from ..environments import load as load_environment
-from ..helpers import Float, Int, environment_from_json, environment_to_json, json_to_array
+from ..helpers import Float, Int, environment_from_json, environment_to_json, json_to_array, to_plain
 from ..objects import Drawable, ListOrArray, TimeSeries
 
 
@@ -40,6 +42,23 @@ class PlotBase(K3DAnyWidget):
     menu_visibility = Bool(True).tag(sync=True)
     screenshot_scale = Float().tag(sync=True)
     time = Float().tag(sync=True)
+    _auto_play = Bool(False).tag(sync=True)
+    # how often Python set the time and the camera; an answer of the page, [count, value], names
+    # the one it follows
+    _time_rev = Int(0).tag(sync=True)
+    _camera_rev = Int(0).tag(sync=True)
+    # and how often an observer corrected the page: its answer ends with the last one it has seen
+    _time_fix = Int(0).tag(sync=True)
+    _camera_fix = Int(0).tag(sync=True)
+    _time_answer = List(default_value=[]).tag(sync=True)
+    _camera_answer = List(default_value=[]).tag(sync=True)
+    # what the views of one plot know each other by: every view gets a model object of its own
+    _plot_id = Unicode(read_only=True).tag(sync=True)
+
+    @default("_plot_id")
+    def _default_plot_id(self):
+        return uuid.uuid4().hex
+
     time_speed = Float().tag(sync=True)
     time_interpolation = Bool(True).tag(sync=True)
     grid = ListOrArray((-1, -1, -1, 1, 1, 1), minlen=6, maxlen=6).tag(sync=True)
@@ -48,7 +67,7 @@ class PlotBase(K3DAnyWidget):
     background_color = Int().tag(sync=True)
     voxel_paint_color = Int().tag(sync=True)
     camera = ListOrArray(minlen=9, maxlen=9, empty_ok=True).tag(sync=True)
-    camera_animation = TimeSeries(List(default_value=[])).tag(sync=True)
+    camera_animation = TimeSeries(ListOrArray(default_value=[])).tag(sync=True)
     camera_no_rotate = Bool(False).tag(sync=True)
     camera_no_zoom = Bool(False).tag(sync=True)
     camera_no_pan = Bool(False).tag(sync=True)
@@ -81,6 +100,20 @@ class PlotBase(K3DAnyWidget):
     environment = TraitAny(default_value="neutral").tag(
         sync=True, to_json=environment_to_json, from_json=environment_from_json
     )
+
+    @validate("camera_fov")
+    def _validate_camera_fov(self, proposal):
+        if not 0.0 < proposal["value"] < 180.0:
+            raise TraitError("camera_fov must be between 0 and 180 degrees")
+
+        return proposal["value"]
+
+    @validate("screenshot_scale")
+    def _validate_screenshot_scale(self, proposal):
+        if not proposal["value"] > 0.0:
+            raise TraitError("screenshot_scale must be greater than 0")
+
+        return proposal["value"]
 
     @validate("backend")
     def _validate_backend(self, proposal):
@@ -211,9 +244,74 @@ class PlotBase(K3DAnyWidget):
     additional_js_code = Unicode().tag(sync=True)
     manipulate_mode = Unicode().tag(sync=True)
     hidden_object_ids = List(default_value=[]).tag(sync=True)
-    custom_data = Dict(default_value=None, allow_none=True).tag(sync=True)
+    custom_data = Dict(default_value=None, allow_none=True).tag(
+        sync=True, to_json=lambda value, obj: to_plain(value), from_json=lambda value, obj: value
+    )
 
     objects: TypingList[Drawable] = []
+    # what the page answers, and the trait that counts how often Python set it
+    _counters = {"time": "_time_rev", "camera": "_camera_rev"}
+    # what the page is telling just now; its observers may set something else meanwhile
+    _from_page = {}
+
+    def set_state(self, sync_data):
+        """State from the page. An answer older than what was last set here is let go."""
+        sync_data = dict(sync_data)
+
+        overtaken = []
+
+        for key, counter in self._counters.items():
+            answer = sync_data.pop("_%s_answer" % key, None)
+
+            # a value that differs from its answer came later, from a widget linked in the page
+            if answer and sync_data.get(key, answer[1]) == answer[1]:
+                sync_data.pop(key, None)
+
+                if answer[0] == getattr(self, counter):
+                    sync_data[key] = answer[1]
+
+                    if len(answer) > 2 and answer[2] is not None and answer[2] < getattr(self, "_%s_fix" % key):
+                        overtaken.append(key)
+
+        fixes = [getattr(self, "_%s_fix" % key) for key in overtaken]
+        self._from_page = sync_data
+
+        try:
+            super().set_state(sync_data)
+        finally:
+            self._from_page = {}
+
+        # it was on its way when an observer corrected the one before: the page shows the correction
+        for name, fix in zip(overtaken, fixes):
+            if fix == getattr(self, "_%s_fix" % name):
+                self.send_state(name)
+
+    def send_state(self, key=None):
+        """The count goes with the value: an answer sent between the two would pass for a newer one."""
+        if key:
+            keys = {key} if isinstance(key, str) else set(key)
+            key = keys | {"_%s_%s" % (name, count) for name in self._counters if name in keys
+                          for count in ("rev", "fix")}
+
+        super().send_state(key)
+
+    @validate("time", "camera")
+    def _count_set_here(self, proposal):
+        name, value = proposal["trait"].name, proposal["value"]
+
+        if name in self._from_page:
+            # not counted: the rest of a drag, on its way already, is newer
+            if not np.array_equal(self._from_page[name], value) \
+                    and not np.array_equal(self._trait_values.get(name), value):
+                self._trait_values["_%s_fix" % name] = getattr(self, "_%s_fix" % name) + 1
+        else:
+            self._trait_values[self._counters[name]] = getattr(self, self._counters[name]) + 1
+
+            # no change here, but the page may have moved since
+            if name in self._trait_values and np.array_equal(self._trait_values[name], value):
+                self.send_state(name)
+
+        return value
 
     def _handle_custom_msg(self, content, buffers):
         # the anywidget module lives under a blob: URL, so the HTML-snapshot button

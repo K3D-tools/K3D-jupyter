@@ -3,36 +3,18 @@ const error = require('../../../../core/lib/Error').error;
 const getSSAAChunkedRender = require('../../helpers/SSAAChunkedRender');
 const { unpremultiply } = require('../../helpers/SSAAChunkedRender');
 const alignAxesCamera = require('../../helpers/alignAxesCamera');
+const compassLayer = require('../../helpers/compassLayer');
 const { readTarget } = require('../../helpers/gpu');
-const { windowDepth } = require('../../helpers/nodes');
 const { placeholder } = require('../passes/blit');
 const cinematic = require('./index');
 const createOIDN = require('./oidn');
+const createVolumeLayer = require('./volumeLayer');
+const createDenoiseGuides = require('./denoiseGuides');
+const quadMaterial = require('./quadMaterial');
 
 const {
-    Fn, If, Discard, vec4, uniform, texture, mix, screenUV, positionView,
+    Fn, If, Discard, uniform, texture, mix, screenUV,
 } = THREE.TSL;
-
-function quadMaterial(fragment, blending) {
-    const material = new THREE.NodeMaterial();
-
-    material.fragmentNode = fragment;
-    material.depthTest = false;
-    material.depthWrite = false;
-    material.premultipliedAlpha = false;
-
-    if (blending) {
-        material.transparent = true;
-        material.blending = THREE.CustomBlending;
-        material.blendEquation = THREE.AddEquation;
-        material.blendEquationAlpha = THREE.AddEquation;
-        Object.assign(material, blending);
-    } else {
-        material.blending = THREE.NoBlending;
-    }
-
-    return material;
-}
 
 // a texture's pixels, rows top-down: readTarget wants the shape of a render target
 function readTexture(renderer, tex, width, height) {
@@ -107,8 +89,8 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
             cinematicMode = cinematic(K3D, self.renderer, {
                 // once per accumulation: the volumes march cut at the proxy depth
                 prepareOverlay(proxyScene, width, height) {
-                    lastProxyScene = proxyScene;
-                    renderCinematicVolumeLayer(proxyScene, width, height);
+                    guides.setScene(proxyScene);
+                    volumeLayer.render(proxyScene, width, height);
                 },
 
                 // the accumulation reaches the canvas only via the shared compose/tone blit
@@ -119,7 +101,9 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
                 },
 
                 onError(e) {
-                    error('Cinematic Error', `The cinematic renderer failed: ${e.message}.`, false);
+                    if (!K3D.disabling) {
+                        error('Cinematic Error', `The cinematic renderer failed: ${e.message}.`, false);
+                    }
                 },
 
                 // camera in motion: same scene, materials and environment, light transport rasterised
@@ -189,28 +173,18 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
         }
     };
 
-    // --- cinematic volume hybrid ---
-    // MIPs and volumes the tracer did not take over stay out of the BVH: they march from the
-    // camera to the first traced hit (proxy-scene depth, through the peel segment nodes) and
-    // composite premultiplied over the accumulation, before the tone curve.
-    const cinematicVolume = { depth: null, layer: null, active: false };
+    // MIPs and volumes the tracer did not take over, marched into a layer of their own
+    const volumeLayer = createVolumeLayer(K3D, self);
+    const cinematicVolume = volumeLayer.targets;
+    // albedo and normals for Open Image Denoise
+    const guides = createDenoiseGuides(K3D, self);
     let composeTarget = null;
     let oidn = null;
     // the last denoised accumulation, valid while the tracer still holds that accumulation
     let denoised = null;
     // the accumulation key of the pass in flight
     let denoising = null;
-    // the scene the tracer was handed: the auxiliary buffers have to see the same geometry
-    let lastProxyScene = null;
     const oidnWarnings = {};
-
-    // the proxy scene's window depth, what the segment bounds read
-    const proxyDepthMaterial = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
-
-    proxyDepthMaterial.outputNode = vec4(windowDepth(positionView.z), 0.0, 0.0, 1.0);
-    proxyDepthMaterial.blending = THREE.NoBlending;
-    // an override inherits the object's `transparent`: no back-then-front pair for a depth
-    proxyDepthMaterial.forceSinglePass = true;
 
     // cinematic_denoise below 1: the traced and the denoised image, mixed in linear space
     const mixNodes = { raw: texture(placeholder), denoised: texture(placeholder), amount: uniform(1.0) };
@@ -237,134 +211,6 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
         blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     }));
 
-    // the lens views of the denoiser's albedo and normals, averaged on the GPU: one view at a
-    // time added in with weight 1/views, then quantised to bytes in one copy and read back once.
-    // Summing them in JS cost a readback and a pass over every pixel per view - 256 of each at
-    // 128 views, gigabytes of typed arrays at 8K, enough to take the page down.
-    const auxNodes = { source: texture(placeholder), weight: uniform(1.0) };
-    const auxAccumulateQuad = new THREE.QuadMesh(quadMaterial(
-        auxNodes.source.sample(screenUV).mul(auxNodes.weight),
-        {
-            blendSrc: THREE.OneFactor,
-            blendDst: THREE.OneFactor,
-            blendSrcAlpha: THREE.OneFactor,
-            blendDstAlpha: THREE.OneFactor,
-        },
-    ));
-    const auxCopyQuad = new THREE.QuadMesh(quadMaterial(auxNodes.source.sample(screenUV), null));
-
-    function ensureCinematicVolumeTargets(width, height) {
-        if (cinematicVolume.depth !== null
-            && cinematicVolume.depth.width === width
-            && cinematicVolume.depth.height === height) {
-            return;
-        }
-
-        if (cinematicVolume.depth !== null) {
-            cinematicVolume.depth.dispose();
-            cinematicVolume.layer.dispose();
-        }
-
-        cinematicVolume.depth = new THREE.RenderTarget(width, height, {
-            minFilter: THREE.NearestFilter,
-            magFilter: THREE.NearestFilter,
-            format: THREE.RedFormat,
-            type: THREE.FloatType,
-        });
-        cinematicVolume.layer = new THREE.RenderTarget(width, height, {
-            minFilter: THREE.NearestFilter,
-            magFilter: THREE.NearestFilter,
-            type: THREE.HalfFloatType,
-            depthBuffer: false,
-        });
-    }
-
-    // marches volumes/MIPs into the layer target, cut at proxy-scene depth; once per accumulation
-    function renderCinematicVolumeLayer(proxyScene, width, height) {
-        const world = K3D.getWorld();
-        const volumeObjects = [];
-        // a volume the tracer tracks through is neither marched again nor a depth cut for the rest
-        const traced = new Set();
-        const tracedProxies = [];
-
-        proxyScene.traverse((node) => {
-            if (node.userData.k3dVolumeSource) {
-                if (node.userData.k3dVolumeRejected !== true) {
-                    traced.add(node.userData.k3dVolumeSource);
-                }
-
-                tracedProxies.push(node);
-            }
-        });
-
-        world.K3DObjects.traverse((obj) => {
-            if (obj.visible && obj.userData.k3dVolumeShell && !traced.has(obj)) {
-                volumeObjects.push(obj);
-            }
-        });
-
-        cinematicVolume.active = false;
-
-        if (volumeObjects.length === 0) {
-            return false;
-        }
-
-        ensureCinematicVolumeTargets(width, height);
-        self.camera.updateMatrixWorld();
-
-        // overrideMaterial does not cover scene.background: env colours in the depth read as surfaces
-        const savedBackground = proxyScene.background;
-        const peel = self.k3dVolumePeel;
-        const shown = [];
-
-        // the mutations below are global state the other renderers read - restore on throw
-        try {
-            proxyScene.background = null;
-            tracedProxies.forEach((node) => {
-                node.visible = false;
-            });
-
-            self.renderer.setRenderTarget(cinematicVolume.depth);
-            self.renderer.setClearColor(0xffffff, 1);
-            self.renderer.clear(true, true, false);
-            proxyScene.overrideMaterial = proxyDepthMaterial;
-            self.renderer.render(proxyScene, self.camera);
-
-            peel.segment.value = 1;
-            peel.nearTexture.value = null;
-            peel.farTexture.value = cinematicVolume.depth.texture;
-            peel.invProjection.value.copy(self.camera.projectionMatrixInverse);
-            peel.invView.value.copy(self.camera.matrixWorld);
-
-            // leaves only - hiding the K3DObjects group would hide the volumes too
-            world.K3DObjects.traverse((obj) => {
-                if (obj.visible && obj.material && (!obj.userData.k3dVolumeShell || traced.has(obj))) {
-                    obj.visible = false;
-                    shown.push(obj);
-                }
-            });
-
-            self.renderer.setRenderTarget(cinematicVolume.layer);
-            self.renderer.setClearColor(0, 0);
-            self.renderer.clear(true, false, false);
-            self.renderer.render(self.scene, self.camera);
-        } finally {
-            proxyScene.overrideMaterial = null;
-            proxyScene.background = savedBackground;
-            tracedProxies.forEach((node) => {
-                node.visible = true;
-            });
-            shown.forEach((obj) => {
-                obj.visible = true;
-            });
-            peel.segment.value = 0;
-        }
-
-        cinematicVolume.active = true;
-
-        return true;
-    }
-
     function warnOIDN(reason) {
         if (!oidnWarnings[reason]) {
             oidnWarnings[reason] = true;
@@ -381,218 +227,6 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
         return oidn;
     }
 
-    // Rasterised views averaged over the lens, so that the guides blur where the trace blurs:
-    // sharp albedo under a defocused background makes OIDN draw edges the image does not have.
-    const AUX_LENS_SAMPLES = 128;
-
-    // The aperture points of upstream's camera ray (sampleCircle / sampleRegularPolygon), on an
-    // R2 sequence instead of random draws, in scene units: the radius is half of the bokeh size.
-    function lensSamples(radius, blades, count) {
-        const samples = [];
-        const g = 1.2207440846057596;
-        const a1 = 1 / g;
-        const a2 = 1 / (g * g);
-        const a3 = 1 / (g * g * g);
-
-        for (let i = 0; i < count; i++) {
-            const u = (0.5 + a1 * (i + 1)) % 1;
-            const v = (0.5 + a2 * (i + 1)) % 1;
-            const w = (0.5 + a3 * (i + 1)) % 1;
-            let x;
-            let y;
-
-            if (blades >= 3) {
-                const step = (2 * Math.PI) / blades;
-                const angle1 = step * Math.floor(blades * u);
-                const angle2 = angle1 + step;
-                let r1 = v;
-                let r2 = w;
-
-                if (r1 + r2 > 1) {
-                    r1 = 1 - r1;
-                    r2 = 1 - r2;
-                }
-
-                x = Math.sin(angle1) * r1 + Math.sin(angle2) * r2;
-                y = Math.cos(angle1) * r1 + Math.cos(angle2) * r2;
-            } else {
-                x = Math.cos(2 * Math.PI * u) * Math.sqrt(v);
-                y = Math.sin(2 * Math.PI * u) * Math.sqrt(v);
-            }
-
-            samples.push([x * radius, y * radius]);
-        }
-
-        return samples;
-    }
-
-    // The camera moved across the lens by (ox, oy), its frustum sheared so that the plane at the
-    // focus distance stays where it was.
-    function lensCamera(camera, ox, oy, focus) {
-        const lens = camera.clone();
-        const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
-        const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
-
-        lens.position.addScaledVector(right, ox).addScaledVector(up, oy);
-        lens.updateMatrixWorld(true);
-        lens.projectionMatrix.copy(camera.projectionMatrix);
-
-        const m = lens.projectionMatrix.elements;
-
-        m[8] -= (m[0] * ox) / focus;
-        m[9] -= (m[5] * oy) / focus;
-        lens.projectionMatrixInverse.copy(lens.projectionMatrix).invert();
-        // three re-derives the projection when the coordinate system differs: keep the shear
-        lens.coordinateSystem = camera.coordinateSystem;
-        lens.updateProjectionMatrix = () => {};
-
-        return lens;
-    }
-
-    // inside a participating medium there is no first surface for albedo and normals to describe
-    function hasMedium() {
-        const objects = K3D.getWorld().ObjectsListJson;
-
-        return Object.keys(objects).some((id) => {
-            const json = objects[id];
-
-            return (json.type === 'Volume' || json.type === 'MIP') && json.visible !== false;
-        });
-    }
-
-    // Albedo and normals of the first surface, which OIDN uses to keep edges and textures:
-    // the scene the tracer was given, rasterised twice with its materials swapped. Rows top-down.
-    function renderAuxBuffers(width, height) {
-        if (lastProxyScene === null || hasMedium()) {
-            return Promise.resolve(null);
-        }
-
-        const meshes = [];
-
-        lastProxyScene.traverse((object) => {
-            if (object.isMesh && object.material && !Array.isArray(object.material)) {
-                meshes.push([object, object.material]);
-            }
-        });
-
-        const passes = [
-            {
-                // linear, as the target is not sRGB: OIDN wants albedo in linear [0, 1]
-                clear: new THREE.Color(0, 0, 0),
-                make: (m) => new THREE.MeshBasicMaterial({
-                    color: m.color ? m.color.clone() : new THREE.Color(1, 1, 1),
-                    map: m.map || null,
-                    vertexColors: Boolean(m.vertexColors),
-                    side: m.side,
-                    alphaTest: m.alphaTest || 0,
-                    toneMapped: false,
-                }),
-            },
-            {
-                // n * 0.5 + 0.5 in view space; a pixel with no surface has a zero normal
-                clear: new THREE.Color().setRGB(0.5, 0.5, 0.5, THREE.LinearSRGBColorSpace),
-                make: (m) => new THREE.MeshNormalMaterial({
-                    side: m.side,
-                    normalMap: m.normalMap || null,
-                    normalScale: m.normalScale ? m.normalScale.clone() : new THREE.Vector2(1, 1),
-                    flatShading: Boolean(m.flatShading),
-                }),
-            },
-        ];
-        // the lens as the tracer reads it off the camera, millimetres included
-        const lens = self.camera;
-        const views = (K3D.parameters.cinematicBokehSize || 0.0) > 0.0 && lens.bokehSize > 0.0
-            ? lensSamples(lens.bokehSize * 0.5e-3, lens.apertureBlades || 0, AUX_LENS_SAMPLES)
-                .map(([ox, oy]) => lensCamera(lens, ox, oy, lens.focusDistance))
-            : [self.camera];
-        const previousClear = new THREE.Color();
-        const previousAlpha = self.renderer.getClearAlpha();
-        const background = lastProxyScene.background;
-        const target = new THREE.RenderTarget(width, height, {
-            minFilter: THREE.NearestFilter,
-            magFilter: THREE.NearestFilter,
-        });
-        // half floats: always blendable, unlike 32-bit, and a 1/128 step stays well inside them
-        const sum = views.length > 1 ? new THREE.RenderTarget(width, height, {
-            minFilter: THREE.NearestFilter,
-            magFilter: THREE.NearestFilter,
-            type: THREE.HalfFloatType,
-            depthBuffer: false,
-        }) : null;
-        const out = [];
-
-        self.renderer.getClearColor(previousClear);
-        lastProxyScene.background = null;
-
-        function restore() {
-            meshes.forEach(([object, material]) => {
-                object.material = material;
-            });
-            lastProxyScene.background = background;
-            self.renderer.setClearColor(previousClear, previousAlpha);
-            target.dispose();
-
-            if (sum !== null) {
-                sum.dispose();
-            }
-        }
-
-        let chain = Promise.resolve();
-
-        passes.forEach((pass) => {
-            chain = chain.then(() => {
-                const materials = meshes.map(([object, material]) => {
-                    const swapped = pass.make(material);
-
-                    object.material = swapped;
-
-                    return swapped;
-                });
-
-                if (sum !== null) {
-                    self.renderer.setRenderTarget(sum);
-                    self.renderer.setClearColor(0x000000, 0);
-                    self.renderer.clear();
-                }
-
-                views.forEach((view) => {
-                    self.renderer.setRenderTarget(target);
-                    self.renderer.setClearColor(pass.clear, 1);
-                    self.renderer.clear();
-                    self.renderer.render(lastProxyScene, view);
-
-                    if (sum !== null) {
-                        auxNodes.source.value = target.texture;
-                        auxNodes.weight.value = 1.0 / views.length;
-                        self.renderer.setRenderTarget(sum);
-                        auxAccumulateQuad.render(self.renderer);
-                    }
-                });
-
-                if (sum !== null) {
-                    // the bytes OIDN takes: the GPU rounds the mean to the nearest level
-                    auxNodes.source.value = sum.texture;
-                    self.renderer.setRenderTarget(target);
-                    auxCopyQuad.render(self.renderer);
-                }
-
-                return readTarget(self.renderer, target).then((pixels) => {
-                    out.push(new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.length));
-                    materials.forEach((material) => material.dispose());
-                });
-            });
-        });
-
-        return chain.then(() => {
-            restore();
-
-            return { albedo: out[0], normal: out[1] };
-        }, (e) => {
-            restore();
-            throw e;
-        });
-    }
-
     // resolves with the denoised accumulation as a float texture, or null
     function runOIDN(target, width, height, onProgress) {
         const engine = getOIDN();
@@ -606,7 +240,7 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
 
         // read now: the next round overwrites the target
         return readTexture(self.renderer, target.texture, width, height).then((color) => (
-            renderAuxBuffers(width, height).then((aux) => {
+            guides.render(width, height).then((aux) => {
                 const albedo = aux && aux.albedo;
                 const normal = aux && aux.normal;
 
@@ -845,16 +479,7 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
             aaLevel,
             directRender,
         ).then((result) => {
-            const axesHelper = new Uint8ClampedArray(width * height * 4);
-            // rows run top-down: the compass sits in the bottom-right corner
-            const top = height - rtAxesHelper.height;
-
-            for (let y = 0; y < rtAxesHelper.height; y++) {
-                axesHelper.set(
-                    result.subarray(y * rtAxesHelper.width * 4, (y + 1) * rtAxesHelper.width * 4),
-                    ((top + y) * width + width - rtAxesHelper.width) * 4,
-                );
-            }
+            const axesHelper = compassLayer(result, rtAxesHelper, width, height);
             rtAxesHelper.dispose();
 
             // the tracer stays pinned to this resolution until released - release on any outcome
@@ -953,6 +578,15 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
         abort() {
             if (cinematicMode !== null) {
                 cinematicMode.abort();
+            }
+        },
+
+        dispose() {
+            if (cinematicMode !== null) {
+                cinematicMode.abort();
+                cinematicMode.hideHud();
+                cinematicMode.dispose();
+                cinematicMode = null;
             }
         },
 

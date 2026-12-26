@@ -41,6 +41,16 @@ def _require_vtk():
     nps = numpy_support
 
 
+def _named_array(data: Any, name: str, where: str) -> np.ndarray:
+    array = data.GetArray(name)
+
+    if array is None:
+        names = [data.GetArrayName(i) for i in range(data.GetNumberOfArrays())]
+        raise ValueError("no %s array %r in the poly data; it has %s" % (where, name, names or "none"))
+
+    return nps.vtk_to_numpy(array)
+
+
 def vtk_poly_data(
         poly_data: Any,  # vtk.vtkPolyData
         color: Optional[int] = None,
@@ -177,19 +187,19 @@ def vtk_poly_data(
     triangles_attribute = []
 
     if color_attribute is not None:
-        attribute = nps.vtk_to_numpy(
-            poly_data.GetPointData().GetArray(color_attribute[0])
-        )
+        attribute = _named_array(poly_data.GetPointData(), color_attribute[0], "point")
         color_range = color_attribute[1:3]
     elif cell_color_attribute is not None:
-        triangles_attribute = nps.vtk_to_numpy(
-            poly_data.GetCellData().GetArray(cell_color_attribute[0])
-        )
+        triangles_attribute = _named_array(poly_data.GetCellData(), cell_color_attribute[0], "cell")
+        # cell data runs over vertices and lines first, and only the polygons are drawn
+        first = poly_data.GetNumberOfVerts() + poly_data.GetNumberOfLines()
+        triangles_attribute = triangles_attribute[first:first + poly_data.GetNumberOfPolys()]
         color_range = cell_color_attribute[1:3]
     elif len(volume) > 0:
         color_range = check_attribute_color_range(volume, color_range)
 
-    vertices = nps.vtk_to_numpy(poly_data.GetPoints().GetData())
+    points = poly_data.GetPoints()
+    vertices = np.zeros((0, 3)) if points is None else nps.vtk_to_numpy(points.GetData())
     indices = nps.vtk_to_numpy(poly_data.GetPolys().GetData()).reshape(-1, 4)[:, 1:4]
     volume_bounds = (
         np.array(volume_bounds, np.float32)

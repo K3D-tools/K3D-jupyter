@@ -1,11 +1,16 @@
 const THREE = require('three');
 const interactionsVolumeSlice = require('../interactions/VolumeSlice');
 const interactionsHelper = require('../helpers/Interactions');
-const colorMapHelper = require('../../../core/lib/helpers/colorMap');
+const { createCanvasColorList } = require('../../../core/lib/helpers/colorMap');
 const volumeChannels = require('../helpers/Fn').volumeChannels;
-const buildVolumeTexture = require('../helpers/Fn').volumeTexture;
+const { isChunked, createVolumeFields } = require('../helpers/volumeField');
+const { volumeShape } = require('../../../core/lib/helpers/chunkedField');
 const areAllChangesResolve = require('../helpers/Fn').areAllChangesResolve;
-const commonUpdate = require('../helpers/Fn').commonUpdate;
+const { applyModelMatrix, commonUpdate, currentValue } = require('../helpers/Fn');
+const { isNaNValue } = require('../helpers/volumeNodes');
+const {
+    hasData, isChanged, createColormap, updateColormap, replaceTextureData, refreshBounds,
+} = require('../helpers/liveFields');
 const { scaleToRange, uniform } = require('../helpers/nodes');
 
 const { TSL } = THREE;
@@ -28,7 +33,7 @@ const normals = [
 ];
 
 function getTexture(data) {
-    const activeMasks = colorMapHelper.createCanvasColorList(data);
+    const activeMasks = createCanvasColorList(data);
 
     return new THREE.CanvasTexture(
         activeMasks,
@@ -86,6 +91,15 @@ const emptyStrip = new THREE.DataTexture(new Uint8Array(4), 1, 1);
 
 emptyStrip.needsUpdate = true;
 
+function replaceStrip(node, data) {
+    if (node.value && node.value !== emptyStrip) {
+        node.value.dispose();
+    }
+
+    node.value = getTexture(data);
+    node.value.needsUpdate = true;
+}
+
 // a uniform whose value is a texture and may be replaced or cleared: the node keeps a placeholder
 function textureUniform(node, placeholder) {
     return {
@@ -98,20 +112,26 @@ function textureUniform(node, placeholder) {
     };
 }
 
+function volumeCount(config) {
+    return isChunked(config) || !Array.isArray(config.volume) ? 1 : config.volume.length;
+}
+
 /**
  * Up to two scalar volumes through a 1D or 2D colormap, or one RGB volume, with label masks.
  */
-function createSliceMaterial(config, opts) {
+function createSliceMaterial(config, opts, K3D) {
     const d = {
         low: [], high: [], volumeTexture: [], volumeSize: [],
     };
+    // dense volumes or the one its chunks describe: the shader below only samples them
+    const fields = createVolumeFields(config, { linear: config.interpolation > 0 }, K3D);
 
-    config.volume.forEach((volume, id) => {
-        d.volumeTexture.push(buildVolumeTexture(volume.data, volume.shape, config.interpolation > 0));
+    fields.forEach((field, id) => {
+        d.volumeTexture.push(field.texture);
         // an RGB slice has no range to window
         d.low.push(typeof (config.color_range[id * 2]) === 'number' ? config.color_range[id * 2] : 0.0);
         d.high.push(typeof (config.color_range[id * 2 + 1]) === 'number' ? config.color_range[id * 2 + 1] : 1.0);
-        d.volumeSize.push(new THREE.Vector3(volume.shape[2], volume.shape[1], volume.shape[0]));
+        d.volumeSize.push(field.size);
     });
 
     const lowNode = TSL.uniformArray(d.low, 'float');
@@ -128,7 +148,7 @@ function createSliceMaterial(config, opts) {
     const cubic = config.interpolation === 2;
 
     const sampleVolume = (i) => {
-        const node = TSL.texture3D(d.volumeTexture[i]);
+        const node = fields[i];
 
         if (!cubic) {
             return node.sample(coord);
@@ -157,7 +177,14 @@ function createSliceMaterial(config, opts) {
             const cm = [TSL.float(0.5), TSL.float(0.5)];
 
             d.volumeTexture.slice(0, 2).forEach((texture, i) => {
-                const scaled = scaleToRange(sampleVolume(i).x, lowNode.element(i), highNode.element(i));
+                const value = sampleVolume(i).x.toVar();
+
+                // a NaN is no data: nothing is drawn there
+                TSL.If(isNaNValue(value), () => {
+                    TSL.Discard();
+                });
+
+                const scaled = scaleToRange(value, lowNode.element(i), highNode.element(i));
 
                 cm[i] = TSL.max(TSL.min(scaled, 0.99), 0.01);
             });
@@ -190,6 +217,7 @@ function createSliceMaterial(config, opts) {
     })();
     material.opacityNode = opacity;
     material.userData.k3dCustomShader = true;
+    material.userData.k3dRgbVolume = opts.isRgbVolume;
 
     // the contract update(), the picking and onRemove() read
     material.uniforms = {
@@ -200,6 +228,7 @@ function createSliceMaterial(config, opts) {
         high: { value: d.high },
         volumeTexture: { value: d.volumeTexture },
         volumeSize: { value: d.volumeSize },
+        fields,
         colormap: colormapNode,
         mask: textureUniform(maskNode, emptyMask),
         maskColors: textureUniform(maskColorsNode, emptyStrip),
@@ -223,37 +252,22 @@ module.exports = {
         config.opacity = typeof (config.opacity) !== 'undefined' ? config.opacity : 1.0;
         config.interpolation = typeof (config.interpolation) !== 'undefined' ? config.interpolation : 1;
 
-        const modelMatrix = new THREE.Matrix4();
-        const colorMap = (config.color_map && config.color_map.data) || null;
-        let opacityFunction = null;
         const geometry = new THREE.BufferGeometry();
         let mask = [];
         let maskColors = [];
         let activeMasks = [];
         let activeMasksCount = 0;
+        const hasOpacityFunction = hasData(config.opacity_function);
 
-        if (config.opacity_function && config.opacity_function.data && config.opacity_function.data.length > 0) {
-            opacityFunction = config.opacity_function.data;
+        const shape = volumeShape(config);
+
+        if (!isChunked(config)) {
+            config.volume = Array.isArray(config.volume) ? config.volume : [config.volume];
         }
-
-        const shape = Array.isArray(config.volume) ? config.volume[0].shape : config.volume.shape;
-        config.volume = Array.isArray(config.volume) ? config.volume : [config.volume];
 
         const isRgbVolume = volumeChannels(shape) > 1;
         // the shader ignores it under USE_RGB_VOLUME, but the uniform has to hold a texture
-        const canvas = isRgbVolume
-            ? colorMapHelper.createCanvasGradient([0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], 1024, 1, null)
-            : colorMapHelper.createCanvasGradient(colorMap, 1024, config.volume.length, opacityFunction);
-        const colormap = new THREE.CanvasTexture(
-            canvas,
-            THREE.UVMapping,
-            THREE.ClampToEdgeWrapping,
-            THREE.ClampToEdgeWrapping,
-            THREE.NearestFilter,
-            THREE.NearestFilter,
-        );
-
-        colormap.needsUpdate = true;
+        const colormap = createColormap(config, { rgb: isRgbVolume, dim: isRgbVolume ? 1 : volumeCount(config) });
 
         geometry.setAttribute(
             'position',
@@ -301,10 +315,10 @@ module.exports = {
 
         const material = createSliceMaterial(config, {
             colormap, mask, maskColors, activeMasks, activeMasksCount, isRgbVolume,
-        });
+        }, K3D);
 
-        material.depthWrite = (config.opacity === 1.0 && opacityFunction === null);
-        material.transparent = (config.opacity !== 1.0 || opacityFunction !== null);
+        material.depthWrite = (config.opacity === 1.0 && !hasOpacityFunction);
+        material.transparent = (config.opacity !== 1.0 || hasOpacityFunction);
 
         if (K3D.parameters.depthPeels !== 0) {
             K3D.peelMaterial(material);
@@ -314,22 +328,22 @@ module.exports = {
             geometry.computeVertexNormals();
         }
 
-        geometry.computeBoundingSphere();
-        geometry.computeBoundingBox();
+        refreshBounds(geometry);
 
         const object = new THREE.Mesh(geometry, material);
 
-        modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-        object.applyMatrix4(modelMatrix);
-
-        object.updateMatrixWorld();
+        applyModelMatrix(object, config.model_matrix);
 
         interactionsHelper.init(config, object, K3D, interactionsVolumeSlice);
 
         object.onRemove = function () {
             const materialUniforms = object.material.uniforms;
 
-            ['volumeTexture', 'mask', 'colormap', 'activeMasks', 'maskColors'].forEach((name) => {
+            // a field owns its textures, the indirection of a chunked one included
+            materialUniforms.fields.forEach((field) => field.dispose());
+            materialUniforms.volumeTexture.value = undefined;
+
+            ['mask', 'colormap', 'activeMasks', 'maskColors'].forEach((name) => {
                 const node = materialUniforms[name];
 
                 if (!node || !node.value) {
@@ -356,8 +370,6 @@ module.exports = {
     update(config, changes, obj, K3D) {
         const resolvedChanges = {};
 
-        const shape = Array.isArray(config.volume) ? config.volume[0].shape : config.volume.shape;
-
         if (typeof (changes.color_range) !== 'undefined' && !changes.color_range.timeSeries) {
             if (Array.isArray(obj.material.uniforms.low.value)) {
                 // one pair per channel, the same layout addTextureToUniforms built
@@ -375,88 +387,52 @@ module.exports = {
             resolvedChanges.color_range = null;
         }
 
-        let slicePositionUpdated = false;
-        ['x', 'y', 'z'].forEach((axis) => {
-            if (!slicePositionUpdated && typeof (changes[`slice_${axis}`]) !== 'undefined'
-                && !changes[`slice_${axis}`].timeSeries) {
-                const data = obj.geometry.attributes.position.array;
-                const newData = getPositions(
-                    [
-                        typeof (changes.slice_x) !== 'undefined' ? changes.slice_x : config.slice_x,
-                        typeof (changes.slice_y) !== 'undefined' ? changes.slice_y : config.slice_y,
-                        typeof (changes.slice_z) !== 'undefined' ? changes.slice_z : config.slice_z,
-                    ],
-                    shape,
-                );
+        const sliceKeys = ['slice_x', 'slice_y', 'slice_z'];
 
-                for (let i = 0; i < data.length; i++) {
-                    data[i] = newData[i];
-                }
+        if (sliceKeys.some((key) => isChanged(changes, key))) {
+            const size = obj.material.uniforms.volumeSize.value[0];
+            const { position } = obj.geometry.attributes;
 
-                obj.geometry.attributes.position.needsUpdate = true;
+            position.array.set(getPositions(
+                sliceKeys.map((key) => currentValue(config, changes, key)),
+                [size.z, size.y, size.x],
+            ));
+            position.needsUpdate = true;
+            refreshBounds(obj.geometry);
 
-                resolvedChanges.slice_x = null;
-                resolvedChanges.slice_y = null;
-                resolvedChanges.slice_z = null;
-                slicePositionUpdated = true;
-            }
-        });
+            sliceKeys.filter((key) => isChanged(changes, key)).forEach((key) => {
+                resolvedChanges[key] = null;
+            });
+        }
 
-        if (typeof (changes.volume) !== 'undefined' && !changes.volume.timeSeries) {
-            if (!Array.isArray(changes.volume)) {
-                changes.volume = [changes.volume];
-            }
+        if (isChanged(changes, 'volume') && !isChunked(config)) {
+            const volumes = Array.isArray(changes.volume) ? changes.volume : [changes.volume];
+            const textures = obj.material.uniforms.volumeTexture.value;
 
-            if (changes.volume.length === obj.material.uniforms.volumeTexture.value.length) {
-                let allDone = true;
-
-                changes.volume.forEach((volume, i) => {
-                    const val = obj.material.uniforms.volumeTexture.value[i];
-
-                    if (val.image.data.constructor === volume.data.constructor
-                        && val.image.data.length === volume.data.length
-                        && val.image.width === volume.shape[2]
-                        && val.image.height === volume.shape[1] && val.image.depth === volume.shape[0]) {
-                        val.image.data = volume.data;
-                        val.needsUpdate = true;
-                    } else {
-                        allDone = false;
-                    }
-                });
-
-                if (allDone) {
-                    resolvedChanges.volume = null;
-                }
+            if (volumes.length === textures.length
+                && volumes.every((volume, i) => replaceTextureData(textures[i], volume))) {
+                resolvedChanges.volume = null;
             }
         }
 
-        if (typeof (changes.mask) !== 'undefined' && !changes.mask.timeSeries) {
-            const maskValue = obj.material.uniforms.mask.value;
-
-            if (maskValue && maskValue.image && maskValue.image.data.length > 0
-                && maskValue.image.data.constructor === changes.mask.data.constructor
-                // same dimensions, or texImage3D uploads the new data into the old ones
-                && maskValue.image.width === changes.mask.shape[2]
-                && maskValue.image.height === changes.mask.shape[1]
-                && maskValue.image.depth === changes.mask.shape[0]) {
-                obj.material.uniforms.mask.value.image.data = changes.mask.data;
-                obj.material.uniforms.mask.value.needsUpdate = true;
-
-                resolvedChanges.mask = null;
-            }
+        if (isChanged(changes, 'mask') && obj.material.uniforms.mask.value
+            && replaceTextureData(obj.material.uniforms.mask.value, changes.mask)) {
+            resolvedChanges.mask = null;
         }
 
         if (typeof (changes.active_masks) !== 'undefined' && !changes.active_masks.timeSeries) {
-            obj.material.uniforms.activeMasks.value = getTexture(changes.active_masks.data);
-            obj.material.uniforms.activeMasks.value.needsUpdate = true;
-            obj.material.uniforms.activeMasksCount.value = changes.active_masks.data.length;
+            replaceStrip(obj.material.uniforms.activeMasks, changes.active_masks.data);
+            // without a mask texture there is no label to be active
+            obj.material.uniforms.activeMasksCount.value = obj.material.uniforms.mask.value
+                ? changes.active_masks.data.length : 0;
 
             resolvedChanges.active_masks = null;
         }
 
-        if (typeof (changes.color_map_masks) !== 'undefined' && !changes.color_map_masks.timeSeries) {
-            obj.material.uniforms.maskColors.value = getTexture(changes.color_map_masks.data);
-            obj.material.uniforms.maskColors.value.needsUpdate = true;
+        // create() makes the mask only when there are colours for it: gaining or losing them rebuilds
+        if (typeof (changes.color_map_masks) !== 'undefined' && !changes.color_map_masks.timeSeries
+            && (changes.color_map_masks.data.length > 0) === (obj.material.uniforms.mask.value !== null)) {
+            replaceStrip(obj.material.uniforms.maskColors, changes.color_map_masks.data);
 
             resolvedChanges.color_map_masks = null;
         }
@@ -467,40 +443,12 @@ module.exports = {
             resolvedChanges.mask_opacity = null;
         }
 
-        if ((typeof (changes.color_map) !== 'undefined' && !changes.color_map.timeSeries)
-            || (typeof (changes.opacity_function) !== 'undefined' && !changes.opacity_function.timeSeries)) {
-            const canvas = colorMapHelper.createCanvasGradient(
-                (changes.color_map && changes.color_map.data) || config.color_map.data,
-                1024,
-                config.volume.length,
-                (changes.opacity_function && changes.opacity_function.data) || config.opacity_function.data,
-            );
-
-            obj.material.uniforms.colormap.value.image = canvas;
-            obj.material.uniforms.colormap.value.needsUpdate = true;
-
-            resolvedChanges.color_map = null;
-            resolvedChanges.opacity_function = null;
-        }
+        updateColormap(config, changes, resolvedChanges, obj.material.uniforms.colormap.value, {
+            rgb: obj.material.userData.k3dRgbVolume,
+            dim: obj.material.userData.k3dRgbVolume ? 1 : obj.material.uniforms.volumeTexture.value.length,
+        });
 
         interactionsHelper.update(config, changes, resolvedChanges, obj, K3D);
-
-        ['opacity'].forEach((key) => {
-            if (changes[key] && !changes[key].timeSeries) {
-                obj.material.uniforms[key].value = changes[key];
-
-                // which pass the material is drawn in is decided from this value at creation:
-                // without redeciding it, a new alpha reaches the shader with blending still off
-                const opacityFunction = (config.opacity_function && config.opacity_function.data
-                    && config.opacity_function.data.length > 0);
-
-                obj.material.transparent = (changes[key] !== 1.0 || opacityFunction);
-                obj.material.depthWrite = !obj.material.transparent;
-                obj.material.needsUpdate = true;
-
-                resolvedChanges[key] = null;
-            }
-        });
 
         commonUpdate(config, changes, resolvedChanges, obj, K3D);
 

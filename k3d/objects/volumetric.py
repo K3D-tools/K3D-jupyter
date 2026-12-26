@@ -3,7 +3,7 @@
 import warnings
 
 import numpy as np
-from traitlets import Bool, List, TraitError, Unicode, validate
+from traitlets import Bool, HasTraits, List, TraitError, Unicode, observe, validate
 
 from ..helpers import (
     Array,
@@ -11,14 +11,54 @@ from ..helpers import (
     Int,
     array_serialization_wrap,
     get_bounding_box,
-    rgb_volume_channels,
+    nested_volume,
     shape_validation,
     sparse_voxels_validation,
 )
-from .base import Drawable, DrawableWithCallback, DrawableWithVoxelCallback, ListOrArray, ListOrSingle, TimeSeries
+from .base import (
+    Drawable,
+    DrawableWithCallback,
+    DrawableWithVoxelCallback,
+    ListOrArray,
+    ListOrSingle,
+    TimeSeries,
+    volume_dtype,
+)
 
 
-class MarchingCubes(DrawableWithCallback):
+class ChunkedVolume(HasTraits):
+    """A volume given as chunks of a mostly empty space instead of one dense array."""
+
+    chunks = List(default_value=[]).tag(sync=True, **array_serialization_wrap("chunks"))
+    space_size = Array(dtype=np.uint32).tag(
+        sync=True, **array_serialization_wrap("space_size")
+    )
+    fill_value = Float(default_value=0.0).tag(sync=True)
+
+    @validate("chunks")
+    def _validate_chunks(self, proposal):
+        chunks = proposal["value"]
+
+        if chunks:
+            size = np.max([np.shape(chunk["data"])[::-1] for chunk in chunks], axis=0)
+
+            if any(np.any(np.asarray(chunk["coord"]) % size) for chunk in chunks):
+                warnings.warn(
+                    "the coord of a chunk has to be a multiple of the size of a chunk, here %s: "
+                    "one that is not is drawn at the nearest multiple below" % size.tolist(),
+                    stacklevel=2,
+                )
+
+        return chunks
+
+    @observe("volume", "scalar_field")
+    def _dense_replaces_chunks(self, change):
+        # chunks come before the dense array: left there, the new one would never be drawn
+        if self.chunks and (isinstance(change["new"], dict) or np.size(change["new"]) > 0):
+            self.chunks = []
+
+
+class MarchingCubes(ChunkedVolume, DrawableWithCallback):
     """
     An isosurface in a scalar field obtained through Marching Cubes algorithm.
 
@@ -28,6 +68,13 @@ class MarchingCubes(DrawableWithCallback):
     Attributes:
         scalar_field: `array_like`.
             A 3D scalar field of values, indexed as [z, y, x].
+        chunks: `list`.
+            The field as chunks of a mostly empty space instead of scalar_field: dicts
+            {data: 3D array indexed [z, y, x], coord: [x, y, z] of its first voxel}.
+        space_size: `array_like`.
+            Size [x, y, z] in voxels of the space the chunks lie in.
+        fill_value: `float`.
+            Value of the field wherever no chunk is, and in place of every NaN.
         level: `float`.
             Value at the computed isosurface.
         spacings_x: `array_like`.
@@ -102,37 +149,21 @@ class MarchingCubes(DrawableWithCallback):
         sync=True, **array_serialization_wrap("model_matrix")
     )
 
+    @validate("scalar_field")
+    def _validate_scalar_field(self, proposal):
+        if proposal["value"].size and proposal["value"].ndim != 3:
+            raise TraitError("scalar_field needs three axes, not the shape %s" % (proposal["value"].shape,))
+        return proposal["value"]
+
     def get_bounding_box(self):
         return get_bounding_box(self.model_matrix)
+
+    _color_range_sources = ("attribute",)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
         self.set_trait("type", "MarchingCubes")
-
-
-def _volume_dtype(value):
-    """Hold one volume to the dtypes the 3D texture path accepts.
-
-    float16 is deliberate rather than an oversight: it halves the array in the Python heap, on
-    the wire and in VRAM, because typedArrayToThree maps Float16Array to THREE.HalfFloatType.
-    """
-    required = [np.float16, np.float32]
-    actual = np.asarray(value).dtype
-
-    # colour per voxel is measured, and uint8 is how it is measured; casting it to float32
-    # would quadruple a photographic volume and add no precision that exists in the data
-    if rgb_volume_channels(value) and actual == np.uint8:
-        return np.ascontiguousarray(value)
-
-    if actual not in required:
-        warnings.warn("wrong dtype: %s (%s required)" % (actual, required), stacklevel=3)
-
-        return np.asarray(value).astype(np.float32)
-
-    # a strided view (np.transpose) would be copied on every serialisation and defeat the
-    # headless fingerprint; one contiguous copy here, none later
-    return np.ascontiguousarray(value)
 
 
 def _channels(volumes):
@@ -146,12 +177,19 @@ def _channels(volumes):
     return volumes
 
 
-class VolumeSlice(DrawableWithCallback):
+class VolumeSlice(ChunkedVolume, DrawableWithCallback):
     """Create a Volume slice drawable.
 
     Arguments:
         volume: `array_like`.
             3D array of `float`, indexed as [z, y, x].
+        chunks: `list`.
+            The volume as chunks of a mostly empty space instead of volume: dicts
+            {data: 3D array indexed [z, y, x], coord: [x, y, z] of its first voxel}.
+        space_size: `array_like`.
+            Size [x, y, z] in voxels of the space the chunks lie in.
+        fill_value: `float`.
+            Value read wherever no chunk is, and in place of every NaN.
         color_map: `list`.
             A list of float quadruplets (attribute value, R, G, B), sorted by attribute value. The first
             quadruplet should have value 0.0, the last 1.0; R, G, B are RGB color components in the range 0.0 to 1.0.
@@ -177,7 +215,8 @@ class VolumeSlice(DrawableWithCallback):
             List of values from mask.
         color_map_masks: `list`.
             Flat array of `int` packed RGB colors (0xff0000 is red, 0xff is blue).
-            The color defined at index i is for voxel value (i+1), e.g.:
+            Unlike the color_map of voxels, the color at index i is for mask value i, so the
+            first one belongs to 0.
         mask_opacity: `Float`.
             Mask enhanced coefficient.
         name: `string`.
@@ -219,6 +258,9 @@ class VolumeSlice(DrawableWithCallback):
         sync=True, **array_serialization_wrap("model_matrix")
     )
 
+    _color_range_sources = ("volume",)
+    _color_range_channels = True
+
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
@@ -226,31 +268,22 @@ class VolumeSlice(DrawableWithCallback):
 
     @validate("volume")
     def _validate_volume(self, proposal):
-        if type(proposal["value"]) is dict:
-            return proposal["value"]
+        value = nested_volume(proposal["value"])
 
         # one entry per channel, each held to the same dtype rule as a single volume
-        if type(proposal["value"]) is list:
-            return [_volume_dtype(channel) for channel in _channels(proposal["value"])]
+        if type(value) is list:
+            return [volume_dtype(channel) for channel in _channels(value)]
 
-        if type(proposal["value"]) is np.ndarray and proposal[
-            "value"
-        ].dtype is np.dtype(object):
-            return [
-                _volume_dtype(channel)
-                for channel in _channels(proposal["value"].tolist())
-            ]
+        if type(value) is np.ndarray and value.dtype is np.dtype(object):
+            return [volume_dtype(channel) for channel in _channels(value.tolist())]
 
-        if proposal["value"].shape == (0,):
-            return np.array(proposal["value"], dtype=np.float32)
-
-        return _volume_dtype(proposal["value"])
+        return volume_dtype(value)
 
     def get_bounding_box(self):
         return get_bounding_box(self.model_matrix)
 
 
-class Volume(Drawable):
+class Volume(ChunkedVolume, Drawable):
     """
     3D volumetric data.
 
@@ -333,13 +366,11 @@ class Volume(Drawable):
 
     @validate("samples", "gradient_step")
     def _validate_positive(self, proposal):
-        value = proposal["value"]
-        numbers = value.values() if isinstance(value, dict) else [value]
-        if any(v <= 0 for v in numbers):
+        if proposal["value"] <= 0:
             raise TraitError(
-                "%s must be positive, got %r" % (proposal["trait"].name, value)
+                "%s must be positive, got %r" % (proposal["trait"].name, proposal["value"])
             )
-        return value
+        return proposal["value"]
     roughness = TimeSeries(Float(default_value=0.25, min=0.0, max=1.0)).tag(sync=True)
     metalness = TimeSeries(Float(default_value=0.0, min=0.0, max=1.0)).tag(sync=True)
     light_scale = TimeSeries(Float(default_value=1.0, min=0.0)).tag(sync=True)
@@ -356,6 +387,8 @@ class Volume(Drawable):
         sync=True, **array_serialization_wrap("model_matrix")
     )
 
+    _color_range_sources = ("volume",)
+
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
@@ -363,28 +396,7 @@ class Volume(Drawable):
 
     @validate("volume")
     def _validate_volume(self, proposal):
-        if type(proposal["value"]) is dict:
-            return proposal["value"]
-
-        if type(proposal["value"]) is np.ndarray and proposal[
-            "value"
-        ].dtype is np.dtype(object):
-            return proposal["value"].tolist()
-
-        required = [np.float16, np.float32]
-        actual = proposal["value"].dtype
-
-        # see _volume_dtype: an RGB volume keeps its uint8, because the colour is measured
-        if rgb_volume_channels(proposal["value"]) and actual == np.uint8:
-            return np.ascontiguousarray(proposal["value"])
-
-        if actual not in required:
-            warnings.warn("wrong dtype: %s (%s required)" % (actual, required),
-                          stacklevel=2)
-
-            return proposal["value"].astype(np.float32)
-
-        return np.ascontiguousarray(proposal["value"])
+        return volume_dtype(proposal["value"])
 
     def shadow_map_update(self, direction=None):
         """Request updating the shadow map in browser."""
@@ -395,7 +407,7 @@ class Volume(Drawable):
         return get_bounding_box(self.model_matrix)
 
 
-class MIP(Drawable):
+class MIP(ChunkedVolume, Drawable):
     """
     3D volumetric data.
 
@@ -405,6 +417,13 @@ class MIP(Drawable):
     Attributes:
         volume: `array_like`.
             3D array of `float`, indexed as [z, y, x].
+        chunks: `list`.
+            The volume as chunks of a mostly empty space instead of volume: dicts
+            {data: 3D array indexed [z, y, x], coord: [x, y, z] of its first voxel}.
+        space_size: `array_like`.
+            Size [x, y, z] in voxels of the space the chunks lie in.
+        fill_value: `float`.
+            Value read wherever no chunk is. A NaN inside a chunk is no data and never the maximum.
         color_map: `array_like`.
             A list of float quadruplets (attribute value, R, G, B), sorted by attribute value. The first
             quadruplet should have value 0.0, the last 1.0; R, G, B are RGB color components in the range 0.0 to 1.0.
@@ -449,13 +468,11 @@ class MIP(Drawable):
 
     @validate("samples", "gradient_step")
     def _validate_positive(self, proposal):
-        value = proposal["value"]
-        numbers = value.values() if isinstance(value, dict) else [value]
-        if any(v <= 0 for v in numbers):
+        if proposal["value"] <= 0:
             raise TraitError(
-                "%s must be positive, got %r" % (proposal["trait"].name, value)
+                "%s must be positive, got %r" % (proposal["trait"].name, proposal["value"])
             )
-        return value
+        return proposal["value"]
     samples = TimeSeries(Float()).tag(sync=True)
     roughness = TimeSeries(Float(default_value=0.25, min=0.0, max=1.0)).tag(sync=True)
     metalness = TimeSeries(Float(default_value=0.0, min=0.0, max=1.0)).tag(sync=True)
@@ -468,6 +485,8 @@ class MIP(Drawable):
         sync=True, **array_serialization_wrap("model_matrix")
     )
 
+    _color_range_sources = ("volume",)
+
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
@@ -475,28 +494,7 @@ class MIP(Drawable):
 
     @validate("volume")
     def _validate_volume(self, proposal):
-        if type(proposal["value"]) is dict:
-            return proposal["value"]
-
-        if type(proposal["value"]) is np.ndarray and proposal[
-            "value"
-        ].dtype is np.dtype(object):
-            return proposal["value"].tolist()
-
-        required = [np.float16, np.float32]
-        actual = proposal["value"].dtype
-
-        # see _volume_dtype: an RGB volume keeps its uint8, because the colour is measured
-        if rgb_volume_channels(proposal["value"]) and actual == np.uint8:
-            return np.ascontiguousarray(proposal["value"])
-
-        if actual not in required:
-            warnings.warn("wrong dtype: %s (%s required)" % (actual, required),
-                          stacklevel=2)
-
-            return proposal["value"].astype(np.float32)
-
-        return np.ascontiguousarray(proposal["value"])
+        return volume_dtype(proposal["value"])
 
     def get_bounding_box(self):
         return get_bounding_box(self.model_matrix)
@@ -517,7 +515,7 @@ class Voxels(DrawableWithVoxelCallback):
 
             The color defined at index i is for voxel value (i+1), e.g.:
 
-           | color_map = [0xff, 0x00ff]
+           | color_map = [0x0000ff, 0xff0000]
            | voxels =
            | [
            | 0, # empty voxel

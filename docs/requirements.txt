@@ -1,4 +1,7 @@
+anywidget>=0.9.13
 ipywidgets>=7.6.0,<9.0.0
+msgpack
+deepcomparer
 traittypes
 traitlets
 numpy

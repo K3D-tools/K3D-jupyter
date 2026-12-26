@@ -94,17 +94,36 @@ function defer(hook) {
     return function (ctx) {
         let cleanup = null;
         let cancelled = false;
+        let note = null;
+
+        // a busy kernel answers later, a notebook opened from its saved state has none to answer
+        const waiting = setTimeout(() => {
+            if (!cancelled && ctx.el) {
+                note = document.createElement('div');
+                note.textContent = 'K3D is waiting for the kernel, which holds the viewer. '
+                    + 'If this notebook was just opened, run the cell again.';
+                ctx.el.appendChild(note);
+            }
+        }, 5000);
 
         load(ctx.model).then((module) => {
+            clearTimeout(waiting);
+
+            if (note) {
+                note.remove();
+            }
+
             if (!cancelled) {
                 cleanup = module[hook](ctx);
             }
         }, (error) => {
+            clearTimeout(waiting);
             console.error('K3D: the widget module could not be loaded', error);
         });
 
         return () => {
             cancelled = true;
+            clearTimeout(waiting);
 
             if (typeof cleanup === 'function') {
                 cleanup();

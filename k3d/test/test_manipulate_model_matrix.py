@@ -35,10 +35,9 @@ const listener = K3DInstance.on(K3DInstance.events.OBJECT_CHANGE, (change) => {
     });
 });
 
+object.transformControls.dispatchEvent({type: 'dragging-changed', value: true});
 object.position.set(1, 2, 3);
 object.updateMatrix();
-
-object.transformControls.dispatchEvent({type: 'dragging-changed', value: true});
 object.transformControls.dispatchEvent({type: 'dragging-changed', value: false});
 
 K3DInstance.off(K3DInstance.events.OBJECT_CHANGE, listener);
@@ -56,10 +55,9 @@ const listener = K3DInstance.on(K3DInstance.events.OBJECT_CHANGE, (change) => {
     captured.push(change);
 });
 
+object.transformControls.dispatchEvent({type: 'dragging-changed', value: true});
 object.position.set(1, 2, 3);
 object.updateMatrix();
-
-object.transformControls.dispatchEvent({type: 'dragging-changed', value: true});
 object.transformControls.dispatchEvent({type: 'dragging-changed', value: false});
 
 const dispatchedByDrag = captured.length;

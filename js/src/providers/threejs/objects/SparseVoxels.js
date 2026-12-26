@@ -1,6 +1,4 @@
 const VoxelsHelper = require('../helpers/Voxels');
-const { areAllChangesResolve } = require('../helpers/Fn');
-const { commonUpdate } = require('../helpers/Fn');
 
 function voxelKey(config, x, y, z) {
     const size = config.space_size.data;
@@ -25,27 +23,26 @@ function K3DVoxelsMap(config) {
         this._map.set(voxelKey(config, x, y, z), value);
 
         if (updateSparseVoxels) {
+            // a voxel may be listed more than once
+            const rows = [];
+
             for (let i = 0; i < v.length; i += 4) {
                 if (v[i] === x && v[i + 1] === y && v[i + 2] === z) {
-                    if (value === 0) {
-                        // Remove
-                        newArray = new v.constructor(v.length - 4);
-
-                        newArray.set(v.subarray(0, i));
-                        newArray.set(v.subarray(i + 4, v.length), i);
-                        config.sparse_voxels.data = newArray;
-                        config.sparse_voxels.shape[0]--;
-                    } else {
-                        // Change
-                        v[i + 3] = value;
-                    }
-
-                    return;
+                    rows.push(i);
                 }
             }
 
-            // Add new
-            if (value !== 0) {
+            if (rows.length > 0 && value !== 0) {
+                rows.forEach((i) => { v[i + 3] = value; });
+            } else if (rows.length > 0) {
+                newArray = new v.constructor(v.length - 4 * rows.length);
+
+                [-4, ...rows].forEach((row, k) => {
+                    newArray.set(v.subarray(row + 4, k < rows.length ? rows[k] : v.length), row + 4 - 4 * k);
+                });
+                config.sparse_voxels.data = newArray;
+                config.sparse_voxels.shape[0] -= rows.length;
+            } else if (value !== 0) {
                 newArray = new v.constructor(v.length + 4);
 
                 newArray.set(v);
@@ -91,47 +88,6 @@ module.exports = {
     },
 
     update(config, changes, obj, K3D) {
-        const resolvedChanges = {};
-
-        if (typeof (changes.opacity) !== 'undefined' && !changes.opacity.timeSeries) {
-            // the greedy mesher bakes opacity < 1.0 into the geometry - crossing 1.0 rebuilds
-            if ((changes.opacity < 1.0) !== obj.userData.builtTransparent) {
-                return false;
-            }
-            obj.traverse((object) => {
-                if (object.material) {
-                    if (object.material.userData.outline) {
-                        object.material.uniforms.opacity.value = config.opacity * 0.75;
-                        object.material.opacity = object.material.uniforms.opacity.value;
-                    } else {
-                        object.material.opacity = config.opacity;
-                        object.material.depthWrite = config.opacity === 1.0;
-                        object.material.transparent = config.opacity !== 1.0;
-                    }
-                }
-            });
-
-            resolvedChanges.opacity = null;
-        }
-
-        ['roughness', 'metalness'].forEach((key) => {
-            if (typeof (changes[key]) !== 'undefined' && !changes[key].timeSeries) {
-                obj.traverse((object) => {
-                    if (object.material && object.material[key] !== undefined
-                        && !object.material.userData.outline) {
-                        object.material[key] = config[key];
-                    }
-                });
-
-                resolvedChanges[key] = null;
-            }
-        });
-
-        commonUpdate(config, changes, resolvedChanges, obj, K3D);
-
-        if (areAllChangesResolve(changes, resolvedChanges)) {
-            return Promise.resolve({ json: config, obj });
-        }
-        return false;
+        return VoxelsHelper.update(config, changes, obj, K3D);
     },
 };

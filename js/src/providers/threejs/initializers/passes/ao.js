@@ -53,7 +53,9 @@ function createPrepassMaterial(wireframe) {
  */
 function createAODepthMaterial(material, config) {
     const mode = config.alpha_mode || 'opaque';
-    const cut = mode !== 'opaque' && Boolean(material.map);
+    // where the alpha of a surface comes from, besides its opacity
+    const cut = (mode !== 'opaque' && Boolean(material.map || material.vertexColors))
+        || Boolean(material.map && material.map.userData.k3dAlpha);
     const emissive = material.emissive
         ? material.emissive.clone().multiplyScalar(material.emissiveIntensity || 0) : null;
     const glow = emissive !== null && (emissive.r + emissive.g + emissive.b) > 0;
@@ -66,6 +68,7 @@ function createAODepthMaterial(material, config) {
 
     if (cut) {
         depth.map = material.map;
+        depth.vertexColors = material.vertexColors;
         // a blended surface counts as solid from half alpha up, as opacity does for occluders
         depth.alphaTest = mode === 'mask' && typeof (config.alpha_cutoff) !== 'undefined'
             ? config.alpha_cutoff : 0.5;
@@ -91,9 +94,9 @@ function createAODepthMaterial(material, config) {
 }
 
 // a material whose geometry the plain override cannot reproduce: K3D's own TSL materials
-// (ray marchers, billboards, ribbons) and anything still on GLSL
+// (ray marchers, billboards, ribbons)
 function isCustomShader(material) {
-    return Boolean(material && (material.isShaderMaterial || material.isMeshLineMaterial
+    return Boolean(material && (material.isMeshLineMaterial
         || (material.userData && material.userData.k3dCustomShader)));
 }
 
@@ -262,10 +265,15 @@ module.exports = function createAO(K3D, self) {
         // override material, volumes are back-side boxes that would occlude everything
         // behind them. Impostor spheres carry their own depth material and render in a
         // second, depth-tested pass - the override would rasterise their quads.
-        const hidden = [];
+        const hidden = self.scene.children.filter((obj) => obj.isTransformControlsRoot && obj.visible);
         const impostors = [];
         const wireframes = [];
         const occluders = [];
+
+        // the gizmos draw over everything and shade nothing
+        hidden.forEach((obj) => {
+            obj.visible = false;
+        });
 
         world.K3DObjects.traverse((obj) => {
             if (!obj.visible) {

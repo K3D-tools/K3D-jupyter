@@ -8,7 +8,11 @@ const { recalculateFrustum } = require('../helpers/Fn');
 
 // The grid, its tick labels and the axes helper, rebuilt from the scene's bounding box - which is
 // also what decides the camera's clipping range.
-let rebuildSceneDataPromises = null;
+
+// the near plane, as a part of the size of the scene
+const NEAR = 0.0001;
+// how many times its own size away from the origin a scene needs matrices made in doubles
+const DISTANT = 1000;
 
 function generateAxesHelper(K3D, axesHelper) {
     const promises = [];
@@ -136,16 +140,55 @@ function cleanup(grids, gridScene) {
     });
 }
 
+// the box the grid is drawn for: the scene's, out to the grid's own steps
+function gridBox(box) {
+    const { min, max } = box;
+    const size = box.getSize(new THREE.Vector3());
+    const majorScale = pow10ceil(Math.max(size.x, size.y, size.z)) / 10.0;
+    const minorScale = majorScale / 10.0;
+
+    ['x', 'y', 'z'].forEach((axis) => {
+        if (min[axis] === max[axis]) {
+            min[axis] -= majorScale / 2.0;
+            max[axis] += majorScale / 2.0;
+        }
+
+        min[axis] = Math.floor(min[axis] / minorScale) * minorScale;
+        max[axis] = Math.ceil(max[axis] / minorScale) * minorScale;
+    });
+
+    return { box, majorScale, minorScale };
+}
+
+function sceneBox(K3D) {
+    return K3D.getSceneBoundingBox() || new THREE.Box3().setFromArray(K3D.parameters.grid);
+}
+
+// whether an edit took the scene out of the box the grid and the camera planes were made for
+function sceneDataOutdated(K3D, grids) {
+    if (!K3D.parameters.gridAutoFit || !grids.box) {
+        return false;
+    }
+
+    // the camera planes went on without it
+    if (grids.unbuilt && K3D.parameters.gridVisible) {
+        return true;
+    }
+
+    const { box } = gridBox(sceneBox(K3D));
+
+    // a box that is not a number equals nothing, and would be rebuilt for ever
+    return !box.equals(grids.box) && Number.isFinite(box.getSize(new THREE.Vector3()).lengthSq());
+}
+
 function rebuildSceneData(K3D, grids, axesHelper, force) {
     const that = this;
 
-    if (rebuildSceneDataPromises) {
-        return Promise.all(rebuildSceneDataPromises).then(() => rebuildSceneData.bind(that)(
-            K3D,
-            grids,
-            axesHelper,
-            force,
-        ));
+    // one rebuild at a time, per plot; a rebuild that failed does not hold up the next
+    if (grids.pending) {
+        const again = () => rebuildSceneData.call(that, K3D, grids, axesHelper, force);
+
+        return Promise.all(grids.pending).then(again, again);
     }
 
     const promises = [];
@@ -204,6 +247,7 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
         });
 
         if (axesHelper.arrows) {
+            axesHelper.arrows.onRemove();
             axesHelper.scene.remove(axesHelper.arrows);
             axesHelper.arrows = null;
         }
@@ -230,38 +274,16 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
 
         // only with auto fit: otherwise the box stays the grid the user asked for
         if (K3D.parameters.gridAutoFit) {
-            sceneBoundingBox = K3D.getSceneBoundingBox() || sceneBoundingBox;
+            sceneBoundingBox = sceneBox(K3D);
         }
 
         // cleanup previous data
         cleanup(grids, this.gridScene);
 
         // generate new one
-        size = sceneBoundingBox.getSize(new THREE.Vector3());
-
-        majorScale = pow10ceil(Math.max(size.x, size.y, size.z)) / 10.0;
-        minorScale = majorScale / 10.0;
-
-        ['x', 'y', 'z'].forEach((axis) => {
-            if (sceneBoundingBox.min[axis] === sceneBoundingBox.max[axis]) {
-                sceneBoundingBox.min[axis] -= majorScale / 2.0;
-                sceneBoundingBox.max[axis] += majorScale / 2.0;
-            }
-        });
-        size = sceneBoundingBox.getSize(new THREE.Vector3());
-
-        sceneBoundingBox.min = new THREE.Vector3(
-            Math.floor(sceneBoundingBox.min.x / minorScale) * minorScale,
-            Math.floor(sceneBoundingBox.min.y / minorScale) * minorScale,
-            Math.floor(sceneBoundingBox.min.z / minorScale) * minorScale,
-        );
-
-        sceneBoundingBox.max = new THREE.Vector3(
-            Math.ceil(sceneBoundingBox.max.x / minorScale) * minorScale,
-            Math.ceil(sceneBoundingBox.max.y / minorScale) * minorScale,
-            Math.ceil(sceneBoundingBox.max.z / minorScale) * minorScale,
-        );
-
+        ({ majorScale, minorScale } = gridBox(sceneBoundingBox));
+        grids.box = sceneBoundingBox.clone();
+        grids.unbuilt = false;
         size = sceneBoundingBox.getSize(new THREE.Vector3());
 
         grids.planes = {
@@ -435,28 +457,101 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
         }, this);
     }, this);
 
-    const fullSceneDiameter = fullSceneBoundingBox.getSize(new THREE.Vector3()).length();
+    setSceneReach(this, K3D, fullSceneBoundingBox);
 
-    const camDistance = (fullSceneDiameter / 2.0) / Math.sin(THREE.MathUtils.degToRad(K3D.parameters.cameraFov / 2.0));
-
-    this.camera.far = (camDistance + fullSceneDiameter / 2) * 5.0;
-    this.camera.near = fullSceneDiameter * 0.0001;
-    this.camera.updateProjectionMatrix();
-
-    // the frustum clips the DOM labels, and it was computed with the previous far plane
-    recalculateFrustum(this.camera);
-
-    rebuildSceneDataPromises = promises;
+    grids.pending = promises;
 
     return Promise.all(promises).then((v) => {
-        rebuildSceneDataPromises = null;
+        grids.pending = null;
         // the new labels are hidden until the grid says which of them show
         refreshGrid.call(this, K3D, grids);
         return v;
+    }, (error) => {
+        grids.pending = null;
+        throw error;
     });
 }
 
+function setSceneReach(world, K3D, box) {
+    const diameter = box.getSize(new THREE.Vector3()).length();
+    const camDistance = (diameter / 2.0) / Math.sin(THREE.MathUtils.degToRad(K3D.parameters.cameraFov / 2.0));
+
+    world.sceneReach = {
+        box, far: (camDistance + diameter / 2) * 5.0, diameter, stale: false,
+    };
+    // the frustum clips the DOM labels, and it was computed with the previous planes
+    setCameraPlanes(world);
+}
+
+// what a hidden grid still has to follow: its lines and labels wait until it is shown
+function fitCameraPlanes(K3D, grids) {
+    const { box } = gridBox(sceneBox(K3D));
+
+    grids.box = box.clone();
+    grids.unbuilt = true;
+    setSceneReach(this, K3D, box);
+}
+
+// far enough for the whole scene from where the camera is now, and near enough for what is left of it
+function setCameraPlanes(world) {
+    const {
+        box, far, diameter, shrunken,
+    } = world.sceneReach;
+    const radius = box.getSize(new THREE.Vector3()).length() / 2;
+    const distance = box.getCenter(new THREE.Vector3()).distanceTo(world.camera.position);
+
+    world.camera.far = Math.max(far, (distance + radius) * 1.01);
+
+    if (shrunken) {
+        // no nearer than it has to be: depth is told apart by the ratio of the two planes
+        const own = shrunken.getSize(new THREE.Vector3()).length() * NEAR;
+        const needed = Math.max(shrunken.distanceToPoint(world.camera.position) * 0.01, own);
+
+        world.camera.near = Math.min(needed, diameter * NEAR);
+    } else {
+        world.camera.near = diameter * NEAR;
+    }
+
+    // far from the origin float32 has no digits left for view * model in the shader; the matrix
+    // made in doubles instead costs an upload per object and frame, so only there
+    const distant = box.getCenter(new THREE.Vector3()).length() > radius * DISTANT;
+
+    if (world.renderer.highPrecision !== distant) {
+        world.renderer.highPrecision = distant;
+        world.renderer.contextNode.needsUpdate = true;
+    }
+
+    world.camera.updateProjectionMatrix();
+    recalculateFrustum(world.camera);
+}
+
+// objects move and grow without the scene data being rebuilt, and the camera travels
+function followScene(K3D, world) {
+    const { sceneReach: reach, camera } = world;
+
+    if (!reach) {
+        return;
+    }
+
+    if (reach.stale) {
+        const box = K3D.getSceneBoundingBox() || reach.box;
+        const diameter = box.getSize(new THREE.Vector3()).length();
+
+        reach.box.union(box);
+        reach.stale = false;
+        // a scene that a time series made far smaller would fit whole in front of the near plane
+        reach.shrunken = diameter > 0 && diameter < reach.diameter * 0.1 ? box.clone() : null;
+    } else if (reach.camera && reach.camera.equals(camera.position)) {
+        return;
+    }
+
+    reach.camera = camera.position.clone();
+    setCameraPlanes(world);
+}
+
 function refreshGrid(K3D, grids) {
+    followScene(K3D, this);
+
     let currentCorner = '';
     const cameraDirection = new THREE.Vector3();
 
@@ -491,5 +586,8 @@ function refreshGrid(K3D, grids) {
 module.exports = {
     cleanup,
     rebuildSceneData,
+    sceneDataOutdated,
+    fitCameraPlanes,
     refreshGrid,
+    followScene,
 };

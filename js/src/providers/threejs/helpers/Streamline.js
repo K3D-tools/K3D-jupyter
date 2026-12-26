@@ -23,6 +23,14 @@ module.exports = function (points, attributes, radius, radialSegments, color, ve
     let originalP2;
     let start;
     let newRingCount = 0;
+    // the first point after i that is somewhere else, or a separator, or the end
+    let ahead = 0;
+    let lastCenter = null;
+
+    function samePoint(a, b) {
+        return points[a * 3] === points[b * 3] && points[a * 3 + 1] === points[b * 3 + 1]
+            && points[a * 3 + 2] === points[b * 3 + 2];
+    }
 
     function connectRings(from) {
         let a;
@@ -130,6 +138,7 @@ module.exports = function (points, attributes, radius, radialSegments, color, ve
         if (Number.isNaN(P1.x) || Number.isNaN(P1.y) || Number.isNaN(P1.z)) {
             connectRings(start);
             lastTangent = null;
+            lastCenter = null;
             N = null;
             start += newRingCount;
             newRingCount = 0;
@@ -137,8 +146,14 @@ module.exports = function (points, attributes, radius, radialSegments, color, ve
             continue;
         }
 
-        P2 = (i !== points.length / 3 - 1)
-            ? new THREE.Vector3().fromArray(points, i * 3 + 3)
+        ahead = Math.max(ahead, i + 1);
+
+        while (ahead < points.length / 3 && samePoint(ahead, i)) {
+            ahead++;
+        }
+
+        P2 = (ahead < points.length / 3)
+            ? new THREE.Vector3().fromArray(points, ahead * 3)
             : null;
 
         if (P2 !== null && !Number.isNaN(P2.x) && !Number.isNaN(P2.y) && !Number.isNaN(P2.z)) {
@@ -148,7 +163,7 @@ module.exports = function (points, attributes, radius, radialSegments, color, ve
             // and needs its ring, which testing the next point for NaN used to cost it
             P2 = P1.clone().add(lastTangent);
         } else {
-            // a run of a single point has no direction to extrude a tube along
+            // a run that never leaves its first point has no direction to extrude a tube along
             continue;
         }
 
@@ -156,20 +171,21 @@ module.exports = function (points, attributes, radius, radialSegments, color, ve
             vec2 = new THREE.Vector3().crossVectors(lastTangent, tangent);
             r = vec2.length();
 
+            // a sharp turn keeps a ring on both sides, one back the way it came both at the point
+            if (r > 0.3 || lastTangent.dot(tangent) < 0) {
+                offset = r > 0.3 ? Math.min(radius, P2.clone().sub(P1).length() / 5.0) : 0.0;
+                originalP1 = P1.clone();
+                originalP2 = P2.clone();
+
+                P1.sub(lastTangent.clone().multiplyScalar(offset));
+                P2.copy(originalP1).add(lastTangent.clone().multiplyScalar(offset));
+                makeRing(P1, P2, i);
+
+                P1.copy(originalP1).add(tangent.clone().multiplyScalar(offset));
+                P2.copy(originalP2);
+            }
+
             if (r > Number.EPSILON) {
-                if (r > 0.3) {
-                    offset = Math.min(radius, P2.clone().sub(P1).length() / 5.0);
-                    originalP1 = P1.clone();
-                    originalP2 = P2.clone();
-
-                    P1.sub(lastTangent.clone().multiplyScalar(offset));
-                    P2.copy(originalP1).add(lastTangent.clone().multiplyScalar(offset));
-                    makeRing(P1, P2, i);
-
-                    P1.copy(originalP1).add(tangent.clone().multiplyScalar(offset));
-                    P2.copy(originalP2);
-                }
-
                 vec2 = vec2.divideScalar(r);
 
                 theta = Math.acos(THREE.MathUtils.clamp(lastTangent.clone().dot(tangent), -1, 1));
@@ -177,7 +193,13 @@ module.exports = function (points, attributes, radius, radialSegments, color, ve
             }
         }
 
+        // a repeated point repeats the ring: the tube goes on, the colour may jump
+        if (lastCenter !== null && samePoint(i, i - 1)) {
+            P1.copy(lastCenter);
+        }
+
         makeRing(P1, P2, i, mat);
+        lastCenter = P1.clone();
 
         // the closing point of a run has no forward tangent of its own; the previous one stays,
         // which is what the old code got by leaving the variable from the last iteration alone

@@ -45,9 +45,6 @@ function deserializeArray(obj) {
             exactBuffer(fflate.unzlibSync(new Uint8Array(exactBuffer(obj.compressed_data)))),
         );
 
-        console.log(`K3D: Receive: ${data.byteLength} bytes compressed to ${
-            obj.compressed_data.byteLength} bytes`);
-
         return {
             data,
             shape: obj.shape,
@@ -82,6 +79,10 @@ function serializeArray(obj) {
     };
 }
 
+function isTyped(data) {
+    return ArrayBuffer.isView(data) || data instanceof ArrayBuffer;
+}
+
 function deserialize(obj, manager) {
     if (obj == null) {
         return null;
@@ -100,7 +101,9 @@ function deserialize(obj, manager) {
     if (_.isNumber(obj)) { // plain number
         return obj;
     }
-    if (typeof (obj.shape) !== 'undefined') {
+    // custom_data may hold a shape that is not one of an array
+    if (typeof (obj.shape) !== 'undefined' && Object.hasOwn(typesToArray, obj.dtype)
+        && (isTyped(obj.data) || isTyped(obj.compressed_data))) {
         // plain data
         return deserializeArray(obj);
     }
@@ -139,7 +142,7 @@ function serialize(obj) {
     }
 
     if (obj !== null) {
-        if (typeof (obj.data) !== 'undefined' && typeof (obj.shape) !== 'undefined') {
+        if (isTyped(obj.data) && typeof (obj.shape) !== 'undefined') {
             // plain data
             return serializeArray(obj);
         }

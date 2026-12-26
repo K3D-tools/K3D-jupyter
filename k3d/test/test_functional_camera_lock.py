@@ -83,3 +83,21 @@ def test_lock_survives_rebuilt_controls():
 
     pytest.plot.camera_damping_factor = 0.0
     _set_lock(False)
+
+
+def test_each_lock_and_speed_can_be_set_alone():
+    _scene("trackball")
+
+    state = "var p = K3DInstance.parameters; return [p.cameraNoRotate, p.cameraNoZoom, p.cameraNoPan," \
+            " p.cameraRotateSpeed, p.cameraZoomSpeed, p.cameraPanSpeed];"
+    expected = pytest.headless.browser.execute_script(state)
+
+    changes = [("camera_no_pan", True), ("camera_zoom_speed", 3.0), ("camera_no_pan", False),
+               ("camera_zoom_speed", pytest.plot.camera_zoom_speed)]
+
+    for name, value in changes:
+        setattr(pytest.plot, name, value)
+        pytest.headless.sync(hold_until_refreshed=True)
+        expected[2 if name == "camera_no_pan" else 4] = value
+
+        assert pytest.headless.browser.execute_script(state) == expected

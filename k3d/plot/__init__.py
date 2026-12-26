@@ -64,9 +64,8 @@ class Plot(
              based materials and ambient occlusion,
 
             :`cinematic`: progressive path tracing with global illumination.
-             Requires WebGL2 with renderable float textures; when the browser
-             cannot run it, the switch fails with an error instead of falling
-             back to another renderer.
+             Requires WebGPU; in a browser without it the switch fails with
+             an error instead of falling back to another renderer.
         environment: `str` or `array_like`.
             The light environment of the advanced renderer.
 
@@ -86,7 +85,7 @@ class Plot(
         environment_rotation: `float`.
             Rotation of the environment map around the scene's up axis, in radians.
         tone_mapping: `str`.
-            Tone curve applied by the advanced renderer.
+            Tone curve applied to the finished frame, in every renderer.
 
             Legal values are:
 

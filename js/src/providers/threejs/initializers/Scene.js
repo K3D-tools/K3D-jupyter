@@ -1,7 +1,9 @@
 const THREE = require('three');
 const { viewModes } = require('../../../core/lib/viewMode');
 const { cameraModes } = require('../../../core/lib/cameraMode');
-const { cleanup, rebuildSceneData, refreshGrid } = require('./grid');
+const {
+    cleanup, rebuildSceneData, sceneDataOutdated, fitCameraPlanes, refreshGrid, followScene,
+} = require('./grid');
 const installLighting = require('./lighting');
 
 function getSceneBoundingBox(K3D) {
@@ -16,16 +18,16 @@ function getSceneBoundingBox(K3D) {
             return;
         }
 
-        k3dObject.traverse((object) => {
+        // what is hidden may be so by its parent
+        k3dObject.traverseVisible((object) => {
             if (object && typeof (object.position.z) !== 'undefined'
-                && object.visible
                 && (object.geometry || object.boundingBox)) {
                 if (object.geometry && object.geometry.boundingBox) {
                     objectBoundingBox = object.geometry.boundingBox.clone();
                 } else if (object.boundingBox) {
                     objectBoundingBox = object.boundingBox.clone();
                 } else {
-                    console.log('Object without bbox');
+                    console.warn('K3D: object without a bounding box, left out of the scene bounds');
                     return;
                 }
 
@@ -54,12 +56,28 @@ function getSceneBoundingBox(K3D) {
     return sceneBoundingBox.isEmpty() ? null : sceneBoundingBox;
 }
 
+// what the cursor was over takes its marker back; true when there was one to take
+function hoverOver(world, interactions) {
+    const previous = world.hovered;
+
+    world.hovered = interactions;
+
+    return Boolean(previous && previous !== interactions && previous.onLeave && previous.onLeave());
+}
+
 function raycast(K3D, x, y, camera, click, viewMode) {
     const meshes = [];
     let intersects = [];
     let needRender = false;
 
+    const { clippingPlanes } = K3D.parameters;
+    // what the planes cut away is not on screen, so it neither answers nor blocks the ray
+    const isShown = (point) => clippingPlanes.every(
+        (plane) => plane[0] * point.x + plane[1] * point.y + plane[2] * point.z + plane[3] >= 0,
+    );
+
     this.raycaster.setFromCamera(new THREE.Vector2(x, y), camera);
+    this.raycaster.firstHitOnly = clippingPlanes.length === 0;
 
     // traverseVisible, not traverse: an object hidden by visible - including a time series of
     // it - is not on screen, so it must not answer a click nor steal one from what is behind it
@@ -70,7 +88,7 @@ function raycast(K3D, x, y, camera, click, viewMode) {
             }
 
             if (object.interactions.intersect) {
-                intersects = intersects.concat(object.interactions.intersect(this.raycaster));
+                intersects = intersects.concat(object.interactions.intersect(this.raycaster, isShown));
             } else {
                 meshes.push(object);
             }
@@ -78,11 +96,15 @@ function raycast(K3D, x, y, camera, click, viewMode) {
     });
 
     if (meshes.length > 0) {
-        intersects = intersects.concat(this.raycaster.intersectObjects(meshes));
+        intersects = intersects.concat(this.raycaster.intersectObjects(meshes).filter(({ point }) => isShown(point)));
     }
 
     if (intersects.length > 1) {
         intersects.sort((a, b) => a.distance - b.distance);
+    }
+
+    if (!click) {
+        needRender |= hoverOver(this, intersects.length > 0 ? intersects[0].object.interactions : null);
     }
 
     if (intersects.length > 0) {
@@ -135,11 +157,25 @@ module.exports = {
         this.scene.add(this.camera);
         this.scene.add(this.K3DObjects);
 
-        this.cleanup = cleanup.bind(this, grids, this.gridScene);
+        this.cleanup = () => {
+            cleanup(grids, this.gridScene);
+            this.disposeEnvironment();
+        };
 
         K3D.rebuildSceneData = rebuildSceneData.bind(this, K3D, grids, this.axesHelper);
+        K3D.fitCameraPlanes = fitCameraPlanes.bind(this, K3D, grids);
+        K3D.sceneDataOutdated = sceneDataOutdated.bind(this, K3D, grids);
         K3D.getSceneBoundingBox = getSceneBoundingBox.bind(this, K3D);
         K3D.refreshGrid = refreshGrid.bind(this, K3D, grids);
+
+        K3D.on(K3D.events.OBJECT_LOADED, () => {
+            if (self.sceneReach) {
+                self.sceneReach.stale = true;
+            }
+        });
+
+        // a screenshot draws without going through refreshGrid
+        K3D.on(K3D.events.BEFORE_RENDER, () => followScene(K3D, self));
 
         K3D.rebuildSceneData().then(() => {
             K3D.refreshGrid();
@@ -224,6 +260,10 @@ module.exports = {
             // without this the RENDERED pass below keeps hovering the last position under a
             // cursor that is no longer over the canvas
             self.lastMouseCoord = null;
+
+            if (hoverOver(self, null)) {
+                K3D.render();
+            }
         });
 
         K3D.on(K3D.events.MOUSE_MOVE, cb.bind(this, false));

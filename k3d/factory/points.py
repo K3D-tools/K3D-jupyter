@@ -1,12 +1,13 @@
 """Factory function for point cloud objects."""
 
+import warnings
 from typing import Any, Callable, Optional, Tuple, Union
 from typing import Dict as TypingDict
 from typing import List as TypingList
 
 import numpy as np
 
-from ..helpers import check_attribute_color_range
+from ..helpers import check_attribute_color_range, float_array
 from ..objects import Points
 from ..transform import process_transform_arguments
 from .common import default_colormap
@@ -140,9 +141,16 @@ def points(
         shader = "3d"
 
     attribute = (
-        np.array(attribute, np.float32) if type(attribute) is not dict else attribute
+        float_array(attribute) if type(attribute) is not dict else attribute
     )
     color_range = check_attribute_color_range(attribute, color_range)
+
+    # a warning: the points are drawn anyway, all of them point_size big
+    if not isinstance(positions, dict) and not isinstance(point_sizes, dict):
+        count, sizes = np.size(positions) // 3, np.size(point_sizes)
+        if sizes not in (0, count):
+            warnings.warn("point_sizes ignored, wrong size: %s (%s required, one per point)" % (sizes, count),
+                          stacklevel=2)
 
     return process_transform_arguments(
         Points(

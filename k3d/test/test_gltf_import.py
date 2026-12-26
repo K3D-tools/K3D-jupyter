@@ -445,7 +445,7 @@ def test_factors_are_converted_from_linear():
                               "metallicFactor": 0.3, "roughnessFactor": 0.6},
         emissiveFactor=[1.0, 0.0, 0.2158605],
         extensions={"KHR_materials_emissive_strength": {"emissiveStrength": 4.0}},
-        doubleSided=True,
+        doubleSided=True, alphaMode="BLEND",
     )
     doc.mesh([doc.triangle(material=material)])
 
@@ -587,6 +587,60 @@ def test_unlit_emits_its_base_colour():
     mesh = only(read(doc))
 
     assert (mesh.color, mesh.emissive, mesh.emissive_map) == (0, 0xFF0000, PNG)
+
+
+@pytest.mark.parametrize("definition, opacity", [
+    ({}, 1.0), ({"alphaMode": "OPAQUE"}, 1.0), ({"alphaMode": "BLEND"}, 0.5),
+])
+def test_the_alpha_of_an_opaque_material_is_ignored(definition, opacity):
+    doc = Document()
+    material = doc.material(pbrMetallicRoughness={"baseColorFactor": [1, 0, 0, 0.5]}, **definition)
+    rgba = doc.accessor(np.array([[1, 0, 0, 0.5]] * 3, np.float32))
+    doc.mesh([doc.triangle(material=material)])
+    doc.mesh([{**doc.triangle(material=material, COLOR_0=rgba), "mode": 0}])
+
+    mesh, points = read(doc)
+
+    assert mesh.opacity == points.opacity == opacity
+    assert points.opacities.size == (0 if opacity == 1.0 else 3)
+
+
+@pytest.mark.parametrize("mode", [0, 1, 3])
+def test_unlit_points_and_lines_keep_their_colour(mode):
+    doc = Document()
+    material = doc.material(pbrMetallicRoughness={"baseColorFactor": [1, 0, 0, 1]},
+                            extensions={"KHR_materials_unlit": {}})
+    p = doc.accessor(np.arange(12, dtype=np.float32).reshape(4, 3))
+    doc.mesh([{"attributes": {"POSITION": p}, "mode": mode, "material": material}])
+
+    assert only(read(doc)).color == 0xFF0000
+
+
+def test_indexed_points_draw_only_the_vertices_they_name():
+    doc = Document()
+    positions = np.arange(12, dtype=np.float32).reshape(4, 3)
+    rgb = np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1]], np.float32)
+    doc.mesh([{"attributes": {"POSITION": doc.accessor(positions), "COLOR_0": doc.accessor(rgb)},
+               "mode": 0, "indices": doc.accessor([2, 0], USHORT)}])
+
+    points = only(read(doc, up="z"))
+
+    np.testing.assert_array_equal(points.positions, positions[[2, 0]])
+    np.testing.assert_array_equal(points.colors, [0x0000FF, 0xFF0000])
+
+
+def test_the_colours_of_lines_are_multiplied_by_the_material():
+    doc = Document()
+    positions = np.arange(6, dtype=np.float32).reshape(2, 3)
+    rgb = np.array([[1, 1, 1], [0, 0.5, 1]], np.float32)
+    material = doc.material(pbrMetallicRoughness={"baseColorFactor": [0.5, 1, 0.25, 1]})
+    doc.mesh([{"attributes": {"POSITION": doc.accessor(positions), "COLOR_0": doc.accessor(rgb)},
+               "mode": 1, "material": material}])
+
+    colors = only(read(doc, up="z")).colors
+    channels = colors[:, None] >> np.array([16, 8, 0]) & 255
+
+    np.testing.assert_allclose(channels, [[188, 255, 137], [0, 188, 137]], atol=1)
 
 
 def test_what_is_left_out_is_said_once():

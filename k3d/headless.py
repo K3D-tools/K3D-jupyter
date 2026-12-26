@@ -276,6 +276,7 @@ class _SyncState:
         self.plot = plot
         self.synced_plot = dict.fromkeys(plot.get_plot_params().keys())
         self.synced_objects = {}
+        self.synced_chunks = {}
 
     def diff(self):
         current_plot_params = self.plot.get_plot_params()
@@ -327,7 +328,29 @@ class _SyncState:
         self.synced_objects = synced_objects
         self.synced_plot = comparable
 
-        return {"plot_diff": plot_diff, "objects_diff": objects_diff}
+        return {
+            "plot_diff": plot_diff,
+            "objects_diff": objects_diff,
+            "chunks_diff": self._chunks_diff(),
+        }
+
+    def _chunks_diff(self):
+        """The voxel chunks of the plot the browser does not hold as they are now."""
+        chunks = []
+        synced = {}
+
+        for chunk in self.plot.voxel_chunks:
+            previous = self.synced_chunks.get(chunk.id)
+            synced[chunk.id] = {k: _snapshot(chunk[k]) for k in chunk._synced_props}
+
+            if previous is None or any(
+                    _snapshot_changed(chunk[k], previous[k], chunk.id, k) for k in previous
+            ):
+                chunks.append(chunk.get_binary())
+
+        self.synced_chunks = synced
+
+        return chunks
 
 
 DEFAULT_STARTUP_TIMEOUT = 60.0
@@ -386,6 +409,7 @@ class k3d_remote:
         self.thread.start()
 
         self._sync = _SyncState(k3d_plot)
+        self._synced = False
 
         @self.api.route("/<path:path>")
         def static_file(path):
@@ -455,16 +479,31 @@ class k3d_remote:
                 "k3dRefresh is not defined in the browser after 5 attempts."
             )
 
+        self._synced = True
+
         if hold_until_refreshed:
-            deadline = time.monotonic() + self.refresh_timeout
-            while not self.browser.execute_script("return window.refreshed"):
-                if time.monotonic() > deadline:
-                    raise TimeoutError(
-                        "window.refreshed was not set within %g s - the render never "
-                        "completed.%s"
-                        % (self.refresh_timeout, _browser_errors(self.browser))
-                    )
-                time.sleep(0.1)
+            self._wait_until_refreshed()
+
+    def _wait_until_refreshed(self):
+        deadline = time.monotonic() + self.refresh_timeout
+        while not self.browser.execute_script("return window.refreshed"):
+            if time.monotonic() > deadline:
+                raise TimeoutError(
+                    "window.refreshed was not set within %g s - the render never "
+                    "completed.%s"
+                    % (self.refresh_timeout, _browser_errors(self.browser))
+                )
+            time.sleep(0.1)
+
+    def _ensure_plot(self):
+        """The page builds its plot of the first sync: whatever asks for it sooner starts that."""
+        if self.browser.execute_script("return typeof(K3DInstance) !== 'undefined' && Boolean(K3DInstance)"):
+            return
+
+        if self._synced:
+            self._wait_until_refreshed()
+        else:
+            self.sync(hold_until_refreshed=True)
 
     def get_memory(self, collect=True):
         """The page's JS heap in megabytes, or None where the browser does not report it.
@@ -563,10 +602,26 @@ class k3d_remote:
         return self.browser.get_screenshot_as_png()
 
     def camera_reset(self, factor=1.5):
+        self._ensure_plot()
         self.browser.execute_script("K3DInstance.resetCamera(%f)" % factor)
         # refresh dom elements
         self.browser.execute_script("K3DInstance.refreshGrid()")
         self.browser.execute_script("K3DInstance.dispatch(K3DInstance.events.RENDERED)")
+
+    def shadow_map_update(self, volume, direction=None):
+        """Volume.shadow_map_update() for a plot without a widget: shadow='on_demand' anew.
+
+        Parameters
+        ----------
+        volume : Volume
+            A volume of this plot.
+        direction : array_like, optional
+            Where the light goes; away from the camera when left out."""
+        self.sync(hold_until_refreshed=True)
+        self.browser.execute_script(
+            "const o = K3DInstance.getObjectById(arguments[0]);"
+            "if (o && o.refreshLightMap) { o.refreshLightMap(arguments[1]); K3DInstance.render(); }",
+            volume.id, None if direction is None else [float(v) for v in direction])
 
     def get_screenshot(self, only_canvas=False, timeout=None, format="png", quality=None):
         """The rendered image as encoded bytes, posted back over this session's own HTTP server.
@@ -584,6 +639,7 @@ class k3d_remote:
            format and quality.
         """
         mime, quality = screenshot_encoding(format, quality)
+        self._ensure_plot()
 
         self._screenshot = None
         self._screenshot_ready.clear()
@@ -653,6 +709,9 @@ class k3d_remote:
         return b64decode(gltf)
 
     def close(self):
+        # registered, it would keep the plot and its data to the end of the process
+        atexit.unregister(self.close)
+
         if self.server is not None:
             self.server.shutdown()
             self.server = None

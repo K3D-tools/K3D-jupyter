@@ -61,14 +61,42 @@ def check_unsigned_range(value: np.ndarray, target: np.dtype) -> None:
         )
 
 
+def float_array(value: Any) -> np.ndarray:
+    """A float32 copy of `value`, NaN where a mask hides it: a mask does not reach the browser."""
+    if isinstance(value, np.ma.MaskedArray):
+        return value.astype(np.float32).filled(np.nan)
+
+    return np.array(value, np.float32)
+
+
+def unmasked_voxels(value: Any) -> Any:
+    """Voxels with 0, an empty one, where a mask hides them."""
+    return value.filled(0) if isinstance(value, np.ma.MaskedArray) else value
+
+
 class Array(_TraitArray):
-    """Array trait that converts silently in two cases: float64 narrowed to the float32 the
-    GPU takes, and a dtype differing only in byte order (legacy VTK files are big-endian),
+    """Array trait that converts silently in three cases: masked floats become NaN, float64 is
+    narrowed to the float32 the GPU takes, and a dtype differing only in byte order (legacy VTK files are big-endian),
     which traittypes reports as 'float32 does not match float32' because it names dtypes
     without their order. Any other mismatch still warns.
     """
 
     def validate(self, obj, value):
+        if isinstance(value, dict):
+            raise TraitError("%s does not take a time series" % self.name)
+
+        if isinstance(value, np.ma.MaskedArray) and np.dtype(self.dtype or value.dtype).kind == "f":
+            value = float_array(value) if self.dtype is not None else value.filled(np.nan)
+        elif self.dtype is not None and np.dtype(self.dtype) == np.uint8:
+            value = unmasked_voxels(value)
+        elif self.dtype is None and np.ma.is_masked(value) and value.ndim < 4:
+            # integers have no NaN; four axes are measured colours, which have no hole to show
+            value = float_array(value)
+
+        if isinstance(value, np.ndarray):
+            # a memmap or another subclass would be reported as a dtype that does not match
+            value = np.asarray(value)
+
         if self.dtype is not None and isinstance(value, np.ndarray):
             target = np.dtype(self.dtype)
 
@@ -136,6 +164,8 @@ def array_to_json(
 
     if ar.dtype == np.float64:  # WebGL does not support float64
         logger.debug("Converting float64 array to float32 for WebGL compatibility.")
+        ar = ar.astype(np.float32)
+    elif ar.dtype.kind == "f" and ar.dtype.itemsize > 8:  # np.longdouble
         ar = ar.astype(np.float32)
     elif ar.dtype == np.int64:  # JS does not support int64
         logger.debug("Converting int64 array to int32 for JS compatibility.")
@@ -207,6 +237,29 @@ def json_to_array(
     return None
 
 
+def to_plain(value: Any) -> Any:
+    """`value` with numpy types, nested ones too, replaced by plain Python equivalents."""
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, dict):
+        return {to_plain(k) if isinstance(k, np.generic) else k: to_plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [to_plain(v) for v in value]
+    return value
+
+
+def _is_wide(ar: np.ndarray) -> bool:
+    """Whether an array holds integers beyond the 32 bits it would travel in."""
+    if ar.dtype.kind not in "ui" or ar.dtype.itemsize < 8 or not ar.size:
+        return False
+
+    wire = np.iinfo(np.int32 if ar.dtype.kind == "i" else np.uint32)
+
+    return ar.min() < wire.min or ar.max() > wire.max
+
+
 def to_json(
         name: str, input: Any, obj: Optional[Any] = None, compression_level: int = 0
 ) -> Any:
@@ -246,9 +299,10 @@ def to_json(
 
         return ret
     # no typed array for it in the browser: booleans, strings and objects travel as a list
-    if isinstance(input, np.ndarray) and input.dtype.kind not in "uif":
+    # and integers wider than its arrays keep their value that way
+    if isinstance(input, np.ndarray) and (input.dtype.kind not in "uif" or _is_wide(input)):
         return to_json(name, input.tolist(), obj, compression_level)
-    if isinstance(input, list):
+    if isinstance(input, (list, tuple)):
         property = obj[name]
         return [
             to_json(idx, v, property, compression_level) for idx, v in enumerate(input)
@@ -257,7 +311,7 @@ def to_json(
         return array_to_json(np.frombuffer(input, dtype=np.uint8), compression_level)
     if isinstance(input, np.ndarray):
         return array_to_json(input, compression_level)
-    if isinstance(input, np.number):
+    if isinstance(input, np.generic):
         return input.tolist()
     return input
 
@@ -284,7 +338,7 @@ def from_json(input: Any, obj: Optional[Any] = None) -> Any:
     if (
             isinstance(input, dict)
             and "dtype" in input
-            and ("data" in input or "compressed_data" in input)
+            and isinstance(input.get("data", input.get("compressed_data")), (bytes, bytearray, memoryview))
             and "shape" in input
     ):
         return json_to_array(input, obj)
@@ -417,12 +471,28 @@ def screenshot_encoding(format: str = "png", quality: Optional[float] = None) ->
     return mime, quality
 
 
-def pack_colors(colors: Any) -> Tuple[Any, Optional[np.ndarray]]:
-    """Packed 0xRRGGBB and alpha (or None) of (N, 3|4) colours - floats 0..1 or ints 0..255."""
+def pack_colors(colors: Any) -> Tuple[Any, Any]:
+    """Packed 0xRRGGBB and alpha (or None) of (N, 3|4) colours - floats 0..1 or ints 0..255.
+
+    A dict of keyframes is packed frame by frame and gives a dict of alphas.
+    """
     if isinstance(colors, dict):
-        return colors, None
+        frames = {time: pack_colors(frame) for time, frame in colors.items()}
+        packed = {time: rgb for time, (rgb, _) in frames.items()}
+
+        if all(alpha is None for _, alpha in frames.values()):
+            return packed, None
+
+        # a frame without a fourth column is opaque
+        return packed, {
+            time: np.ones(len(rgb), np.float32) if alpha is None else alpha
+            for time, (rgb, alpha) in frames.items()
+        }
 
     array = np.asarray(colors)
+
+    if array.dtype == object:
+        array = np.array(array.tolist())  # what the elements are, a number type
 
     if array.ndim != 2 or array.shape[1] not in (3, 4):
         return colors, None
@@ -462,8 +532,8 @@ def download(url: str) -> str:
         request = Request(url, headers={"User-Agent": "K3D-jupyter", "Accept": "*/*"})
 
         try:
-            with urlopen(request) as response, open(basename, "wb") as output:
-                output.write(response.read())
+            with urlopen(request) as response:
+                content = response.read()
         except URLError as error:
             # an unverified retry is acceptable here: public data, never credentials
             if not isinstance(getattr(error, "reason", None), ssl.SSLCertVerificationError):
@@ -477,14 +547,33 @@ def download(url: str) -> str:
             unverified.check_hostname = False
             unverified.verify_mode = ssl.CERT_NONE
 
-            with urlopen(request, context=unverified) as response, open(basename, "wb") as output:
-                output.write(response.read())
+            with urlopen(request, context=unverified) as response:
+                content = response.read()
+
+        # opened only now: a file left by a failed read would pass for a finished download
+        with open(basename, "wb") as output:
+            output.write(content)
 
         logger.info(f"Downloaded file from {url} to {basename}")
     except Exception as e:
         logger.error(f"Failed to download {url}: {e}")
         raise
     return basename
+
+
+def nested_volume(value: Any) -> Any:
+    """One volume written out as nested lists, as an array; anything else as it is.
+
+    A list of volumes means channels, so what tells them apart is the depth of the items: the items
+    of a single volume are its planes.
+    """
+    if isinstance(value, dict):
+        return {t: nested_volume(frame) for t, frame in value.items()}
+
+    if isinstance(value, (list, tuple)) and len(value) > 0 and all(np.ndim(plane) == 2 for plane in value):
+        return np.stack([np.asarray(plane) for plane in value])
+
+    return value
 
 
 def rgb_volume_channels(value: Any) -> int:
@@ -494,6 +583,9 @@ def rgb_volume_channels(value: Any) -> int:
     photographic cryosection, an RGB-encoded NIfTI - so there is nothing for a colormap to
     map and the data goes to the GPU as colour.
     """
+    if isinstance(value, dict):
+        return max((rgb_volume_channels(frame) for frame in value.values()), default=0)
+
     shape = getattr(value, "shape", ())
 
     if len(shape) == 4 and shape[3] in (3, 4):
@@ -503,34 +595,56 @@ def rgb_volume_channels(value: Any) -> int:
 
 
 def minmax(arr: np.ndarray) -> TypingList[float]:
-    """Return the minimum and maximum value of an array.
+    """Return the minimum and maximum finite value of an array.
 
     Parameters
     ----------
     arr : array_like
-        Array of numbers.
+        Array of numbers. NaN and infinities are not values.
 
     Returns
     -------
     list
-        Array of two numbers.
+        Array of two numbers, NaN when the array holds no finite value.
     """
-    return [float(np.nanmin(arr)), float(np.nanmax(arr))]
+    # what a mask hides is no value either
+    arr = arr.compressed() if isinstance(arr, np.ma.MaskedArray) else np.asarray(arr)
+
+    if arr.size == 0:
+        return [float("nan"), float("nan")]
+
+    # fmin and fmax skip NaN silently; only an infinity needs the slower second look
+    low, high = float(np.fmin.reduce(arr, axis=None)), float(np.fmax.reduce(arr, axis=None))
+
+    if np.isinf(low) or np.isinf(high):
+        return minmax(arr[np.isfinite(arr)])
+
+    return [low, high]
+
+
+def _frames_range(frames: Any) -> TypingList[float]:
+    """[low, high] over the frames that hold a finite value, [0, 1] when none does."""
+    ranges = [r for r in (minmax(frame) for frame in frames) if not np.isnan(r[0])]
+
+    if not ranges:
+        return [0.0, 1.0]
+
+    return [min(r[0] for r in ranges), max(r[1] for r in ranges)]
 
 
 def check_attribute_color_range(
         attribute: Union[np.ndarray, TypingDict[str, np.ndarray]],
-        color_range: Union[TypingList[float], Tuple[float, ...]] = (),
+        color_range: Union[TypingList[float], Tuple[float, ...], TypingDict[Any, TypingList[float]]] = (),
         channels: bool = False,
-) -> TypingList[float]:
+) -> Union[TypingList[float], TypingDict[Any, TypingList[float]]]:
     """Return color range versus provided attribute.
 
     Parameters
     ----------
     attribute : list or dict (for timeseries)
         Array of numbers.
-    color_range : tuple, optional
-        Two numbers, by default ().
+    color_range : tuple or dict, optional
+        Two numbers, or a time series of them as a dict of keyframes, by default ().
     channels : bool, optional
         Whether a list means one attribute per channel, by default False. Only volume_slice
         takes several channels; everywhere else a list is one attribute written out by hand,
@@ -538,64 +652,46 @@ def check_attribute_color_range(
 
     Returns
     -------
-    tuple
-        Color range.
+    tuple or dict
+        Color range. A time series keeps its keys, and each keyframe is treated like a single
+        color range.
     """
 
-    if color_range is None:
+    if isinstance(color_range, dict) and color_range:
+        return {
+            t: check_attribute_color_range(attribute, frame, channels)
+            for t, frame in color_range.items()
+        }
+
+    if color_range is None or isinstance(color_range, dict):
         color_range = []
+
+    frames = list(attribute.values()) if isinstance(attribute, dict) else [attribute]
 
     # The range is per channel: the browser reads color_range[2 * i] and [2 * i + 1] for
     # channel i, so a two-element range over two channels would leave the second one reading
     # undefined and its uniforms NaN.
-    if channels and isinstance(attribute, (list, tuple)):
-        if len(color_range) == 2 * len(attribute):
-            color_range = [float(v) for v in color_range]
-            for i in range(0, len(color_range), 2):
-                if color_range[i] == color_range[i + 1]:
-                    color_range[i + 1] += 1.0
-            return color_range
+    if channels and frames and all(isinstance(frame, (list, tuple)) for frame in frames):
+        frames_of_channel = list(zip(*frames))
+    else:
+        frames_of_channel = [frames]
 
-        # one range asked for over several channels means the same range on each of them,
-        # which is what a caller writing color_range=[0, 1] is asking for
-        if len(color_range) == 2:
-            low, high = float(color_range[0]), float(color_range[1])
+    count = len(frames_of_channel)
 
-            if low == high:
-                high += 1.0
-
-            return [low, high] * len(attribute)
-
-        ranges = []
-
-        for channel in attribute:
-            low, high = minmax(channel)
-
-            if low == high:
-                high += 1.0
-
-            ranges += [low, high]
-
-        return ranges
-
-    if len(color_range) == 2:
-        low, high = float(color_range[0]), float(color_range[1])
-        if low == high:
-            high += 1.0
-        return [low, high]
-    # a nested list is one attribute written out by hand; the paths below index .size
-    if isinstance(attribute, (list, tuple)):
-        attribute = np.asarray(attribute)
-    if type(attribute) is dict:
-        t = [minmax(attribute[k]) for k in attribute]
-        color_range = [min([v[0] for v in t]), max([v[1] for v in t])]
-    elif attribute.size == 0:
+    if len(color_range) == 2 * count and count > 0:
+        color_range = [float(v) for v in color_range]
+    elif len(color_range) == 2:
+        # one range over several channels means the same range on each of them
+        color_range = [float(v) for v in color_range] * count
+    elif all(np.size(frame) == 0 for channel in frames_of_channel for frame in channel):
         return color_range
     else:
-        color_range = minmax(attribute)
+        color_range = [v for channel in frames_of_channel for v in _frames_range(channel)]
 
-    if color_range[0] == color_range[1]:
-        color_range[1] += 1.0
+    for i in range(0, len(color_range), 2):
+        if color_range[i] == color_range[i + 1]:
+            # 1.0 is nothing to a large float32
+            color_range[i + 1] += max(1.0, abs(color_range[i]) * 1e-6)
 
     return color_range
 
@@ -609,6 +705,7 @@ def map_colors(
 
     The attribute represents the data on which the colormap will be applied.
     The color range allows to constraint the colormap between two values.
+    A NaN, which has no color of its own, gets the lowest one.
 
     Parameters
     ----------
@@ -624,6 +721,9 @@ def map_colors(
     ndarray
         Color mapping.
     """
+    if isinstance(color_range, dict) and color_range:
+        raise ValueError("map_colors needs one color_range, not a time series")
+
     a_min, a_max = check_attribute_color_range(attribute, color_range)
     map_array = np.asarray(color_map)
     map_array = map_array.reshape((map_array.size // 4, 4))
@@ -634,10 +734,17 @@ def map_colors(
         attribute = np.full(np.shape(attribute), 0.5, dtype=np.float64)
     else:
         attribute = (np.asarray(attribute, dtype=np.float64) - a_min) / span
+        attribute = np.where(np.isnan(attribute), 0.0, attribute)
+
+    # the renderer stretches the stop positions over the color range
+    positions = map_array[:, 0].astype(np.float64)
+    first, last = positions[0], positions[-1]
+    if last != first:
+        positions = (positions - first) / (last - first)
 
     red, green, blue = [
         np.array(
-            255 * np.interp(attribute, xp=map_array[:, 0], fp=map_array[:, i + 1]),
+            255 * np.interp(attribute, xp=positions, fp=map_array[:, i + 1]),
             dtype=np.int32,
         )
         for i in range(3)
@@ -775,8 +882,8 @@ def get_bounding_box(model_matrix, boundary=[-0.5, 0.5, -0.5, 0.5, -0.5, 0.5]):
 
     Parameters
     ----------
-    model_matrix : ndarray
-        Matrix of numbers. Must have four columns.
+    model_matrix : ndarray or dict
+        4x4 transformation matrix, or a time series of them.
     boundary : list, optional
         Array of numbers, by default [-0.5, 0.5, -0.5, 0.5, -0.5, 0.5].
         Must be of the form [min_x, max_x, min_y, max_y, min_z, max_z].
@@ -810,33 +917,42 @@ def _model_matrices(model_matrix):
     return [np.asarray(matrix, dtype=np.float64).reshape(4, 4) for matrix in frames]
 
 
-def get_bounding_box_points(arr, model_matrix):
+def get_bounding_box_points(arr, model_matrix, radius=0.0):
     """Return the minimum and maximum coordinates on x, y, z axes.
 
     Parameters
     ----------
     arr : ndarray
         Array of vertices [x, y, z].
-    model_matrix : ndarray
-        Matrix of numbers. Must have four columns.
+    model_matrix : ndarray or dict
+        4x4 transformation matrix, or a time series of them.
+    radius : float, optional
+        Room every point takes around itself, by default 0.0.
 
     Returns
     -------
-    ndarray
-        Array of numbers [min_x, max_x, min_y, max_y, min_z, max_z].
+    ndarray or None
+        Array of numbers [min_x, max_x, min_y, max_y, min_z, max_z], or None when there is no
+        finite point: nothing has no place in the scene's box.
     """
     d = _flatten_frames(arr)
+    points = d[:d.shape[0] // 3 * 3].reshape(-1, 3)
 
-    if d.shape[0] < 3:
-        d = np.array([0, 0, 0])
+    if points.shape[0] == 0:
+        return None
 
-    # fmt: off
-    boundary = np.array([
-        np.nanmin(d[0::3]), np.nanmax(d[0::3]),
-        np.nanmin(d[1::3]), np.nanmax(d[1::3]),
-        np.nanmin(d[2::3]), np.nanmax(d[2::3]),
-    ])
-    # fmt: on
+    # a mask copies every point: only where the ends show that some are not finite
+    ends = np.array([[column.min(), column.max()] for column in points.T])
+
+    if not np.isfinite(ends).all():
+        points = points[np.isfinite(points).all(axis=1)]
+
+        if points.shape[0] == 0:
+            return None
+
+        ends = np.array([[column.min(), column.max()] for column in points.T])
+
+    boundary = (ends + [-radius, radius]).flatten()
 
     return get_bounding_box(model_matrix, boundary)
 
@@ -851,7 +967,7 @@ def _flatten_frames(arr):
     return np.asarray(arr, dtype=np.float64).flatten()
 
 
-def get_bounding_box_point(position, model_matrix=None):
+def get_bounding_box_point(position, model_matrix=None, radius=0.0):
     """Return the boundaries of one or more 3D positions.
 
     Parameters
@@ -859,7 +975,9 @@ def get_bounding_box_point(position, model_matrix=None):
     position : array_like
         One position, n positions, or a time series of either.
     model_matrix : ndarray, optional
-        Matrix of numbers the renderer applies to the position. Must have four columns.
+        4x4 transformation matrix the renderer applies to the position, or a time series of them.
+    radius : float, optional
+        Room taken around each position, by default 0.0.
 
     Returns
     -------
@@ -873,7 +991,7 @@ def get_bounding_box_point(position, model_matrix=None):
         return None
 
     points = d.reshape(-1, 3)
-    boundary = np.dstack([np.nanmin(points, axis=0), np.nanmax(points, axis=0)]).flatten()
+    boundary = np.dstack([np.nanmin(points, axis=0) - radius, np.nanmax(points, axis=0) + radius]).flatten()
 
     if model_matrix is None:
         return boundary
@@ -889,14 +1007,22 @@ def unify_color_map(cm):
 def contour(data, bounds, values, clustering_factor=0):
     import pyvista
 
+    bounds = np.asarray(bounds, dtype=np.float64)
+    spacing = (bounds[1::2] - bounds[::2]) / np.array(data.shape[::-1])
+
+    # bounds are the box the voxels fill, and a value sits in the middle of its voxel
     grid = pyvista.ImageData(
         dimensions=data.shape[::-1],
-        spacing=(bounds[1::2] - bounds[::2]) / np.array(data.shape[::-1]),
-        origin=bounds[::2],
+        spacing=spacing,
+        origin=bounds[::2] + spacing / 2.0,
     )
 
     grid.point_data["values"] = data.flatten()
     mesh = grid.contour(values, grid.point_data["values"], method="flying_edges")
+
+    # a level outside the data has no surface, and nothing has no normals
+    if mesh.n_points == 0:
+        return mesh
 
     mesh.compute_normals(inplace=True)
 

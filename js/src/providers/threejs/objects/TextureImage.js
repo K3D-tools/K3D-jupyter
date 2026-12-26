@@ -1,7 +1,7 @@
 const THREE = require('three');
 const interactionsHelper = require('../helpers/Interactions');
 const { areAllChangesResolve } = require('../helpers/Fn');
-const { commonUpdate } = require('../helpers/Fn');
+const { applyModelMatrix, commonUpdate } = require('../helpers/Fn');
 const buffer = require('../../../core/lib/helpers/buffer');
 
 /**
@@ -15,7 +15,6 @@ module.exports = {
     create(config, K3D) {
         return new Promise((resolve) => {
             const geometry = new THREE.PlaneGeometry(1, 1);
-            const modelMatrix = new THREE.Matrix4();
             const texture = new THREE.Texture();
             let material;
             let object;
@@ -50,14 +49,12 @@ module.exports = {
                     side: THREE.DoubleSide,
                     map: decoded ? texture : null,
                 });
+                material.userData.k3dOpaque = true;
                 object = new THREE.Mesh(geometry, material);
 
                 interactionsHelper.init(config, object, K3D);
 
-                modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-                object.applyMatrix4(modelMatrix);
-
-                object.updateMatrixWorld();
+                applyModelMatrix(object, config.model_matrix);
 
                 // minFilter is set once, from the parameter: it used to be overwritten with
                 // Linear two lines later, so interpolation=False only reached magFilter

@@ -85,7 +85,7 @@ jobs :
           fi
 
   test :
-    name : Run pytest on ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    name : Run pytest on ${{ matrix.os }} / Python ${{ matrix.python-version }} (part ${{ matrix.shard }} of 4)
     needs : [ fast, changes ]
     if : needs.changes.outputs.code == 'true'
     runs-on : ${{ matrix.os }}
@@ -94,6 +94,11 @@ jobs :
       matrix :
         os : [ ubuntu-22.04 ]
         python-version : [ "3.12" ]
+        # Four consecutive slices of the serial run, each a job of its own: the 6-hour limit is
+        # per job, and a slow runner took the whole suite past it (2 h 39 min on one machine,
+        # cancelled at 6 h with 15% left on another, same tree). The count is repeated in the
+        # job name and in --shard below.
+        shard : [ 1, 2, 3, 4 ]
 
     steps :
       - uses : actions/checkout@v7
@@ -114,14 +119,15 @@ jobs :
           # the heavy layers are pip installs that change only when requirements do; a cache
           # miss costs a slow build, never a wrong one
           cache-from : type=gha
-          cache-to : type=gha,mode=max
+          # one writer: four legs exporting the same layers at once only race each other
+          cache-to : ${{ matrix.shard == 1 && 'type=gha,mode=max' || '' }}
       - name : Run tests
         # npm ci first: a fresh checkout has no js/node_modules, and the harness builds the
         # bundle itself - without it webpack is simply missing and the build exits 127.
         # --shm-size: Docker's default 64 MB fits one Chrome at 1280x720 and not two, and a
         # renderer that dies of it returns a blank canvas rather than an error.
         run : |
-          docker run --rm --shm-size=2g -v "$PWD":/opt/app/src -w /opt/app/src k3d-build:ci bash -lc "cd js && npm ci && cd ../k3d && python -m pytest"
+          docker run --rm --shm-size=2g -v "$PWD":/opt/app/src -w /opt/app/src k3d-build:ci bash -lc "cd js && npm ci && cd ../k3d && python -m pytest --shard ${{ matrix.shard }}/4"
       - name : Let the runner read what the container wrote
         if : ${{ failure() }}
         run : sudo chown -R "$(id -u):$(id -g)" k3d/test/results || true
@@ -130,5 +136,5 @@ jobs :
       - uses : actions/upload-artifact@v7
         if : ${{ failure() }}
         with :
-          name : comparison_results-${{ matrix.os }}-py${{ matrix.python-version }}
+          name : comparison_results-${{ matrix.os }}-py${{ matrix.python-version }}-part${{ matrix.shard }}
           path : ./k3d/test/results/*

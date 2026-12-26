@@ -79,8 +79,11 @@ module.exports = function createDepthPeel(K3D, self, shared) {
         }
 
         // a layer lands on an empty target and is composited premultiplied: blending would
-        // multiply its colour by alpha twice
-        material.blending = THREE.NoBlending;
+        // multiply its colour by alpha twice. One marked opaque is not blended either: with
+        // these flags three takes the alpha of its texture for 1
+        material.blending = material.userData.k3dOpaque ? THREE.NormalBlending : THREE.NoBlending;
+        // translucent or not: only the depth test keeps the nearest fragment of a layer
+        material.depthWrite = true;
         material.userData.k3dPeelDepthOut = true;
     };
 
@@ -219,6 +222,10 @@ module.exports = function createDepthPeel(K3D, self, shared) {
     const peelViewport = new THREE.Vector4();
 
     function depthPeelRender(scene, camera, rt) {
+        if (self.refreshUserLights) {
+            self.refreshUserLights(camera);
+        }
+
         const destination = rt || self.frameTarget();
 
         if (typeof (rt) === 'undefined' || rt === null) {

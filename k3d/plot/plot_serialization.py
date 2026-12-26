@@ -15,6 +15,7 @@ class PlotSerializationMixin:
         return (_unpickle_plot, (self.get_binary_snapshot(),))
 
     def get_static_path(self) -> str:
+        """Directory of the frontend files shipped with the package (`k3d/static`)."""
         import os
 
         dir_path = os.path.dirname(os.path.realpath(__file__))

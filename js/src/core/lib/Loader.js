@@ -2,6 +2,7 @@ const validateAndPrepareObject = require('./helpers/objectValidator');
 const _ = require('../../lodash');
 const timeSeries = require('./timeSeries');
 const { error } = require('./Error');
+const { sectioned, sectionedChanges } = require('./helpers/sections');
 
 /**
  * @method K3D.Loader
@@ -12,11 +13,15 @@ const { error } = require('./Error');
  */
 function loader(K3D, data) {
     let objectProvider;
-    let startTime;
     const objectsPromieses = [];
     let K3DObjectPromise;
 
     try {
+        // a reload that setTime() asked for has its time: looking for it scans every object
+        if (!data.atSetTime) {
+            timeSeries.adoptRequestedTime(K3D, data.objects, data.changes);
+        }
+
         data.objects.forEach((json, i) => {
             K3DObjectPromise = false;
 
@@ -29,44 +34,47 @@ function loader(K3D, data) {
                 return;
             }
 
-            startTime = new Date().getTime();
-
             const interpolated = timeSeries.interpolateTimeSeries(
                 json,
                 K3D.parameters.time,
                 K3D.parameters.timeInterpolation,
             );
-            const changes = (data.changes && data.changes[i]) || interpolated.changes || {};
+            const requested = data.changes && data.changes[i];
+            const changes = sectionedChanges(K3D, json, requested
+                ? timeSeries.resolveChanges(requested, interpolated.json) : interpolated.changes);
+            const config = sectioned(K3D, interpolated.json);
 
             if (objectProvider.update && !_.isEmpty(changes)) {
                 const obj = K3D.getObjectById(interpolated.json.id);
 
-                if (typeof (obj) !== 'undefined') {
-                    K3DObjectPromise = objectProvider.update(json, changes, obj, K3D);
+                if (typeof (obj) !== 'undefined' && !(data.replaced && data.replaced.has(json.id))) {
+                    // update() works on the values of this moment; the stored json keeps the series
+                    const updated = objectProvider.update(config, changes, obj, K3D);
+
+                    K3DObjectPromise = updated && updated.then((result) => ({ ...result, json }));
                 }
             }
 
             if (!K3DObjectPromise) {
-                Object.keys(changes).forEach((key) => {
-                    if (changes[key] === null || !changes[key].timeSeries) {
-                        interpolated.json[key] = changes[key];
-                    }
-                });
+                Object.assign(config, changes);
 
-                K3DObjectPromise = objectProvider.create(interpolated.json, K3D)
+                if (data.created) {
+                    data.created.add(json.id);
+                }
+
+                const provider = objectProvider;
+
+                // in a promise: a create() that throws loses its own object, not the whole load
+                K3DObjectPromise = new Promise((resolve) => {
+                    resolve(provider.create(config, K3D));
+                })
                     .then((K3DObject) => {
-                        K3DObject.visible = interpolated.json.visible;
+                        K3DObject.visible = config.visible;
 
                         const objectNumber = K3D.addOrUpdateObject(json, K3DObject);
 
                         K3DObject.K3DIdentifier = json.id || (`K3DAutoIncrement_${objectNumber}`);
                         json.id = K3DObject.K3DIdentifier;
-
-                        console.log(
-                            `K3D: Object type "${json.type}" loaded in: `,
-                            (new Date().getTime() - startTime) / 1000,
-                            's',
-                        );
 
                         return { json, obj: K3DObject };
                     })
