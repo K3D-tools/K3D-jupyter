@@ -38,3 +38,8 @@ def test_a_contour_lies_where_the_voxels_are_drawn(bounds):
     low, high = np.asarray(bounds, float).reshape(3, 2).T
     np.testing.assert_allclose(found.mean(axis=1), (low + high) / 2, atol=1e-3 * (high - low).max())
     np.testing.assert_allclose(found[:, 1] - found[:, 0], (high - low) / 2, rtol=0.03)
+
+
+def test_colours_from_an_array_of_vectors_are_refused():
+    with pytest.raises(ValueError, match="3 components"):
+        k3d.vtk_poly_data(pv.Sphere(), color_attribute=("Normals", -1, 1))

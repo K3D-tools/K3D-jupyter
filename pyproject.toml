@@ -56,7 +56,7 @@ dependencies = [
     "deepcomparer",
     "numpy",
     "traitlets",
-    "traittypes",
+    "traittypes>=0.2",
 ]
 dynamic = ["version"]
 
@@ -72,13 +72,18 @@ Issues = "https://github.com/K3D-tools/K3D-jupyter/issues"
 Changelog = "https://github.com/K3D-tools/K3D-jupyter/releases"
 
 [project.optional-dependencies]
+# k3d.headless: a browser driven from a script; Chrome itself is the user's to install
+headless = [
+    "flask",
+    "selenium",
+]
 dev = [
     "build",
     "flask",
     "jupyterlab",
     "notebook",
     # pinned like the Chrome version is: pixelmatch decides whether a visual test passes
-    "pixelmatch==0.4.0",
+    "pixelmatch==0.4.0; python_version >= '3.10'",
     "ruff",
     "pytest",
     # one browser per worker: the suite is serial by construction, not by necessity

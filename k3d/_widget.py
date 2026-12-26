@@ -52,38 +52,86 @@ _ASSETS = {"k3d-bvh-worker.mjs", "rt_hdr_alb_nrm.tza", "rt_hdr.tza"}
 # kernel on demand and cached on globalThis: once per page, not once per plot.
 _LOADER = """
 const KEY = '__k3dWidgetModule';
+const PATIENCE = 1500;
 
-function load(model) {
-    if (globalThis[KEY]) {
-        return globalThis[KEY];
+function fetchModule() {
+    const waiting = [];
+    let timer = null;
+    let wait = PATIENCE;
+    let settle;
+    const module = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+
+    function onMessage(msg, buffers) {
+        if (!msg || msg.msg_type !== 'widget_module' || !settle) {
+            return;
+        }
+
+        const { resolve, reject } = settle;
+        const buffer = buffers[0];
+        const bytes = buffer instanceof Uint8Array
+            ? buffer : new Uint8Array(buffer.buffer || buffer);
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'text/javascript' }));
+
+        settle = null;
+        clearTimeout(timer);
+
+        import(url).then((loaded) => {
+            URL.revokeObjectURL(url);
+            resolve(loaded.default);
+        }, reject);
     }
 
-    globalThis[KEY] = new Promise((resolve, reject) => {
-        function onMessage(msg, buffers) {
-            if (!msg || msg.msg_type !== 'widget_module') {
-                return;
-            }
+    // the newest first: a model restored from a saved notebook has no kernel to answer it
+    function askNext() {
+        const model = waiting.pop();
 
-            model.off('msg:custom', onMessage);
+        if (!settle || !model) {
+            return;
+        }
 
-            const buffer = buffers[0];
-            const bytes = buffer instanceof Uint8Array
-                ? buffer : new Uint8Array(buffer.buffer || buffer);
-            const url = URL.createObjectURL(new Blob([bytes], { type: 'text/javascript' }));
+        clearTimeout(timer);
+        timer = setTimeout(askNext, wait);
+        wait *= 2;
 
-            import(url).then((module) => {
-                URL.revokeObjectURL(url);
-                resolve(module.default);
-            }, reject);
+        try {
+            model.send({ msg_type: 'fetch_widget_module' });
+        } catch (error) {
+            askNext();
+        }
+    }
+
+    module.ask = (model) => {
+        if (!settle) {
+            return;
         }
 
         model.on('msg:custom', onMessage);
-        model.send({ msg_type: 'fetch_widget_module' });
-    }).catch((error) => {
+        waiting.push(model);
+
+        if (timer === null) {
+            askNext();
+        } else {
+            wait = PATIENCE;
+            clearTimeout(timer);
+            timer = setTimeout(askNext, wait);
+        }
+    };
+
+    return module;
+}
+
+function load(model) {
+    if (!globalThis[KEY]) {
+        const module = fetchModule();
+
+        globalThis[KEY] = module;
         // one failed fetch must not leave every later widget on the page holding it
-        delete globalThis[KEY];
-        throw error;
-    });
+        module.catch(() => { delete globalThis[KEY]; });
+    }
+
+    if (globalThis[KEY].ask) {
+        globalThis[KEY].ask(model);
+    }
 
     return globalThis[KEY];
 }

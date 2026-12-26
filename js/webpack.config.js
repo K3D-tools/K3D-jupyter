@@ -169,6 +169,7 @@ module.exports = [
                             : ['standalone.js', 'k3d-bvh-worker.js'];
                         // the denoiser weights travel with either build
                         files.push('rt_hdr_alb_nrm.tza', 'rt_hdr.tza', 'oidn-weights.LICENSE.txt');
+                        files.push('standalone.js.LICENSE.txt', 'k3d-bvh-worker.js.LICENSE.txt');
                         const targetDir = path.resolve(__dirname, 'dist');
 
                         if (!fs.existsSync(targetDir)) {

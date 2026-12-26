@@ -5,7 +5,7 @@ from typing import Any, Union
 from typing import Dict as TypingDict
 
 import numpy as np
-from traitlets import Bytes
+from traitlets import Bytes, Int
 
 # Import all object classes
 from .base import VoxelChunk
@@ -104,6 +104,9 @@ def object_attributes(obj: TypingDict[str, Any], is_chunk: bool = False) -> tupl
     # bytes go over the wire as a uint8 array, and from_json gives that array back
     for key, trait in cls.class_traits().items():
         value = attributes.get(key)
+        # older browsers wrote a large id as a float, which traitlets before 5.15 refuses
+        if isinstance(trait, Int) and isinstance(value, float) and value.is_integer():
+            attributes[key] = int(value)
         if isinstance(trait, Bytes) and value is not None and not isinstance(value, bytes):
             attributes[key] = np.asarray(value, dtype=np.uint8).tobytes()
 

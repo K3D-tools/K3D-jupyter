@@ -53,3 +53,59 @@ def test_widget_module_imports_from_a_blob_url():
     assert result["loaded"], result.get("error")
     # anywidget's two hooks: what the loader hands on
     assert {"initialize", "render"} <= set(result["hooks"])
+
+
+LOADER_WITH_DEAD_MODELS = """
+const [loader, dead, live] = arguments;
+const done = arguments[arguments.length - 1];
+const kept = globalThis.__k3dWidgetModule;
+const MODULE = "export default { initialize() {}, render({ el }) { el.textContent = 'drawn'; } };";
+const importText = (text) => import(URL.createObjectURL(new Blob([text], { type: 'text/javascript' })));
+const asked = [];
+
+function model(name, answers) {
+    const listeners = [];
+
+    return {
+        on: (event, f) => listeners.push(f),
+        off: () => {},
+        send: (msg) => {
+            asked.push(name);
+            if (answers) {
+                setTimeout(() => listeners.forEach((f) => f(
+                    { msg_type: 'widget_module' }, [new TextEncoder().encode(MODULE)],
+                )), 20);
+            }
+        },
+    };
+}
+
+delete globalThis.__k3dWidgetModule;
+importText(loader).then(async ({ default: hooks }) => {
+    const els = [];
+    const show = (name, answers) => {
+        const el = document.createElement('div');
+        els.push(el);
+        hooks.render({ model: model(name, answers), el });
+    };
+
+    for (let i = 0; i < dead; i++) { show('dead', false); }
+    await new Promise((r) => { setTimeout(r, 100); });
+    for (let i = 0; i < live; i++) { show('live', true); }
+    await new Promise((r) => { setTimeout(r, 2500); });
+    globalThis.__k3dWidgetModule = kept;
+    done({ asked, drawn: els.filter((el) => el.textContent === 'drawn').length });
+}, (e) => done({ error: String(e) }));
+"""
+
+
+@pytest.mark.parametrize("dead, live", [(0, 3), (1, 1), (5, 2)])
+def test_a_plot_of_a_saved_notebook_does_not_hold_up_the_live_ones(dead, live):
+    # a model restored from saved widget state has no kernel, so its request is never answered
+    from k3d._widget import _LOADER
+
+    result = pytest.headless.browser.execute_async_script(LOADER_WITH_DEAD_MODELS, _LOADER, dead, live)
+
+    assert result.get("drawn") == dead + live, result
+    # megabytes each: the kernel is asked for the module once
+    assert result["asked"].count("live") == 1
