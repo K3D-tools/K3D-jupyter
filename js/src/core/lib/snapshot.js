@@ -48,6 +48,11 @@ if (typeof (sourceCode) === 'undefined') {
     }
 }
 
+// a script as it can stand inside <script>, where the HTML parser reads it first
+function inlineScript(code) {
+    return (code || '').replace(/<(?=\/script|!--[\s\S]*<script)/gi, '\\x3C');
+}
+
 function getHTMLSnapshot(K3D, compressionLevel) {
     K3D.heavyOperationSync = true;
 
@@ -78,7 +83,7 @@ function getHTMLSnapshot(K3D, compressionLevel) {
 
     filecontent = filecontent.split('[DATA]').join(data);
     filecontent = filecontent.split('[TIMESTAMP]').join(timestamp);
-    filecontent = filecontent.split('[ADDITIONAL]').join(K3D.parameters.additionalJsCode);
+    filecontent = filecontent.split('[ADDITIONAL]').join(inlineScript(K3D.parameters.additionalJsCode));
 
     return filecontent;
 }
@@ -112,6 +117,9 @@ function handleFileSelect(K3D, evt) {
 
         K3D.load({
             objects: [{
+                // an id of its own: the panel, the registry and the snapshot key objects by it
+                id: Date.now(),
+                name: files[0].name,
                 type: 'STL',
                 model_matrix: {
                     data: [
@@ -119,8 +127,9 @@ function handleFileSelect(K3D, evt) {
                         0, 1, 0, 0,
                         0, 0, 1, 0,
                         0, 0, 0, 1],
+                    shape: [4, 4],
                 },
-                binary: stl,
+                binary: { data: new Uint8Array(stl), shape: [stl.byteLength] },
                 visible: true,
                 color: 0x0000ff,
                 wireframe: false,

@@ -360,7 +360,6 @@ module.exports = function (THREE) {
         delete parameters.far;
         delete parameters.visibility;
 
-        material.type = 'MeshLineMaterial';
         material.isMeshLineMaterial = true;
         material.setValues(parameters);
 

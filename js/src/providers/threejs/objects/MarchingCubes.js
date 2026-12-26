@@ -3,16 +3,25 @@ const BufferGeometryUtils = require('three/examples/jsm/utils/BufferGeometryUtil
 const interactionsHelper = require('../helpers/Interactions');
 const marchingCubesPolygonise = require('../../../core/lib/helpers/marchingCubesPolygonise');
 const yieldingLoop = require('../../../core/lib/helpers/yieldingLoop');
+const { isChunked, createChunkedField } = require('../../../core/lib/helpers/chunkedField');
+const { polygoniseCell, scratchFor, concat } = require('../../../core/lib/helpers/marchingCubesChunked');
+const marchingCubesCompute = require('../helpers/marchingCubesCompute');
+const { checkTexture3DSize } = require('../helpers/volumeField');
 const {
-    areAllChangesResolve, getSide, typedArrayToThree,
+    areAllChangesResolve, typedArrayToThree,
 } = require('../helpers/Fn');
-const { commonUpdate } = require('../helpers/Fn');
-const colorMapHelper = require('../../../core/lib/helpers/colorMap');
+const { applyModelMatrix, commonUpdate } = require('../helpers/Fn');
 const {
     scaleToRange, colormapAt, filterableScalarData, uniform, texture3D,
 } = require('../helpers/nodes');
+const {
+    hasData, isChanged, createColormap, updateColormap, replaceTextureData,
+} = require('../helpers/liveFields');
 
 const { TSL } = THREE;
+
+// cells from which the GPU is asked first: below, the CPU kernel is done before the answer is back
+const settings = { gpuMinCells: 4e6 };
 
 function isAttribute(config) {
     const usable = config.attribute && config.attribute.data && config.attribute.data.length > 0
@@ -33,6 +42,57 @@ function isAttribute(config) {
     return usable;
 }
 
+// the cells along an axis: the spacings given for it, or equal steps over 0..1 when there are none
+function cellsAlong(spacings, count) {
+    if (count > 0 && spacings && spacings.shape && spacings.shape[0] === count) {
+        return { steps: spacings.data, size: spacings.data.reduce((p, v) => p + v, 0) };
+    }
+
+    // float64 so an even step is not rounded to float32
+    // no cells at all (count is -1) in a chunked field with nothing in it: an empty surface
+    return { steps: new Float64Array(Math.max(count, 0)).fill(1.0 / count), size: 1.0 };
+}
+
+/**
+ * Where every vertex reads the attribute: its place among the grid nodes, which are the texel
+ * centres. Linear within a cell, and a triangle lies in one, so it interpolates exactly.
+ */
+function fieldCoordinates(positions, axes, shape) {
+    const coords = new Float32Array(positions.length);
+
+    axes.forEach(({ steps }, axis) => {
+        const cells = steps.length;
+        const texels = shape[2 - axis];
+        const nodes = new Float64Array(cells + 1);
+
+        steps.forEach((step, k) => {
+            nodes[k + 1] = nodes[k] + step;
+        });
+
+        for (let i = axis; i < positions.length; i += 3) {
+            let low = 0;
+            let high = Math.max(cells - 1, 0);
+
+            while (low < high) {
+                const middle = (low + high + 1) >> 1;
+
+                if (nodes[middle] <= positions[i]) {
+                    low = middle;
+                } else {
+                    high = middle - 1;
+                }
+            }
+
+            const within = steps[low] > 0 ? (positions[i] - nodes[low]) / steps[low] : 0;
+            const along = cells > 0 ? (low + Math.min(Math.max(within, 0), 1)) / cells : 0;
+
+            coords[i] = (along * (texels - 1) + 0.5) / texels;
+        }
+    });
+
+    return coords;
+}
+
 /**
  * Loader strategy to handle Marching Cubes object
  * @method MarchingCubes
@@ -41,6 +101,8 @@ function isAttribute(config) {
  * @return {Object} 3D object ready to render
  */
 module.exports = {
+    settings,
+
     create(config, K3D) {
         config.visible = typeof (config.visible) !== 'undefined' ? config.visible : true;
         config.color = typeof (config.color) !== 'undefined' ? config.color : 255;
@@ -51,23 +113,21 @@ module.exports = {
         config.metalness = typeof (config.metalness) !== 'undefined' ? config.metalness : 0.0;
 
         return new Promise((resolve) => {
-            const scalarField = config.scalar_field.data;
-            const width = config.scalar_field.shape[2];
-            const height = config.scalar_field.shape[1];
-            const length = config.scalar_field.shape[0];
-            const spacingsX = config.spacings_x;
-            const spacingsY = config.spacings_y;
-            const spacingsZ = config.spacings_z;
-            let isSpacings = false;
+            // a field given as chunks of a mostly empty space is walked chunk by chunk
+            const field = isChunked(config) ? createChunkedField(config) : null;
+            const scalarField = field ? null : config.scalar_field.data;
+            const width = field ? field.size[0] : config.scalar_field.shape[2];
+            const height = field ? field.size[1] : config.scalar_field.shape[1];
+            const length = field ? field.size[2] : config.scalar_field.shape[0];
             const { level } = config;
-            const modelMatrix = new THREE.Matrix4();
             const MaterialConstructor = config.wireframe ? THREE.MeshBasicMaterial : THREE.MeshStandardMaterial;
             const colorRange = config.color_range;
-            const colorMap = (config.color_map && config.color_map.data) || null;
-            let opacityFunction = null;
+            const colored = Boolean(isAttribute(config));
+            const hasOpacityFunction = colored && hasData(config.opacity_function);
+            const side = config.wireframe ? THREE.FrontSide : THREE.DoubleSide;
             let material = new MaterialConstructor(config.wireframe ? {
                 color: config.color,
-                side: THREE.FrontSide,
+                side,
                 wireframe: true,
                 opacity: config.opacity,
             } : {
@@ -75,7 +135,7 @@ module.exports = {
                 emissive: 0,
                 roughness: config.roughness,
                 metalness: config.metalness,
-                side: THREE.DoubleSide,
+                side,
                 flatShading: config.flat_shading,
                 wireframe: false,
                 opacity: config.opacity,
@@ -86,23 +146,10 @@ module.exports = {
             const polygonise = marchingCubesPolygonise;
             const peel = K3D.parameters.depthPeels !== 0;
 
-            if (isAttribute(config)) {
-                if (config.opacity_function && config.opacity_function.data
-                    && config.opacity_function.data.length > 0) {
-                    opacityFunction = config.opacity_function.data;
-                }
+            if (colored) {
+                checkTexture3DSize(config.attribute.shape, K3D);
 
-                const canvas = colorMapHelper.createCanvasGradient(colorMap, 1024, 1, opacityFunction);
-                const colormap = new THREE.CanvasTexture(
-                    canvas,
-                    THREE.UVMapping,
-                    THREE.ClampToEdgeWrapping,
-                    THREE.ClampToEdgeWrapping,
-                    THREE.NearestFilter,
-                    THREE.NearestFilter,
-                );
-                colormap.needsUpdate = true;
-
+                const colormap = createColormap(config);
                 const texture = new THREE.Data3DTexture(
                     filterableScalarData(config.attribute.data),
                     config.attribute.shape[2],
@@ -124,7 +171,7 @@ module.exports = {
                 material = new THREE.MeshStandardMaterial({
                     roughness: config.roughness,
                     metalness: config.metalness,
-                    side: getSide(config),
+                    side,
                     wireframe: config.wireframe,
                     flatShading: config.flat_shading,
                     opacity: config.opacity,
@@ -138,38 +185,30 @@ module.exports = {
                     high: uniform(colorRange[1]),
                     volumeTexture: volumeNode,
                     colormap: colormapNode,
-                    // filled in once the spacings are summed, below
-                    kVolumeSize: uniform(new THREE.Vector3(1, 1, 1)),
                 };
 
-                // the geometry runs from the origin to the field size, not from -0.5 to 0.5:
-                // adding a half clamped four vertices in five to the texture face
-                const local = TSL.positionGeometry.div(material.uniforms.kVolumeSize);
+                const at = TSL.attribute('k3dFieldCoord', 'vec3');
                 const { low, high } = material.uniforms;
-                const scaled = TSL.clamp(scaleToRange(volumeNode.sample(local).x, low, high), 0.01, 0.99);
+                const scaled = TSL.clamp(scaleToRange(volumeNode.sample(at).x, low, high), 0.01, 0.99);
                 const texel = colormapAt(colormapNode, scaled);
 
                 material.colorNode = TSL.vec4(texel.rgb, texel.a);
             }
 
             if (!peel) {
-                material.depthWrite = (config.opacity === 1.0 && opacityFunction === null);
-                material.transparent = (config.opacity !== 1.0 || opacityFunction !== null);
+                material.depthWrite = (config.opacity === 1.0 && !hasOpacityFunction);
+                material.transparent = (config.opacity !== 1.0 || hasOpacityFunction);
             } else {
                 material.blending = THREE.NoBlending;
                 K3D.peelMaterial(material);
             }
 
-            if (spacingsX && spacingsY && spacingsZ) {
-                isSpacings = spacingsX.shape[0] === width - 1 && spacingsY.shape[0] === height - 1
-                    && spacingsZ.shape[0] === length - 1;
-            }
-
-            // the size of every cell along each axis; float64 so an even step is not rounded to float32
-            const steps = (spacings, count) => (isSpacings ? spacings.data : new Float64Array(count).fill(1.0 / count));
-            const stepsX = steps(spacingsX, width - 1);
-            const stepsY = steps(spacingsY, height - 1);
-            const stepsZ = steps(spacingsZ, length - 1);
+            const axes = [
+                cellsAlong(config.spacings_x, width - 1),
+                cellsAlong(config.spacings_y, height - 1),
+                cellsAlong(config.spacings_z, length - 1),
+            ];
+            const [stepsX, stepsY, stepsZ] = axes.map(({ steps }) => steps);
             const mesh = { data: new Float32Array(1 << 16), length: 0 };
 
             const marchLayer = function (i) {
@@ -177,81 +216,104 @@ module.exports = {
                 z += stepsZ[i];
             };
 
-            yieldingLoop(
-                length - 1,
-                5,
-                marchLayer,
-                () => {
-                    let sizeX = 1.0;
-                    let sizeY = 1.0;
-                    let
-                        sizeZ = 1.0;
+            const finish = (positions) => {
+                const [sizeX, sizeY, sizeZ] = axes.map(({ size }) => size);
 
-                    const positions = mesh.data.slice(0, mesh.length);
+                geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
 
-                    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+                if (config.flat_shading === false) {
+                    // the spacings set the units here: the default 1e-4 would weld small cells together
+                    geometry = BufferGeometryUtils.mergeVertices(geometry, 1e-4 * Math.min(sizeX, sizeY, sizeZ));
+                    geometry.computeVertexNormals();
+                }
 
-                    if (config.flat_shading === false) {
-                        geometry = BufferGeometryUtils.mergeVertices(geometry);
-                        geometry.computeVertexNormals();
+                if (colored) {
+                    geometry.setAttribute('k3dFieldCoord', new THREE.BufferAttribute(
+                        fieldCoordinates(geometry.attributes.position.array, axes, config.attribute.shape),
+                        3,
+                    ));
+                }
+
+                geometry.boundingSphere = new THREE.Sphere(
+                    new THREE.Vector3(0.5 * sizeX, 0.5 * sizeY, 0.5 * sizeZ),
+                    new THREE.Vector3(0.5 * sizeX, 0.5 * sizeY, 0.5 * sizeZ).length(),
+                );
+
+                geometry.boundingBox = new THREE.Box3(
+                    new THREE.Vector3(0.0, 0.0, 0.0),
+                    new THREE.Vector3(sizeX, sizeY, sizeZ),
+                );
+
+                object = new THREE.Mesh(geometry, material);
+                object.scale.set(1.0 / sizeX, 1.0 / sizeY, 1.0 / sizeZ);
+                object.initialScale = object.scale.clone();
+
+                interactionsHelper.init(config, object, K3D);
+
+                object.position.set(-0.5, -0.5, -0.5);
+                object.initialPosition = object.position.clone();
+                applyModelMatrix(object, config.model_matrix);
+
+                object.onRemove = function () {
+                    const uniforms = object.material.uniforms;
+
+                    if (!uniforms) {
+                        return;
                     }
 
-                    if (isSpacings) {
-                        sizeX = spacingsX.data.reduce((p, v) => p + v, 0);
-                        sizeY = spacingsY.data.reduce((p, v) => p + v, 0);
-                        sizeZ = spacingsZ.data.reduce((p, v) => p + v, 0);
+                    if (uniforms.volumeTexture && uniforms.volumeTexture.value) {
+                        uniforms.volumeTexture.value.dispose();
+                        uniforms.volumeTexture.value = undefined;
                     }
 
-                    if (material.uniforms && material.uniforms.kVolumeSize) {
-                        material.uniforms.kVolumeSize.value.set(sizeX, sizeY, sizeZ);
+                    if (uniforms.colormap && uniforms.colormap.value) {
+                        uniforms.colormap.value.dispose();
+                        uniforms.colormap.value = undefined;
                     }
+                };
 
-                    geometry.boundingSphere = new THREE.Sphere(
-                        new THREE.Vector3(0.5 * sizeX, 0.5 * sizeY, 0.5 * sizeZ),
-                        new THREE.Vector3(0.5 * sizeX, 0.5 * sizeY, 0.5 * sizeZ).length(),
-                    );
+                resolve(object);
+            };
 
-                    geometry.boundingBox = new THREE.Box3(
-                        new THREE.Vector3(0.0, 0.0, 0.0),
-                        new THREE.Vector3(sizeX, sizeY, sizeZ),
-                    );
+            if (field) {
+                const cells = field.cells(1);
+                const scratch = scratchFor(field);
+                const parts = [];
 
-                    object = new THREE.Mesh(geometry, material);
-                    object.scale.set(1.0 / sizeX, 1.0 / sizeY, 1.0 / sizeZ);
-                    object.initialScale = object.scale.clone();
+                yieldingLoop(
+                    cells.length,
+                    8,
+                    (n) => {
+                        const part = polygoniseCell(field, cells[n], level, scratch);
 
-                    interactionsHelper.init(config, object, K3D);
-
-                    modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-
-                    object.position.set(-0.5, -0.5, -0.5);
-                    object.initialPosition = object.position.clone();
-                    object.updateMatrix();
-
-                    object.applyMatrix4(modelMatrix);
-                    object.updateMatrixWorld();
-
-                    object.onRemove = function () {
-                        const uniforms = object.material.uniforms;
-
-                        if (!uniforms) {
-                            return;
+                        if (part) {
+                            parts.push(part);
                         }
+                    },
+                    () => finish(concat(parts)),
+                );
+            } else {
+                const marchOnCPU = () => {
+                    yieldingLoop(length - 1, 5, marchLayer, () => finish(mesh.data.slice(0, mesh.length)));
+                };
 
-                        if (uniforms.volumeTexture && uniforms.volumeTexture.value) {
-                            uniforms.volumeTexture.value.dispose();
-                            uniforms.volumeTexture.value = undefined;
-                        }
-
-                        if (uniforms.colormap && uniforms.colormap.value) {
-                            uniforms.colormap.value.dispose();
-                            uniforms.colormap.value = undefined;
-                        }
+                if ((width - 1) * (height - 1) * (length - 1) < settings.gpuMinCells) {
+                    marchOnCPU();
+                } else {
+                    const world = K3D.getWorld();
+                    const dense = {
+                        data: scalarField, width, height, length, level, stepsX, stepsY, stepsZ,
                     };
 
-                    resolve(object);
-                },
-            );
+                    // the backend is known only once the renderer is up
+                    world.ready.then(() => (marchingCubesCompute.supports(world.renderer, dense)
+                        ? marchingCubesCompute.polygonise(world.renderer, dense) : null)).catch((failure) => {
+                        console.warn('K3D.marching_cubes: the GPU kernel failed, the CPU one takes over.', failure);
+
+                        return null;
+                    }).then((positions) => (positions === null ? marchOnCPU() : finish(positions)));
+                }
+            }
         });
     },
 
@@ -268,18 +330,9 @@ module.exports = {
 
         interactionsHelper.update(config, changes, resolvedChanges, obj);
 
-        if (typeof (changes.attribute) !== 'undefined' && !changes.attribute.timeSeries) {
-            if (obj.material.uniforms
-                && obj.material.uniforms.volumeTexture.value.image.data.constructor
-                    === changes.attribute.data.constructor
-                && obj.material.uniforms.volumeTexture.value.image.width === changes.attribute.shape[2]
-                && obj.material.uniforms.volumeTexture.value.image.height === changes.attribute.shape[1]
-                && obj.material.uniforms.volumeTexture.value.image.depth === changes.attribute.shape[0]) {
-                obj.material.uniforms.volumeTexture.value.image.data = filterableScalarData(changes.attribute.data);
-                obj.material.uniforms.volumeTexture.value.needsUpdate = true;
-
-                resolvedChanges.attribute = null;
-            }
+        if (isChanged(changes, 'attribute') && obj.material.uniforms
+            && replaceTextureData(obj.material.uniforms.volumeTexture.value, changes.attribute)) {
+            resolvedChanges.attribute = null;
         }
 
         if (obj.material.uniforms
@@ -290,24 +343,8 @@ module.exports = {
             resolvedChanges.color_range = null;
         }
 
-        if (obj.material.uniforms
-            && ((typeof (changes.color_map) !== 'undefined' && !changes.color_map.timeSeries)
-                || (typeof (changes.opacity_function) !== 'undefined'
-                    && !changes.opacity_function.timeSeries))) {
-            if (!(changes.opacity_function && obj.material.transparent === false)) {
-                const canvas = colorMapHelper.createCanvasGradient(
-                    (changes.color_map && changes.color_map.data) || config.color_map.data,
-                    1024,
-                    1,
-                    (changes.opacity_function && changes.opacity_function.data) || config.opacity_function.data,
-                );
-
-                obj.material.uniforms.colormap.value.image = canvas;
-                obj.material.uniforms.colormap.value.needsUpdate = true;
-
-                resolvedChanges.color_map = null;
-                resolvedChanges.opacity_function = null;
-            }
+        if (obj.material.uniforms) {
+            updateColormap(config, changes, resolvedChanges, obj.material.uniforms.colormap.value);
         }
 
         commonUpdate(config, changes, resolvedChanges, obj, K3D);

@@ -152,6 +152,13 @@ function createControls(self, K3D) {
     return controls;
 }
 
+// the coarsest picture minimum_fps may ask for, as a fraction of the full resolution
+const MIN_QUALITY = 0.25;
+// a display paces the frames unevenly: a frame this much late still keeps the rate
+const FRAME_TOLERANCE = 1.1;
+// beyond two device pixels to a CSS pixel the eye gains little and the GPU pays for all of them
+const MAX_PIXEL_RATIO = 2;
+
 /**
  * Canvas initializer for Three.js library
  * @this K3D.Core~world
@@ -167,8 +174,18 @@ module.exports = function (K3D) {
     let intervalsPtr = 0;
     let qualityFactor = 1.0;
 
-    function changeQuality(quality) {
-        self.renderer.setPixelRatio(window.devicePixelRatio * quality);
+    /** @returns {Boolean} whether the resolution changed: by quality, a zoom or another display */
+    function updatePixelRatio() {
+        const display = self.targetDOMNode.ownerDocument.defaultView || window;
+        const ratio = Math.max(1, Math.min(MAX_PIXEL_RATIO, display.devicePixelRatio)) * qualityFactor;
+
+        if (self.renderer.getPixelRatio() === ratio) {
+            return false;
+        }
+
+        self.renderer.setPixelRatio(ratio);
+
+        return true;
     }
 
     function guessQualityFactor(time) {
@@ -176,7 +193,10 @@ module.exports = function (K3D) {
             return Math.min(qualityFactor * 1.5, 1);
         }
 
-        return qualityFactor / Math.min((1.25 * time) / (1000.0 / K3D.parameters.minimumFps), 5);
+        return Math.max(
+            qualityFactor / Math.min((1.25 * time) / (1000.0 / K3D.parameters.minimumFps), 5),
+            MIN_QUALITY,
+        );
     }
 
     function refresh(time, skipFrameCount) {
@@ -227,16 +247,14 @@ module.exports = function (K3D) {
 
             if (K3D.frameInterval > (2.0 * 1000.0) / K3D.parameters.minimumFps) {
                 qualityFactor = guessQualityFactor(K3D.frameInterval);
-            } else if (shortAverageTime > 1000.0 / K3D.parameters.minimumFps) {
+            } else if (shortAverageTime > (FRAME_TOLERANCE * 1000.0) / K3D.parameters.minimumFps) {
                 qualityFactor = guessQualityFactor(shortAverageTime);
             } else if (longAverageTime < 1000.0 / (2.0 * K3D.parameters.minimumFps)) {
                 qualityFactor = guessQualityFactor(longAverageTime);
             }
 
             if (oldQualityFactor !== qualityFactor) {
-                console.log('qualityFactor', qualityFactor);
-
-                changeQuality(qualityFactor);
+                updatePixelRatio();
                 K3D.render();
                 intervals.fill(1000.0 / (1.5 * K3D.parameters.minimumFps));
 
@@ -246,6 +264,13 @@ module.exports = function (K3D) {
 
                 return;
             }
+        } else if (qualityFactor !== 1.0) {
+            qualityFactor = 1.0;
+            lastFrameTime = null;
+        }
+
+        if (updatePixelRatio()) {
+            K3D.render();
         }
 
         const { targetDOMNode } = K3D.getWorld();
@@ -302,6 +327,7 @@ module.exports = function (K3D) {
         K3D.dispatch(K3D.events.MOUSE_LEAVE);
     }
 
+    updatePixelRatio();
     this.renderer.setSize(this.width, this.height);
     this.targetDOMNode.appendChild(this.renderer.domElement);
 

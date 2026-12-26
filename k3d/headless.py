@@ -276,6 +276,7 @@ class _SyncState:
         self.plot = plot
         self.synced_plot = dict.fromkeys(plot.get_plot_params().keys())
         self.synced_objects = {}
+        self.synced_chunks = {}
 
     def diff(self):
         current_plot_params = self.plot.get_plot_params()
@@ -327,7 +328,29 @@ class _SyncState:
         self.synced_objects = synced_objects
         self.synced_plot = comparable
 
-        return {"plot_diff": plot_diff, "objects_diff": objects_diff}
+        return {
+            "plot_diff": plot_diff,
+            "objects_diff": objects_diff,
+            "chunks_diff": self._chunks_diff(),
+        }
+
+    def _chunks_diff(self):
+        """The voxel chunks of the plot the browser does not hold as they are now."""
+        chunks = []
+        synced = {}
+
+        for chunk in self.plot.voxel_chunks:
+            previous = self.synced_chunks.get(chunk.id)
+            synced[chunk.id] = {k: _snapshot(chunk[k]) for k in chunk._synced_props}
+
+            if previous is None or any(
+                    _snapshot_changed(chunk[k], previous[k], chunk.id, k) for k in previous
+            ):
+                chunks.append(chunk.get_binary())
+
+        self.synced_chunks = synced
+
+        return chunks
 
 
 DEFAULT_STARTUP_TIMEOUT = 60.0

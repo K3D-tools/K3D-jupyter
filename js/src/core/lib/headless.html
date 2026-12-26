@@ -36,18 +36,18 @@
     document.getElementById('canvasTarget').style.height = height + 'px';
 
     require(['k3d'], function (lib) {
-      try {
-        // ?backend=webgl2 runs the suite on the WebGL2 fallback of the same renderer
-        var backend = new URLSearchParams(location.search).get('backend') || 'auto';
-
+      // built at the first sync, which brings what only the constructor takes;
+      // ?backend=webgl2 runs the suite on the WebGL2 fallback of the same renderer
+      function createInstance(plot) {
         K3DInstance = new lib.K3D(
           lib.ThreeJsProvider,
           document.getElementById('canvasTarget'),
-          {backend: backend}
+          {
+            backend: new URLSearchParams(location.search).get('backend') || 'auto',
+            logarithmicDepthBuffer: plot.logarithmicDepthBuffer,
+            antialias: plot.antialias,
+          }
         );
-      } catch (e) {
-        console.error(e);
-        return;
       }
 
       setInterval(function () {
@@ -81,134 +81,152 @@
         req.open('POST', '/', true);
         req.responseType = 'arraybuffer';
 
-        // the GPU starts asynchronously; a sync before it is up would render nothing
-        req.onload = function () { K3DInstance.ready.then(onload, function (e) { console.error(e); }); };
-
-        function onload() {
-
-          if (req.status == 200) {
-
-            var data = K3DInstance.msgpack.decode(
-              new Uint8Array(req.response),
-              {codec: K3DInstance.MsgpackCodec}
-            );
-
-            var map = {
-              cameraAutoFit: "setCameraAutoFit",
-              lighting: "setDirectionalLightingIntensity",
-              time: "setTime",
-              fps: "setFps",
-              timeSpeed: "setTimeSpeed",
-              timeInterpolation: "setTimeInterpolation",
-              gridAutoFit: "setGridAutoFit",
-              gridVisible: "setGridVisible",
-              gridColor: "setGridColor",
-              depthPeels: "setDepthPeels",
-              renderer: "setRenderer",
-              environment: "setEnvironment",
-              environmentRotation: "setEnvironmentRotation",
-              aoRadius: "setAORadius",
-              aoStrength: "setAOStrength",
-              cinematicSamples: "setCinematicSamples",
-              cinematicBounces: "setCinematicBounces",
-              cinematicGlossyFilter: "setCinematicGlossyFilter",
-              cinematicSeed: "setCinematicSeed",
-              cinematicDenoise: "setCinematicDenoise",
-              cinematicBokehSize: "setCinematicBokehSize",
-              cinematicFocusDistance: "setCinematicFocusDistance",
-              cinematicApertureBlades: "setCinematicApertureBlades",
-              toneMapping: "setToneMapping",
-              fpsMeter: "setFpsMeter",
-              screenshotScale: "setScreenshotScale",
-              voxelPaintColor: "setVoxelPaint",
-              clearColor: "setClearColor",
-              grid: "setGrid",
-              renderOnChange: "setRenderOnChange",
-              camera: "setCamera",
-              cameraAnimation: "setCameraAnimation",
-              clippingPlanes: "setClippingPlanes",
-              // object_ids: "onObjectsListChange",
-              menuVisibility: "setMenuVisibility",
-              colorbarObjectId: "setColorMapLegend",
-              colorbarScientific: "setColorbarScientific",
-              renderingSteps: "setRenderingSteps",
-              axes: "setAxes",
-              cameraNoRotate: "setCameraLock",
-              cameraNoZoom: "setCameraLock",
-              cameraNoPan: "setCameraLock",
-              cameraRotateSpeed: "setCameraSpeeds",
-              cameraZoomSpeed: "setCameraSpeeds",
-              cameraPanSpeed: "setCameraSpeeds",
-              cameraFov: "setCameraFOV",
-              cameraDampingFactor: "setCameraDampingFactor",
-              axesHelper: "setAxesHelper",
-              axesHelperColors: "setAxesHelperColors",
-              labelColor: "setLabelColor",
-              cameraUpAxis: "setCameraUpAxis",
-              hiddenObjectIds: "setHiddenObjectIds",
-              additionalJsCode: "setAdditionalJsCode",
-              sliceViewerObjectId: "setSliceViewer",
-              sliceViewerMaskObjectIds: "setSliceViewerMaskObjects",
-              sliceViewerDirection: "setSliceViewerDirection",
-              snapshotType: "setSnapshotType",
-              name: "setName",
-              // the keys are what get_plot_params() emits, not the trait names
-              viewMode: "setViewMode",
-              cameraMode: "setCameraMode",
-              manipulateMode: "setManipulateMode",
-            };
-
-            // objects first: a camera, a grid or a time applied to an empty scene is applied to
-            // the wrong scene, and the first sync of a session used to do exactly that
-            let objectPromises = [];
-
-            Object.keys(data.objects_diff).forEach(function (k) {
-              let diff = data.objects_diff[k];
-
-              if (diff === null) {
-                // the keys of a decoded map are strings; removeObject compares the id with ===
-                K3DInstance.removeObject(parseInt(k, 10));
-                return;
-              }
-
-              let json = K3DInstance.getWorld().ObjectsListJson[diff.id] || {};
-              let load = Object.keys(json).length === 0;
-
-              Object.keys(diff).forEach((key) => {
-                json[key] = diff[key] = K3DInstance.serialize.deserialize(diff[key]);
-              });
-
-              if (load) {
-                objectPromises.push(K3DInstance.load({objects: [json]}));
-              } else {
-                objectPromises.push(K3DInstance.reload(json, diff));
-              }
-            });
-
-            Promise.all(objectPromises).then(function () {
-              let plotPromises = [];
-
-              Object.keys(data.plot_diff).forEach(function (k) {
-                if (map[k]) {
-                  let ret = K3DInstance[map[k]](data.plot_diff[k]);
-
-                  if (isPromise(ret)) {
-                    plotPromises.push(ret);
-                  }
-                } else {
-                  K3DInstance.parameters[k] = data.plot_diff[k];
-                }
-              });
-
-              return Promise.all(plotPromises);
-            }).then(function () {
-              window.refreshed = true;
-            }).catch(function (error) {
-              console.error(error);
-            });
-          } else {
+        req.onload = function () {
+          if (req.status !== 200) {
             console.error('k3dRefresh', req.response);
+            return;
           }
+
+          var data = lib.msgpackDecode(new Uint8Array(req.response));
+
+          if (!K3DInstance) {
+            try {
+              createInstance(data.plot_diff);
+            } catch (e) {
+              console.error(e);
+              return;
+            }
+          }
+
+          // the GPU starts asynchronously; a sync before it is up would render nothing
+          K3DInstance.ready.then(function () { apply(data); }, function (e) { console.error(e); });
+        };
+
+        function apply(data) {
+          var map = {
+            cameraAutoFit: "setCameraAutoFit",
+            lighting: "setDirectionalLightingIntensity",
+            time: "setTime",
+            fps: "setFps",
+            timeSpeed: "setTimeSpeed",
+            timeInterpolation: "setTimeInterpolation",
+            gridAutoFit: "setGridAutoFit",
+            gridVisible: "setGridVisible",
+            gridColor: "setGridColor",
+            depthPeels: "setDepthPeels",
+            renderer: "setRenderer",
+            environment: "setEnvironment",
+            environmentRotation: "setEnvironmentRotation",
+            aoRadius: "setAORadius",
+            aoStrength: "setAOStrength",
+            cinematicSamples: "setCinematicSamples",
+            cinematicBounces: "setCinematicBounces",
+            cinematicGlossyFilter: "setCinematicGlossyFilter",
+            cinematicSeed: "setCinematicSeed",
+            cinematicDenoise: "setCinematicDenoise",
+            cinematicBokehSize: "setCinematicBokehSize",
+            cinematicFocusDistance: "setCinematicFocusDistance",
+            cinematicApertureBlades: "setCinematicApertureBlades",
+            toneMapping: "setToneMapping",
+            fpsMeter: "setFpsMeter",
+            screenshotScale: "setScreenshotScale",
+            voxelPaintColor: "setVoxelPaint",
+            clearColor: "setClearColor",
+            grid: "setGrid",
+            renderOnChange: "setRenderOnChange",
+            camera: "setCamera",
+            cameraAnimation: "setCameraAnimation",
+            clippingPlanes: "setClippingPlanes",
+            // object_ids: "onObjectsListChange",
+            menuVisibility: "setMenuVisibility",
+            colorbarObjectId: "setColorMapLegend",
+            colorbarScientific: "setColorbarScientific",
+            renderingSteps: "setRenderingSteps",
+            axes: "setAxes",
+            cameraFov: "setCameraFOV",
+            cameraDampingFactor: "setCameraDampingFactor",
+            axesHelper: "setAxesHelper",
+            axesHelperColors: "setAxesHelperColors",
+            labelColor: "setLabelColor",
+            cameraUpAxis: "setCameraUpAxis",
+            hiddenObjectIds: "setHiddenObjectIds",
+            additionalJsCode: "setAdditionalJsCode",
+            sliceViewerObjectId: "setSliceViewer",
+            sliceViewerMaskObjectIds: "setSliceViewerMaskObjects",
+            sliceViewerDirection: "setSliceViewerDirection",
+            snapshotType: "setSnapshotType",
+            name: "setName",
+            // the keys are what get_plot_params() emits, not the trait names
+            viewMode: "setViewMode",
+            cameraMode: "setCameraMode",
+            manipulateMode: "setManipulateMode",
+          };
+
+          // setters taking several parameters at once
+          var grouped = {
+            setCameraLock: ["cameraNoRotate", "cameraNoZoom", "cameraNoPan"],
+            setCameraSpeeds: ["cameraRotateSpeed", "cameraZoomSpeed", "cameraPanSpeed"],
+          };
+
+          // objects first: a camera, a grid or a time applied to an empty scene is applied to
+          // the wrong scene, and the first sync of a session used to do exactly that
+          let objectPromises = [];
+
+          // and the voxel chunks before the groups that name them
+          data.chunks_diff.forEach(function (chunk) { K3DInstance.setChunk(chunk); });
+
+          Object.keys(data.objects_diff).forEach(function (k) {
+            let diff = data.objects_diff[k];
+
+            if (diff === null) {
+              // the keys of a decoded map are strings; removeObject compares the id with ===
+              K3DInstance.removeObject(parseInt(k, 10));
+              return;
+            }
+
+            let json = K3DInstance.getWorld().ObjectsListJson[diff.id] || {};
+            let load = Object.keys(json).length === 0;
+
+            Object.keys(diff).forEach((key) => {
+              json[key] = diff[key] = K3DInstance.serialize.deserialize(diff[key]);
+            });
+
+            if (load) {
+              objectPromises.push(K3DInstance.load({objects: [json]}));
+            } else {
+              objectPromises.push(K3DInstance.reload(json, diff));
+            }
+          });
+
+          Promise.all(objectPromises).then(function () {
+            let plotPromises = [];
+
+            Object.keys(data.plot_diff).forEach(function (k) {
+              if (map[k]) {
+                let ret = K3DInstance[map[k]](data.plot_diff[k]);
+
+                if (isPromise(ret)) {
+                  plotPromises.push(ret);
+                }
+              } else {
+                K3DInstance.parameters[k] = data.plot_diff[k];
+              }
+            });
+
+            Object.keys(grouped).forEach(function (setter) {
+              if (grouped[setter].some(function (k) { return k in data.plot_diff; })) {
+                K3DInstance[setter].apply(K3DInstance, grouped[setter].map(function (k) {
+                  return K3DInstance.parameters[k];
+                }));
+              }
+            });
+
+            return Promise.all(plotPromises);
+          }).then(function () {
+            window.refreshed = true;
+          }).catch(function (error) {
+            console.error(error);
+          });
         }
 
         req.send(null);

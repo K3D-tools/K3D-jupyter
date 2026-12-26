@@ -1,7 +1,8 @@
 const THREE = require('three');
 const BufferGeometryUtils = require('three/examples/jsm/utils/BufferGeometryUtils');
 const { areAllChangesResolve } = require('../helpers/Fn');
-const { commonUpdate } = require('../helpers/Fn');
+const { applyModelMatrix, commonUpdate } = require('../helpers/Fn');
+const { refreshBounds } = require('../helpers/liveFields');
 
 /**
  * Loader strategy to handle STL object
@@ -20,7 +21,6 @@ module.exports = {
         config.metalness = typeof (config.metalness) !== 'undefined' ? config.metalness : 0.0;
 
         const loader = new THREE.STLLoader();
-        const modelMatrix = new THREE.Matrix4();
         const MaterialConstructor = config.wireframe ? THREE.MeshBasicMaterial : THREE.MeshStandardMaterial;
         // MeshBasicMaterial warns about every lighting parameter, so the wireframe branch gets none
         let material = new MaterialConstructor(config.wireframe ? {
@@ -75,13 +75,9 @@ module.exports = {
 
         const object = new THREE.Mesh(geometry, material);
 
-        geometry.computeBoundingSphere();
-        geometry.computeBoundingBox();
+        refreshBounds(geometry);
 
-        modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-        object.applyMatrix4(modelMatrix);
-
-        object.updateMatrixWorld();
+        applyModelMatrix(object, config.model_matrix);
 
         return Promise.resolve(object);
     },

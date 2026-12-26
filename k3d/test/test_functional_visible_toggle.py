@@ -36,7 +36,7 @@ SETTLE = "K3DInstance.render(); K3DInstance.dispatch(K3DInstance.events.RENDERED
 # scene size at each render of a toggle, in order; screenshots cannot see this because
 # taking one renders again
 TOGGLE_RENDER_SIZES = """
-var id = arguments[0], value = arguments[1];
+var id = arguments[0], value = arguments[1], done = arguments[2];
 var w = K3DInstance.getWorld();
 var sizes = [];
 var render = w.render;
@@ -48,11 +48,11 @@ w.render = function () {
 
 var json = w.ObjectsListJson[id];
 json.visible = value;
-K3DInstance.reload(json, {visible: value}, false);
-
-w.render = render;
-
-return sizes;
+// the grid is fitted to what is left first, so the frame comes after the call returns
+K3DInstance.reload(json, {visible: value}, false).then(function () {
+    w.render = render;
+    done(sizes);
+});
 """
 
 
@@ -109,10 +109,10 @@ def test_hiding_renders_after_the_object_leaves_the_scene():
     prepare()
     volume, mesh = _scene()
 
-    sizes = pytest.headless.browser.execute_script(TOGGLE_RENDER_SIZES, mesh.id, False)
+    sizes = pytest.headless.browser.execute_async_script(TOGGLE_RENDER_SIZES, mesh.id, False)
 
     assert sizes, "hiding an object did not render at all"
-    assert sizes[-1] == 1, sizes
+    assert set(sizes) == {1}, sizes
 
 
 def test_rapid_visible_toggle_ends_hidden_and_clean():

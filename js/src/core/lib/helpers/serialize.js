@@ -45,9 +45,6 @@ function deserializeArray(obj) {
             exactBuffer(fflate.unzlibSync(new Uint8Array(exactBuffer(obj.compressed_data)))),
         );
 
-        console.log(`K3D: Receive: ${data.byteLength} bytes compressed to ${
-            obj.compressed_data.byteLength} bytes`);
-
         return {
             data,
             shape: obj.shape,

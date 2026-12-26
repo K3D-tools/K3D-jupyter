@@ -64,6 +64,11 @@ def create_object(
 
     attributes = {k: from_json(obj[k]) for k in obj if k != "type"}
 
+    # a snapshot of the browser's marks its time series
+    for key, value in attributes.items():
+        if key != "custom_data" and isinstance(value, dict):
+            value.pop("timeSeries", None)
+
     # Snapshots written before 3.0.0 carry shininess. The trait itself is a tombstone
     # that raises on any value, so old files are translated here, at the file boundary.
     shininess = attributes.pop("shininess", None)

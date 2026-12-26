@@ -1,11 +1,81 @@
+import warnings
 import weakref
 from functools import reduce
-from typing import Any, Optional
+from typing import Any, Optional, Tuple
 from typing import List as TypingList
 
 import numpy as np
 
 _epsilon = 1e-6
+_PLACEMENT = ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax", "translation", "rotation", "scaling", "model_matrix")
+_MATRICES = ("parent_matrix", "custom_matrix", "model_matrix")
+
+
+def _as_matrix(value: Any) -> Any:
+    """A 4x4 float32 matrix, or a dict of them for a time series."""
+    if isinstance(value, dict) and value:
+        return {time: _as_matrix(frame) for time, frame in value.items()}
+    if isinstance(value, dict):
+        return np.identity(4, dtype=np.float32)
+    return np.array(value, dtype=np.float32).reshape((4, 4))
+
+
+def _parts(matrix: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Translation and rotation of a matrix, and the scale and shear left over."""
+    linear = np.asarray(matrix, dtype=np.float64)[:3, :3]
+    scale = np.linalg.norm(linear, axis=0)
+    if np.linalg.det(linear) < 0.0:
+        scale[0] = -scale[0]
+
+    # the nearest rotation: a flattened axis, which has no direction, gets one here
+    left, _, right = np.linalg.svd(linear / np.where(scale == 0.0, 1.0, scale))
+    rotation = left @ np.diag([1.0, 1.0, np.linalg.det(left @ right)]) @ right
+
+    return np.asarray(matrix, dtype=np.float64)[:3, 3], rotation, rotation.T @ linear
+
+
+def _turn(rotation: np.ndarray, part: float) -> np.ndarray:
+    """A part of a rotation, about its own axis."""
+    angle = np.arccos(np.clip((np.trace(rotation) - 1.0) / 2.0, -1.0, 1.0))
+    if angle < 1e-7:
+        return np.identity(3)
+
+    # of the symmetric part, whose axis is there for a half turn too
+    values, vectors = np.linalg.eigh((rotation + rotation.T) / 2.0)
+    axis = vectors[:, np.argmax(values)]
+    skew = np.array([rotation[2, 1] - rotation[1, 2], rotation[0, 2] - rotation[2, 0], rotation[1, 0] - rotation[0, 1]])
+    if axis @ skew < 0.0:
+        axis = -axis
+
+    cross = np.array([[0.0, -axis[2], axis[1]], [axis[2], 0.0, -axis[0]], [-axis[1], axis[0], 0.0]])
+    return np.identity(3) + np.sin(part * angle) * cross + (1.0 - np.cos(part * angle)) * (cross @ cross)
+
+
+def _between(a: np.ndarray, b: np.ndarray, part: float) -> np.ndarray:
+    """Between two matrices as the browser goes: a rotation turns, it does not shrink on the way."""
+    (move_a, turn_a, rest_a), (move_b, turn_b, rest_b) = _parts(a), _parts(b)
+    matrix = np.identity(4)
+    matrix[:3, :3] = turn_a @ _turn(turn_a.T @ turn_b, part) @ (rest_a * (1.0 - part) + rest_b * part)
+    matrix[:3, 3] = move_a * (1.0 - part) + move_b * part
+    return matrix
+
+
+def _matrix_at(matrix: Any, time: Any) -> np.ndarray:
+    """The matrix at a time, between keyframes as the browser has it."""
+    if not isinstance(matrix, dict):
+        return matrix
+    if time in matrix:
+        return matrix[time]
+
+    keys = sorted(matrix, key=float)
+    times = [float(key) for key in keys]
+    after = min(max(int(np.searchsorted(times, float(time))), 1), len(keys) - 1)
+    if after == 0:
+        return matrix[keys[0]]
+
+    low, high = times[after - 1], times[after]
+    part = min(max((float(time) - low) / (high - low), 0.0), 1.0)
+    return _between(matrix[keys[after - 1]], matrix[keys[after]], part)
 
 
 def get_bounds_fit_matrix(
@@ -65,13 +135,16 @@ class Transform:
         translation : list of float, optional
             Translation vector [dx, dy, dz].
         rotation : list of float, optional
-            Quaternion as [gamma, axis_x, axis_y, axis_z].
+            Angle in radians and axis as [gamma, axis_x, axis_y, axis_z]. Read back, the attribute
+            is the unit quaternion made of them, not the four numbers given.
         scaling : list of float, optional
             Scaling coefficients [sx, sy, sz].
         custom_matrix : np.ndarray, optional
-            4x4 custom transformation matrix.
+            4x4 custom transformation matrix, or a dict of them for a time series.
         parent : Transform, optional
             Parent transform for hierarchy.
+            Between the keys of a turning parent an object away from its pivot goes straight,
+            not round: give the parent more keys for an arc.
         """
         # Validate and assign parameters
         self.bounds = bounds
@@ -82,8 +155,6 @@ class Transform:
         assert scaling is None or len(scaling) == 3
         self.scaling = scaling
         self.parent = parent
-        if parent is not None:
-            parent._add_child(self)
         self.drawables: TypingList[weakref.ref] = []
         self.children: TypingList[weakref.ref] = []
         self.parent_matrix = (
@@ -103,7 +174,7 @@ class Transform:
         # parameter canonicalization and some validation via reshaping
         if value is None:
             # Forbid None for critical transform fields that should always have valid values
-            if key in ["parent_matrix", "custom_matrix", "model_matrix"]:
+            if key in _MATRICES:
                 raise ValueError(
                     f"Cannot set {key} to None. These fields must have valid matrix values."
                 )
@@ -133,10 +204,16 @@ class Transform:
         elif key == "scaling":
             # Ensure scaling is a 3-element vector
             value = np.array(value, dtype=np.float32).reshape(3)
-        elif key in ["parent_matrix", "custom_matrix", "model_matrix"]:
+        elif key in _MATRICES:
             # Ensure all matrices are 4x4
-            value = np.array(value, dtype=np.float32).reshape((4, 4))
+            value = _as_matrix(value)
+        if key == "parent":
+            self._change_parent(value)
         super().__setattr__(key, value)
+        if is_set and key == "parent":
+            super().__setattr__(
+                "parent_matrix", np.identity(4, dtype=np.float32) if value is None else value.model_matrix
+            )
         if is_set and key != "model_matrix":
             self._recompute_matrix()
             self._notify_dependants()
@@ -212,24 +289,49 @@ class Transform:
         else:
             scaling_matrix = np.identity(4)
 
-        self.model_matrix = reduce(
-            np.dot,
-            [
-                self.parent_matrix,
-                translation_matrix,
-                rotation_matrix,
-                scaling_matrix,
-                fit_matrix,
-                self.custom_matrix,
-            ],
+        local = reduce(np.dot, [translation_matrix, rotation_matrix, scaling_matrix, fit_matrix])
+
+        def matrix_at(time):
+            return reduce(
+                np.dot, [_matrix_at(self.parent_matrix, time), local, _matrix_at(self.custom_matrix, time)]
+            )
+
+        # keyed by time value: "1" of one series and 1.0 of the other are the same moment
+        keys = {
+            float(key): key
+            for matrix in (self.parent_matrix, self.custom_matrix) if isinstance(matrix, dict)
+            for key in matrix
+        }
+
+        self.model_matrix = (
+            {keys[time]: matrix_at(keys[time]) for time in sorted(keys)} if keys else matrix_at(None)
         )
+
+    def _change_parent(self, parent: Optional["Transform"]) -> None:
+        """Move from the children of the current parent to those of the new one."""
+        above = parent
+        while above is not None:
+            if above is self:
+                raise ValueError("A Transform cannot be its own ancestor")
+            above = above.parent
+
+        current = getattr(self, "parent", None)
+        if current is not None:
+            current.children[:] = [ref for ref in current.children if ref() is not self]
+        if parent is not None:
+            parent._add_child(self)
 
     def _add_child(self, transform: "Transform") -> None:
         self.children.append(weakref.ref(transform))
 
     def add_drawable(self, drawable: Any) -> None:
         """Register a Drawable to have its model_matrix overwritten after changes to the transform or its parent."""
-        self.drawables.append(weakref.ref(drawable))
+        if not any(ref() is drawable for ref in self.drawables):
+            self.drawables.append(weakref.ref(drawable))
+
+    def remove_drawable(self, drawable: Any) -> None:
+        """Stop overwriting the model_matrix of a Drawable, which keeps the one it has."""
+        self.drawables[:] = [ref for ref in self.drawables if ref() is not drawable]
 
     def parent_updated(self) -> None:
         """Read updated parent transform matrix and update own model_matrix.
@@ -290,8 +392,8 @@ def process_transform_arguments(drawable: Any, **kwargs: Any) -> Any:
             [gamme, rx, ry, rz] rotation vector (radians).
         scaling : array_like
             [sx, sy, sz] scaling coefficients.
-        model_matrix : ndarray
-            Matrix of numbers.
+        model_matrix : ndarray or dict
+            Matrix of numbers, or a dict of them for a time series.
             Must have four columns.
 
     Returns
@@ -303,8 +405,18 @@ def process_transform_arguments(drawable: Any, **kwargs: Any) -> Any:
     ------
     ValueError
         Provided transform argument is not a Transform object.
+    TypeError
+        An argument none of the above, a misspelled one for example.
     """
+    unknown = sorted(set(kwargs) - {"transform", "bounds", *_PLACEMENT})
+    if unknown:
+        raise TypeError("unexpected keyword argument(s): %s" % ", ".join(unknown))
+
     if "transform" in kwargs:
+        ignored = [name for name in ("bounds", *_PLACEMENT) if kwargs.get(name) is not None]
+        if ignored:
+            warnings.warn("transform is given, so these are ignored: %s" % ", ".join(ignored), stacklevel=3)
+
         transform = kwargs["transform"]
         if not isinstance(transform, Transform):
             raise ValueError("Provided transform argument is not a Transform object")
@@ -327,7 +439,6 @@ def process_transform_arguments(drawable: Any, **kwargs: Any) -> Any:
         }
         transform = Transform(**transform_kwargs)
 
-    transform.add_drawable(drawable)
     transform.parent_updated()
     drawable.transform = transform
 

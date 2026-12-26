@@ -88,7 +88,6 @@ def test_mip_mask():
         mask=mask_data,
         mask_opacities=[1.0, 1.0],
         color_range=[0, 700],
-        alpha_coef=200,
         samples=128,
         bounds=bounds,
     )

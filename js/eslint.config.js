@@ -58,8 +58,8 @@ module.exports = [
                 capIsNew: false,
                 capIsNewExceptions: ['Immutable.Map', 'Immutable.Set', 'Immutable.List'],
             }],
-            // airbnb's three options, plus eslint 8's caughtErrors: the five empty catches in
-            // Core.js and webglBackend.js are deliberate, and ecmaVersion 2018 has no `catch {}`
+            // airbnb's three options, plus eslint 8's caughtErrors: the empty catches in
+            // Core.js are deliberate, and ecmaVersion 2018 has no `catch {}`
             'no-unused-vars': ['error', {
                 vars: 'all',
                 args: 'after-used',

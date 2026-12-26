@@ -25,6 +25,26 @@ function chooseBackend(K3D) {
     return 'webgpu';
 }
 
+// three's own order, but objects at one distance go by their place in the plot: three takes the
+// Object3D id, which a rebuilt object gets anew
+function byPlace(a, b) {
+    return a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder;
+}
+
+function orderOf(item) {
+    let { object } = item;
+
+    while (object && object.k3dOrder === undefined) {
+        object = object.parent;
+    }
+
+    return object ? object.k3dOrder : 0;
+}
+
+function byOrder(a, b) {
+    return orderOf(a) - orderOf(b) || a.id - b.id;
+}
+
 /**
  * Renderer initializer for Three.js library
  * @this K3D.Core world
@@ -80,6 +100,9 @@ module.exports = function (K3D) {
     self.renderer.toneMapping = THREE.NoToneMapping;
     self.renderer.setClearColor(0, 0);
     self.renderer.autoClear = false;
+
+    self.renderer.setOpaqueSort((a, b) => byPlace(a, b) || a.z - b.z || byOrder(a, b));
+    self.renderer.setTransparentSort((a, b) => byPlace(a, b) || b.z - a.z || byOrder(a, b));
 
     self.renderer.onDeviceLost = function (info) {
         K3D.disable();
@@ -494,50 +517,109 @@ module.exports = function (K3D) {
 
         // an unforced request arriving while a render is in flight is dropped - the caller gets
         // the frame already on its way. A forced one queues behind it instead, never in parallel.
-        if (renderingPromise === null) {
-            // clear the queue only while this link is still its tail: clearing it from an older
-            // link lets the next unforced request start a second render beside the one in flight
-            const link = scheduledRender().then(() => {
+        // clear the queue only while this link is still its tail: clearing it from an older
+        // link lets the next unforced request start a second render beside the one in flight.
+        // A render that threw clears it too, or the plot would never draw again.
+        const queue = (rendered) => {
+            const release = () => {
                 if (renderingPromise === link) {
                     renderingPromise = null;
                 }
+            };
+            const link = rendered.then(release, (failure) => {
+                release();
+                throw failure;
             });
 
             renderingPromise = link;
+        };
+
+        if (renderingPromise === null) {
+            queue(scheduledRender());
 
             return renderingPromise;
         }
 
         if (force) {
-            const link = renderingPromise.then(scheduledRender).then(() => {
-                if (renderingPromise === link) {
-                    renderingPromise = null;
-                }
-            });
-
-            renderingPromise = link;
+            queue(renderingPromise.then(scheduledRender, scheduledRender));
         }
 
         return renderingPromise;
     };
 
+    // the four views of volumeSides, laid out as on screen, each drawn into a target of its own
+    function renderQuadrants(width, height, chunksOf, aaLevel, renderMethod) {
+        const image = new Uint8ClampedArray(width * height * 4);
+        const camera = self.camera.clone(false);
+        const left = Math.floor(width / 2);
+        const top = Math.floor(height / 2);
+        const quadrants = [
+            [0, 0, left, top],
+            [0, top, left, height - top],
+            [left, 0, width - left, top],
+            [left, top, width - left, height - top],
+        ];
+
+        return quadrants.reduce((previous, [x, y, w, h], viewport) => previous.then(() => {
+            const rt = new THREE.RenderTarget(w, h, { type: THREE.FloatType });
+            const renderView = (scene, shot, target) => {
+                const { view } = shot;
+
+                self.controls.beforeRender(viewport);
+                shot.copy(self.controls.object, false);
+                shot.setViewOffset(
+                    view.fullWidth,
+                    view.fullHeight,
+                    view.offsetX,
+                    view.offsetY,
+                    view.width,
+                    view.height,
+                );
+                renderMethod(scene, shot, target);
+                self.controls.afterRender(viewport);
+            };
+
+            return getSSAAChunkedRender(
+                self.renderer,
+                self.scene,
+                camera,
+                rt,
+                w,
+                h,
+                chunksOf(h),
+                aaLevel,
+                renderView,
+            ).then((part) => {
+                rt.dispose();
+
+                for (let row = 0; row < h; row++) {
+                    image.set(part.subarray(row * w * 4, (row + 1) * w * 4), ((y + row) * width + x) * 4);
+                }
+            });
+        }), Promise.resolve()).then(() => image);
+    }
+
     function renderOffScreen(width, height) {
-        const chunkHeights = [];
         const chunkCount = Math.max(Math.min(128, K3D.parameters.renderingSteps), 1);
         const aaLevel = Math.max(Math.min(5, K3D.parameters.antialias), 0);
-        const currentRenderMethod = K3D.parameters.depthPeels > 0 ? depthPeel.render : directRender;
-
-        const s = height / chunkCount;
+        const renderMethod = K3D.parameters.depthPeels > 0 ? depthPeel.render : directRender;
 
         self.renderer.getSize(cssSize);
 
         const scale = Math.max(width / cssSize.x, height / cssSize.y);
+        // for the call only: a frame of the screen may come between two chunks
+        const currentRenderMethod = (scene, camera, target) => {
+            self.pixelScale = scale;
+            renderMethod(scene, camera, target);
+            self.pixelScale = null;
+        };
 
-        for (let i = 0; i < chunkCount; i++) {
-            const o1 = Math.round(i * s);
-            const o2 = Math.min(Math.round((i + 1) * s), height);
-            chunkHeights.push([o1, o2 - o1]);
-        }
+        const chunksOf = (total) => Array.from({ length: chunkCount }, (unused, i) => {
+            const o1 = Math.round((i * total) / chunkCount);
+            const o2 = Math.min(Math.round(((i + 1) * total) / chunkCount), total);
+
+            return [o1, o2 - o1];
+        });
 
         // Full height even when chunked: the chunks are selected by scissor, so they share one
         // target and one projection.
@@ -568,10 +650,13 @@ module.exports = function (K3D) {
             // rows run top-down: the compass sits in the bottom-right corner
             const top = height - rtAxesHelper.height;
 
-            for (let y = 0; y < rtAxesHelper.height; y++) {
+            // what a picture smaller than the compass has no room for
+            const cut = Math.max(rtAxesHelper.width - width, 0);
+
+            for (let y = Math.max(-top, 0); y < rtAxesHelper.height; y++) {
                 axesHelper.set(
-                    result.subarray(y * rtAxesHelper.width * 4, (y + 1) * rtAxesHelper.width * 4),
-                    ((top + y) * width + width - rtAxesHelper.width) * 4,
+                    result.subarray((y * rtAxesHelper.width + cut) * 4, (y + 1) * rtAxesHelper.width * 4),
+                    ((top + y + 1) * width - rtAxesHelper.width + cut) * 4,
                 );
             }
 
@@ -589,19 +674,25 @@ module.exports = function (K3D) {
             ).then((grid) => {
                 applyClippingPlanes();
 
+                self.pixelScale = scale;
                 ao.compute(width, height);
+                self.pixelScale = null;
 
-                return getSSAAChunkedRender(
-                    self.renderer,
-                    self.scene,
-                    self.camera,
-                    rt,
-                    width,
-                    height,
-                    chunkHeights,
-                    aaLevel,
-                    currentRenderMethod,
-                ).then((scene) => {
+                const shot = K3D.parameters.cameraMode === cameraModes.volumeSides
+                    ? renderQuadrants(width, height, chunksOf, aaLevel, currentRenderMethod)
+                    : getSSAAChunkedRender(
+                        self.renderer,
+                        self.scene,
+                        self.camera,
+                        rt,
+                        width,
+                        height,
+                        chunksOf(height),
+                        aaLevel,
+                        currentRenderMethod,
+                    );
+
+                return shot.then((scene) => {
                     rt.dispose();
                     rtAxesHelper.dispose();
                     return [grid, scene, axesHelper];
@@ -610,10 +701,16 @@ module.exports = function (K3D) {
         });
     }
 
+    // a frame drawn in steps holds the camera and the visibility of its view between them
+    function frameFinished() {
+        return renderingPromise === null
+            ? Promise.resolve() : renderingPromise.then(frameFinished, frameFinished);
+    }
+
     this.renderOffScreen = function (width, height) {
         return self.ready.then(() => (K3D.parameters.renderer === 'cinematic'
             ? cinematicPresenter.offScreen(width, height)
-            : renderOffScreen(width, height)));
+            : frameFinished().then(() => renderOffScreen(width, height))));
     };
 
     this.disposeGPU = function () {

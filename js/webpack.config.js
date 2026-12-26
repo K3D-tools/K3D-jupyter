@@ -2,6 +2,7 @@ const CopyPlugin = require('copy-webpack-plugin');
 const path = require('path');
 const fs = require('fs');
 const version = require('./package.json').version;
+const RequiredModulesPlugin = require('./tools/required_modules_plugin');
 
 // grunt serve/watch: source maps referenced and copied to dist/; never in a published build
 const dev = Boolean(process.env.K3D_DEV);
@@ -14,7 +15,7 @@ const rules = [
         type: 'asset/inline',
     },
     {
-        test: /\.(glsl|txt)$/,
+        test: /\.txt$/,
         type: 'asset/source',
     },
     {
@@ -63,6 +64,14 @@ const rules = [
     },
 ];
 
+// the dependency files the rules above patch by path: a rename upstream fails the build
+const patched = () => new RequiredModulesPlugin([
+    /node_modules[\\/]three-mesh-bvh[\\/]src[\\/]workers[\\/]GenerateMeshBVHWorker\.js$/,
+    /node_modules[\\/]three-gpu-pathtracer[\\/]src[\\/]webgpu[\\/]nodes[\\/]utils\.wgsl\.js$/,
+    /node_modules[\\/]three-gpu-pathtracer[\\/]src[\\/]webgpu[\\/]nodes[\\/]material\.wgsl\.js$/,
+    /node_modules[\\/]three-gpu-pathtracer[\\/]src[\\/]webgpu[\\/]compute[\\/]PathTracerMegaKernel\.js$/,
+]);
+
 const mode = 'production';
 
 // lil-gui 0.21 added an exports field whose `require` condition serves the UMD build, and its
@@ -110,6 +119,7 @@ module.exports = [
         module: {
             rules,
         },
+        plugins: [patched()],
     },
     { // standalone bundle - snapshots (full/online/inline), headless, docs
         entry: './src/standalone.js',
@@ -132,6 +142,7 @@ module.exports = [
             rules,
         },
         plugins: [
+            patched(),
             new CopyPlugin({
                 patterns: [
                     { from: './src/core/lib/headless.html' },

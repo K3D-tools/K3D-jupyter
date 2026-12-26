@@ -349,3 +349,24 @@ def pytest_unconfigure(config):
     """
     called before test process is exited.
     """
+
+
+@pytest.fixture(scope="module")
+def browser(bundle, request):
+    if request.config.getoption("--no-browser"):
+        pytest.skip("needs a browser")
+
+    from .widget_bridge import Bridge
+
+    bridge = Bridge()
+    yield bridge
+    bridge.close()
+
+
+@pytest.fixture
+def bridge(browser):
+    """Live widgets in a page; every view a test opened is closed after it."""
+    browser.sent.clear()
+    browser.errors()
+    yield browser
+    browser.hide(*browser.js("return Object.keys(views)"))

@@ -9,11 +9,15 @@ const {
     Fn, If, Loop, Break, Continue, vec2, vec3, vec4, float, int, uniform, uniformArray, texture,
     texture3D, select, max, min, dot, cross, normalize, length, clamp, mix, pow, floor, ceil, mod,
     screenUV, screenCoordinate, screenSize, positionWorld, cameraPosition, modelViewMatrix,
-    cameraProjectionMatrix, varying,
+    cameraProjectionMatrix, cameraViewMatrix, varying,
 } = TSL;
 
 const RECIPROCAL_PI = 0.3183098861837907;
 const MAX_CLIP_PLANES = 8;
+// the most samples a ray through a chunked volume is cut into
+const MAX_CHUNKED_SAMPLES = 8192;
+// under any data: a hole of a chunked volume, and what filtering makes of its rim
+const NO_DATA = -1e30;
 const LUMA = [0.2126, 0.7152, 0.0722];
 
 function dataTexture(value) {
@@ -157,7 +161,7 @@ function createClipPlanes(K3D, object) {
         }
     };
 
-    return { isClipped, refresh };
+    return { isClipped, refresh, count: countNode };
 }
 
 /**
@@ -181,6 +185,8 @@ function createVolumeUniforms(values) {
         roughness: uniform(values.roughness),
         metalness: uniform(values.metalness),
         volume: texture3D(values.volumeTexture),
+        // a chunked volume is sampled through its field; a dense one straight off the texture above
+        field: values.field || null,
         colormap: texture(values.colormap),
         jitter: texture(values.jitterTexture),
         mask: texture3D(values.mask || emptyMask),
@@ -246,8 +252,13 @@ function uniformsContract(u, extra) {
     return Object.assign(contract, extra || {});
 }
 
+// by its bits: shader compilers may assume there is no NaN and fold value != value away
+function isNaNValue(value) {
+    return TSL.floatBitsToUint(value).bitAnd(TSL.uint(0x7fffffff)).greaterThan(TSL.uint(0x7f800000));
+}
+
 function sampleScalar(u, pos, rgb) {
-    const s = u.volume.sample(pos).level(0);
+    const s = u.field ? u.field.sample(pos) : u.volume.sample(pos).level(0);
 
     return rgb ? dot(s.rgb, vec3(...LUMA)) : s.x;
 }
@@ -257,19 +268,30 @@ function maskOpacityAt(u, pos) {
     return u.maskOpacities.element(int(u.mask.sample(pos).level(0).r.mul(255.0).add(0.5)));
 }
 
+// a masked value fades towards zero, or towards the bottom of a window that reaches below it
+function fadeScalar(u, value, opacity, opts) {
+    const bottom = opts.rgb ? float(0.0) : min(0.0, min(u.low, u.high));
+
+    return mix(bottom, value, opacity);
+}
+
 function maskedScalar(u, pos, opts) {
     const v = sampleScalar(u, pos, opts.rgb);
 
-    return opts.mask ? v.mul(maskOpacityAt(u, pos)) : v;
+    return opts.mask ? fadeScalar(u, v, maskOpacityAt(u, pos), opts) : v;
 }
 
-// minus the gradient; zero on a saturated plateau, where normalize(0) would be NaN
+// minus the gradient; zero on a saturated plateau, where normalize(0) would be NaN. A maximum
+// falls off both ways: there only the difference across it (opts.central) favours no side
 function volumeNormal(u, px, pos, opts) {
-    const step = u.gradientStep;
+    // a fraction of the mean edge, so the same length in the world along every axis
+    const step = dot(TSL.abs(u.scale), vec3(1.0 / 3.0)).mul(u.gradientStep).div(u.scale).toVar();
+    const slope = (o) => (opts.central ? maskedScalar(u, pos.sub(o), opts) : px)
+        .sub(maskedScalar(u, pos.add(o), opts));
     const gradient = vec3(
-        px.sub(maskedScalar(u, pos.add(vec3(step, 0.0, 0.0)), opts)),
-        px.sub(maskedScalar(u, pos.add(vec3(0.0, step, 0.0)), opts)),
-        px.sub(maskedScalar(u, pos.add(vec3(0.0, 0.0, step)), opts)),
+        slope(vec3(step.x, 0.0, 0.0)),
+        slope(vec3(0.0, step.y, 0.0)),
+        slope(vec3(0.0, 0.0, step.z)),
     ).toVar();
     const normal = vec3(0.0).toVar();
 
@@ -324,22 +346,124 @@ function rayOf(u) {
     return { origin, direction, ...intersectBox(origin, direction, aabbMin, aabbMax) };
 }
 
+// samples along a ray as `samples` asks for them
+function askedSampleCount(u, span) {
+    return min(int(length(span).mul(u.samples)), int(u.samples.mul(1.8)));
+}
+
+// samples along a ray: what `samples` asks for, and for a chunked volume no fewer than one a voxel
+function sampleCountOf(u, span) {
+    if (!u.field) {
+        return askedSampleCount(u, span);
+    }
+
+    const asked = length(span).mul(u.samples);
+
+    return min(int(max(asked, length(span.mul(u.field.nodes.size)))), int(MAX_CHUNKED_SAMPLES));
+}
+
+/**
+ * Runs body at samples first + delta * i, i < count, of a chunked volume, cell of the chunk grid
+ * by cell: the samples of a cell without a chunk are left out when skipEmpty() holds, and
+ * emptyCell (if given) runs once for it instead. body gets stop(), which ends the whole walk.
+ */
+function marchChunks(field, ray, body, emptyCell) {
+    const { cellSize, grid } = field.nodes;
+    const {
+        textcoord, first, delta, count, skipEmpty,
+    } = ray;
+    const done = TSL.bool(false).toVar();
+    const k = int(0).toVar();
+    const cell = clamp(floor(first.div(cellSize)), vec3(0.0), grid.sub(1.0)).toVar();
+    const still = TSL.abs(delta).lessThan(vec3(1e-12));
+    const up = TSL.step(vec3(0.0), delta).toVar();
+    const way = up.mul(2.0).sub(1.0).toVar();
+    // the sample index at which the ray leaves the cell along each axis, and a cell's worth of it
+    const kNext = select(still, vec3(1e20), cell.add(up).mul(cellSize).sub(first).div(delta)).toVar();
+    const kDelta = select(still, vec3(1e20), cellSize.div(TSL.abs(delta))).toVar();
+
+    Loop({
+        start: 0, end: field.maxCells, type: 'int', condition: '<', name: 'cellStep',
+    }, () => {
+        const kExit = min(kNext.x, min(kNext.y, kNext.z)).toVar();
+        const kEnd = int(clamp(ceil(kExit), 0.0, float(count))).toVar();
+
+        If(kEnd.greaterThan(k), () => {
+            If(field.occupied(cell).greaterThan(0.5).or(skipEmpty().not()), () => {
+                Loop({
+                    start: k, end: kEnd, type: 'int', condition: '<', name: 'sampleIndex',
+                }, ({ sampleIndex }) => {
+                    textcoord.assign(first.add(delta.mul(float(sampleIndex))));
+
+                    body(() => {
+                        done.assign(true);
+                        Break();
+                    });
+                });
+            }).Else(() => {
+                if (emptyCell) {
+                    textcoord.assign(first.add(delta.mul(float(k))));
+                    emptyCell();
+                }
+            });
+
+            k.assign(kEnd);
+        });
+
+        If(done.or(k.greaterThanEqual(count)), () => {
+            Break();
+        });
+
+        If(kNext.x.lessThanEqual(kNext.y).and(kNext.x.lessThanEqual(kNext.z)), () => {
+            cell.x.addAssign(way.x);
+            kNext.x.addAssign(kDelta.x);
+        }).ElseIf(kNext.y.lessThanEqual(kNext.z), () => {
+            cell.y.addAssign(way.y);
+            kNext.y.addAssign(kDelta.y);
+        }).Else(() => {
+            cell.z.addAssign(way.z);
+            kNext.z.addAssign(kDelta.z);
+        });
+
+        If(min(cell.x, min(cell.y, cell.z)).lessThan(0.0)
+            .or(cell.x.greaterThanEqual(grid.x))
+            .or(cell.y.greaterThanEqual(grid.y))
+            .or(cell.z.greaterThanEqual(grid.z)), () => {
+            Break();
+        });
+    });
+}
+
 // WebGL's gl_FragCoord: bottom-up
 function fragCoordGL() {
     return vec2(screenCoordinate.x, screenSize.y.sub(screenCoordinate.y));
 }
 
-// the kit's directional lights (view space) and the environment's, as both marchers sum them
+// a direction of the marching space in the spaces lights are given in: the environment's in the
+// world, the kit's and the plot's own in view space
+function lightSpaces(u, direction) {
+    const unrotate = vec4(u.rotation.xyz.negate(), u.rotation.w);
+    const world = rotateVertexPosition(direction, vec3(0.0), unrotate).toVar();
+
+    return { world, view: cameraViewMatrix.mul(vec4(world, 0.0)).xyz.toVar() };
+}
+
+// eachLight(direction, colour, normal, viewDir): the three vectors are in the space of that light;
 // unrolled: statements after a TSL Loop with a uniform bound were lost from the shader
-function sumLights(lights, normal, eachDir, envLight) {
+function sumLights(lights, normal, viewDir, eachLight) {
     for (let i = 0; i < MAX_DIR_LIGHTS; i++) {
         If(lights.dirCount.greaterThan(i), () => {
-            eachDir(lights.dirDirections.element(i), lights.dirColors.element(i).mul(RECIPROCAL_PI));
+            eachLight(
+                lights.dirDirections.element(i),
+                lights.dirColors.element(i).mul(RECIPROCAL_PI),
+                normal.view,
+                viewDir.view,
+            );
         });
     }
 
     If(lights.envOn.equal(int(1)), () => {
-        envLight(lights.envLightDir, lights.envLightColor.mul(RECIPROCAL_PI));
+        eachLight(lights.envLightDir, lights.envLightColor.mul(RECIPROCAL_PI), normal.world, viewDir.world);
     });
 }
 
@@ -366,7 +490,7 @@ function createVolumeMarch(K3D, u, clip, opts) {
             .add(0.5)
             .sub(gridStart)
             .toVar();
-        const totalCount = max(min(int(length(gridSpan).mul(u.samples)), int(u.samples.mul(1.8))), int(1)).toVar();
+        const totalCount = max(sampleCountOf(u, gridSpan), int(1)).toVar();
         const delta = gridSpan.div(float(totalCount)).toVar();
         const tStep = ray.tmax.sub(tBox).div(float(totalCount)).toVar();
         // no jitter in the AO pass: a per-pixel noisy shell depth reads as micro-cliffs to GTAO
@@ -398,26 +522,28 @@ function createVolumeMarch(K3D, u, clip, opts) {
         const sampleCount = max(kMax.sub(kMin).add(1), int(0)).toVar();
         const textcoord = gridStart.add(delta.mul(float(kMin).sub(jitterOffset))).sub(delta).toVar();
         const step = length(delta).toVar();
+        // the highlight is weighed per sample: a chunked march keeps the weight `samples` gives
+        const lightStep = u.field
+            ? length(gridSpan).div(float(max(askedSampleCount(u, gridSpan), int(1)))).toVar()
+            : step;
         const prevAlpha = float(0.0).toVar();
         const found = TSL.bool(false).toVar();
         const shadow = float(0.0).toVar();
+        const viewDir = aoPass ? null : lightSpaces(u, ray.direction.negate());
         const sliceCount = opts.shadow ? u.lightMapRenderTargetSize.div(u.lightMapSize.xy) : null;
 
-        Loop({
-            start: 0, end: sampleCount, type: 'int', condition: '<',
-        }, () => {
-            textcoord.addAssign(delta);
-
+        // one sample; stop() ends the march
+        const sampleAt = (stop) => {
             If(clip.isClipped(textcoord.sub(0.5)), () => {
                 Continue();
             });
 
-            const sampled = u.volume.sample(textcoord).level(0).toVar();
+            const sampled = (u.field ? u.field.sample(textcoord) : u.volume.sample(textcoord).level(0)).toVar();
             const px = (opts.rgb ? dot(sampled.rgb, vec3(...LUMA)) : sampled.x).toVar();
             // an RGB volume has no window: the ramp spans luminance 0..1
             const scaledPx = (opts.rgb ? px : scaleToRange(px, u.low, u.high)).toVar();
 
-            If(scaledPx.greaterThan(0.0), () => {
+            If(scaledPx.greaterThan(0.0).and(px.greaterThan(NO_DATA)), () => {
                 const maskOpacity = (opts.mask ? maskOpacityAt(u, textcoord) : float(1.0)).toVar();
 
                 If(maskOpacity.greaterThan(0.0), () => {
@@ -452,8 +578,9 @@ function createVolumeMarch(K3D, u, clip, opts) {
 
                     if (!aoPass) {
                         If(pxColor.a.greaterThan(0.0), () => {
-                            const normal = volumeNormal(u, px.mul(maskOpacity), textcoord, opts).toVar();
-                            const irradiance = lights.ambient.add(envIrradianceAt(lights, normal));
+                            const shaded = opts.mask ? fadeScalar(u, px, maskOpacity, opts) : px;
+                            const normal = lightSpaces(u, volumeNormal(u, shaded, textcoord, opts));
+                            const irradiance = lights.ambient.add(envIrradianceAt(lights, normal.world));
                             const added = irradiance.mul(RECIPROCAL_PI).toVar();
                             const specular = vec3(0.0).toVar();
                             // vars, not expressions: TSL builds a shared expression once, inside
@@ -461,21 +588,18 @@ function createVolumeMarch(K3D, u, clip, opts) {
                             const f0 = mix(vec3(0.04), baseColor, u.metalness).toVar();
                             const rough = max(u.roughness, 0.0525).toVar();
                             const lit = float(1.0).sub(shadow).toVar();
-                            const specularWeight = scaledPx.mul(0.01).div(step).mul(pxColor.a).mul(lit)
+                            const specularWeight = scaledPx.mul(0.01).div(lightStep).mul(pxColor.a).mul(lit)
                                 .toVar();
-                            const viewDir = ray.direction.negate().toVar();
 
-                            const addLight = (dir, color) => {
-                                const intensity = clamp(dot(dir, normal), 0.0, 1.0).toVar();
+                            sumLights(lights, normal, viewDir, (dir, color, n, v) => {
+                                const intensity = clamp(dot(dir, n), 0.0, 1.0).toVar();
 
                                 added.addAssign(color.mul(intensity.mul(0.8).add(0.2)).mul(lit));
-                                const ggx = brdfGGX(dir, viewDir, normal, f0, 1.0, rough);
+                                const ggx = brdfGGX(dir, v, n, f0, 1.0, rough);
 
                                 specular.addAssign(color.mul(intensity).mul(ggx)
                                     .mul(specularWeight));
-                            };
-
-                            sumLights(lights, normal, addLight, addLight);
+                            });
 
                             // no (1 - metalness) on the body: metalness tints and strengthens
                             // the highlights instead of going black
@@ -494,7 +618,7 @@ function createVolumeMarch(K3D, u, clip, opts) {
 
                             outDepth.assign(modelViewMatrix.mul(vec4(shellPos.sub(0.5), 1.0)).z);
                             found.assign(true);
-                            Break();
+                            stop();
                         });
 
                         prevAlpha.assign(value.a);
@@ -502,11 +626,31 @@ function createVolumeMarch(K3D, u, clip, opts) {
 
                     If(value.a.greaterThanEqual(0.99), () => {
                         value.a.assign(1.0);
-                        Break();
+                        stop();
                     });
                 });
             });
-        });
+        };
+
+        if (u.field) {
+            const fillUnseen = scaleToRange(u.field.nodes.empty, u.low, u.high).lessThanEqual(0.0).toVar();
+
+            // cells without a chunk hold the fill value: skipped unless the window shows it
+            marchChunks(u.field, {
+                textcoord,
+                first: textcoord.add(delta).toVar(),
+                delta,
+                count: sampleCount,
+                skipEmpty: () => fillUnseen,
+            }, sampleAt);
+        } else {
+            Loop({
+                start: 0, end: sampleCount, type: 'int', condition: '<',
+            }, () => {
+                textcoord.addAssign(delta);
+                sampleAt(() => Break());
+            });
+        }
 
         return aoPass ? vec2(TSL.select(found, 1.0, 0.0), outDepth) : value;
     });
@@ -546,7 +690,7 @@ function createMIPMarch(K3D, u, clip, opts) {
         const span = ray.tmax.sub(max(0.0, ray.tmin));
         const textcoordStart = textcoordEnd.sub(span.mul(ray.direction).div(u.scale)).toVar();
         const delta = textcoordEnd.sub(textcoordStart).toVar();
-        const sampleCount = min(int(length(delta).mul(u.samples)), int(u.samples.mul(1.8))).toVar();
+        const sampleCount = sampleCountOf(u, delta).toVar();
 
         delta.divAssign(float(sampleCount));
 
@@ -587,31 +731,61 @@ function createMIPMarch(K3D, u, clip, opts) {
 
         const textcoord = textcoordStart.sub(delta).toVar();
         const maxTextcoord = vec3(textcoord).toVar();
+        // the value past which nothing changes, whichever way round the range is given
+        const top = max(u.low, u.high).toVar();
 
-        Loop({
-            start: 0, end: sampleCount, type: 'int', condition: '<',
-        }, () => {
-            textcoord.addAssign(delta);
-
+        // one sample; stop() ends the march
+        const sampleAt = (stop) => {
             If(clip.isClipped(textcoord.sub(0.5)), () => {
                 Continue();
             });
 
-            const newPx = maskedScalar(u, textcoord, opts).toVar();
+            const maskOpacity = (opts.mask ? maskOpacityAt(u, textcoord) : float(1.0)).toVar();
+            const sampled = sampleScalar(u, textcoord, opts.rgb);
+            const newPx = (opts.mask ? fadeScalar(u, sampled, maskOpacity, opts) : sampled).toVar();
 
-            If(newPx.greaterThan(px), () => {
+            If(maskOpacity.greaterThan(0.0).and(newPx.greaterThan(px)), () => {
                 px.assign(newPx);
                 maxTextcoord.assign(textcoord);
             });
 
-            If(px.greaterThanEqual(u.high), () => {
-                Break();
+            If(px.greaterThanEqual(top), () => {
+                stop();
             });
-        });
+        };
+
+        if (u.field) {
+            const { empty } = u.field.nodes;
+            // a cell without a chunk holds the fill value throughout: one candidate for the maximum,
+            // unless a plane or a mask cuts the cell and the value can still win
+            const uncut = opts.mask ? TSL.bool(false).toVar() : clip.count.equal(int(0)).toVar();
+            const best = (opts.mask ? max(empty, fadeScalar(u, empty, 0.0, opts)) : empty).toVar();
+
+            marchChunks(u.field, {
+                textcoord,
+                first: textcoord.add(delta).toVar(),
+                delta,
+                count: sampleCount,
+                skipEmpty: () => uncut.or(best.lessThanEqual(px)),
+            }, sampleAt, () => {
+                If(empty.greaterThan(px).and(uncut), () => {
+                    px.assign(empty);
+                    maxTextcoord.assign(textcoord);
+                });
+            });
+        } else {
+            Loop({
+                start: 0, end: sampleCount, type: 'int', condition: '<',
+            }, () => {
+                textcoord.addAssign(delta);
+                sampleAt(() => Break());
+            });
+        }
 
         const scaledPx = (opts.rgb ? px : scaleToRange(px, u.low, u.high)).toVar();
 
-        If(scaledPx.greaterThan(0.0), () => {
+        // no sample at all leaves the start value, which a reversed range would map above 0
+        If(scaledPx.greaterThan(0.0).and(px.greaterThan(NO_DATA)), () => {
             scaledPx.assign(min(scaledPx, 0.99));
 
             const ramp = u.colormap.sample(vec2(scaledPx, 0.5)).level(0);
@@ -630,22 +804,20 @@ function createMIPMarch(K3D, u, clip, opts) {
             return vec2(TSL.select(found, 1.0, 0.0), outDepth);
         }
 
-        const normal = volumeNormal(u, px, maxTextcoord, opts).toVar();
-        const irradiance = lights.ambient.add(envIrradianceAt(lights, normal));
+        const normal = lightSpaces(u, volumeNormal(u, px, maxTextcoord, { ...opts, central: true }));
+        const irradiance = lights.ambient.add(envIrradianceAt(lights, normal.world));
         const added = irradiance.mul(RECIPROCAL_PI).toVar();
         const specular = vec3(0.0).toVar();
         const f0 = mix(vec3(0.04), pxColor.rgb, u.metalness).toVar();
         const rough = max(u.roughness, 0.0525).toVar();
-        const viewDir = ray.direction.negate().toVar();
+        const viewDir = lightSpaces(u, ray.direction.negate());
 
-        const addLight = (dir, color) => {
-            const intensity = clamp(dot(dir, normal), 0.0, 1.0).toVar();
+        sumLights(lights, normal, viewDir, (dir, color, n, v) => {
+            const intensity = clamp(dot(dir, n), 0.0, 1.0).toVar();
 
             added.addAssign(color.mul(intensity.mul(0.95).add(0.05)));
-            specular.addAssign(color.mul(intensity).mul(brdfGGX(dir, viewDir, normal, f0, 1.0, rough)).mul(pxColor.a));
-        };
-
-        sumLights(lights, normal, addLight, addLight);
+            specular.addAssign(color.mul(intensity).mul(brdfGGX(dir, v, n, f0, 1.0, rough)).mul(pxColor.a));
+        });
 
         return vec4(pxColor.rgb.mul(added).add(specular), pxColor.a);
     });
@@ -767,10 +939,10 @@ function createLightMapMaterial(u, clip, opts) {
                 Continue();
             });
 
-            const px = sampleScalar(u, textcoord, opts.rgb);
+            const px = sampleScalar(u, textcoord, opts.rgb).toVar();
             const scaledPx = (opts.rgb ? px : scaleToRange(px, u.low, u.high)).toVar();
 
-            If(scaledPx.greaterThan(0.0), () => {
+            If(scaledPx.greaterThan(0.0).and(px.greaterThan(NO_DATA)), () => {
                 scaledPx.assign(min(scaledPx, 0.99));
 
                 const alpha = u.colormap.sample(vec2(scaledPx, 0.5)).level(0).a;
@@ -812,4 +984,5 @@ module.exports = {
     createLightMapMaterial,
     marchMaterial,
     aoShellFragment,
+    isNaNValue,
 };

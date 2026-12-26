@@ -69,8 +69,7 @@ Reading one is a question for the file, not for k3d. SimpleITK returns RGB24 str
 ``[z, y, x, 3]`` ``uint8``, the order a volume is indexed in; nibabel hands the same file over as
 a structured dtype, one ``uint8`` field per channel, which needs a ``view`` before it is an
 ordinary array. A film needs neither: ``(frames, height, width, 3)`` is already the shape, with
-time where depth usually goes. ``examples/volume_rgb.ipynb`` loads this head and ends with ten
-seconds of video as a space-time block.
+time where depth usually goes.
 
 .. note::
    The head on this page is ``visiblehuman.nii.gz`` from `niivue-images

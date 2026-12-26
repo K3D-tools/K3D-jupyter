@@ -124,8 +124,7 @@ function CreateK3DAndLoadBinarySnapshot(data, targetDOMNode) {
                     ({ ...data.plot, standaloneGUI: true }),
                 );
             } catch (e) {
-                // Log and reject on error
-                console.log(e);
+                console.error(e);
                 return reject(e);
             }
             // Set the snapshot and camera, then resolve
@@ -133,6 +132,7 @@ function CreateK3DAndLoadBinarySnapshot(data, targetDOMNode) {
                 setTimeout(() => {
                     if (data.plot.camera.length > 0) {
                         K3DInstance.setCamera(data.plot.camera);
+                        K3DInstance.applyCameraAnimation();
                     }
 
                     // unconditionally: a snapshot without a camera still has to be drawn, and in

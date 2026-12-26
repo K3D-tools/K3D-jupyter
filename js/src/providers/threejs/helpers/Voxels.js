@@ -5,20 +5,27 @@ const yieldingLoop = require('../../../core/lib/helpers/yieldingLoop');
 const voxelMeshGenerator = require('../../../core/lib/helpers/voxelMeshGenerator');
 const interactionsVoxels = require('../interactions/Voxels');
 const buffer = require('../../../core/lib/helpers/buffer');
+const Fn = require('./Fn');
 
 // voxels along an edge whose chunks share one outline mesh: the span of one regular chunk
 const OUTLINE_CELL = 96;
+// of the faces' opacity
+const OUTLINE_OPACITY = 0.75;
+
+// a tenth of a voxel, in the world: the ribbon's width does not go through the model matrix
+function outlineWidth(config, voxelSize) {
+    return Fn.modelMatrix(config.model_matrix).getMaxScaleOnAxis()
+        / (Math.max(voxelSize.width, voxelSize.height, voxelSize.length) * 10);
+}
 
 function createOutlineMaterial(K3D, config, voxelSize) {
-    const lineWidth = new THREE.Matrix4().fromArray(config.model_matrix.data).getMaxScaleOnAxis()
-        / (Math.max(voxelSize.width, voxelSize.height, voxelSize.length) * 10);
     const material = new MeshLine.MeshLineMaterial({
         color: new THREE.Color(config.outlines_color),
-        opacity: 0.75 * config.opacity,
+        opacity: OUTLINE_OPACITY * config.opacity,
         sizeAttenuation: true,
         depthWrite: false,
         transparent: true,
-        lineWidth,
+        lineWidth: outlineWidth(config, voxelSize),
         resolution: new THREE.Vector2(K3D.getWorld().width, K3D.getWorld().height),
         side: THREE.DoubleSide,
     }, K3D);
@@ -140,6 +147,11 @@ function createOutlineBatches(K3D, config, object) {
     };
 }
 
+function setBlending(material, opacity) {
+    material.depthWrite = opacity === 1.0;
+    material.transparent = opacity !== 1.0;
+}
+
 function getVoxelChunkObject(K3D, config, voxelSize, mergedOutlines, chunkStructure) {
     const geometry = new THREE.BufferGeometry();
     const voxelsChunkObject = new THREE.Object3D();
@@ -182,8 +194,7 @@ function getVoxelChunkObject(K3D, config, voxelSize, mergedOutlines, chunkStruct
     });
 
     if (K3D.parameters.depthPeels === 0) {
-        material.depthWrite = config.opacity === 1.0;
-        material.transparent = config.opacity !== 1.0;
+        setBlending(material, config.opacity);
     } else {
         material.blending = THREE.NoBlending;
         K3D.peelMaterial(material);
@@ -262,6 +273,10 @@ module.exports = {
             let colorMap;
             const object = new THREE.Group();
             let voxelChunkObject;
+
+            // the chunks added or remeshed later read it too: update() keeps it current
+            object.voxelConfig = config;
+
             const rollOverMesh = new THREE.Mesh(
                 new THREE.BoxGeometry(1.2 / size[0], 1.2 / size[1], 1.2 / size[2])
                     .translate(0.5 / size[0], 0.5 / size[1], 0.5 / size[2]),
@@ -278,10 +293,10 @@ module.exports = {
             config.outlines = typeof (config.outlines) !== 'undefined' ? config.outlines : true;
             config.outlines_color = typeof (config.outlines_color) !== 'undefined' ? config.outlines_color : 0;
 
-            const modelMatrix = new THREE.Matrix4().fromArray(config.model_matrix.data);
             colorMap = config.color_map.data || [16711680, 65280, 255, 16776960, 16711935, 65535];
             colorMap = colorsToFloat32Array(colorMap);
 
+            object.rollOverMaterial = rollOverMesh.material;
             object.holdRemeshing = config._hold_remeshing || false;
             object.voxelSize = { width: size[0], height: size[1], length: size[2] };
 
@@ -324,6 +339,7 @@ module.exports = {
                 object.outlineBatches = createOutlineBatches(K3D, config, object);
             }
             object.voxelsChunks = voxelsChunks;
+            object.paint = interactionsVoxels.paint.bind(null, object);
             object.addChunk = function (chunk) {
                 const generate = voxelMeshGenerator.initializeGreedyVoxelMesh(
                     chunk,
@@ -387,10 +403,7 @@ module.exports = {
             }, () => {
                 object.position.set(-0.5, -0.5, -0.5);
                 object.initialPosition = object.position.clone();
-                object.updateMatrix();
-
-                modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-                object.applyMatrix4(modelMatrix);
+                Fn.applyModelMatrix(object, config.model_matrix);
 
                 rollOverMesh.visible = false;
                 rollOverMesh.geometry.computeBoundingSphere();
@@ -409,7 +422,7 @@ module.exports = {
                     outlinesListenerId = K3D.on(K3D.events.BEFORE_RENDER, object.outlineBatches.flush);
                 }
 
-                resizelistenerId = K3D.on(K3D.events.RESIZED, () => {
+                const refreshResolution = () => {
                     if (object.outlineBatches) {
                         const { resolution } = object.outlineBatches.material.uniforms;
 
@@ -424,7 +437,11 @@ module.exports = {
                             obj.children[1].material.uniforms.resolution.value.y = K3D.getWorld().height;
                         }
                     });
-                });
+                };
+
+                resizelistenerId = K3D.on(K3D.events.RESIZED, refreshResolution);
+                // the plot may have been resized while the chunks were being meshed
+                refreshResolution();
 
                 object.onRemove = function () {
                     K3D.off(K3D.events.VIEW_MODE_CHANGE, viewModelistenerId);
@@ -438,6 +455,70 @@ module.exports = {
                 resolve(object);
             });
         });
+    },
+
+    /**
+     * The update() every voxel object shares. `own` resolves the traits of one type.
+     */
+    update(config, changes, obj, K3D, own) {
+        const resolvedChanges = {};
+        const keys = ['opacity', 'roughness', 'metalness', 'model_matrix']
+            .filter((key) => Fn.hasChanged(changes, key));
+
+        // the greedy mesher bakes opacity < 1.0 into the geometry - crossing 1.0 rebuilds
+        if (keys.includes('opacity') && (changes.opacity < 1.0) !== obj.userData.builtTransparent) {
+            return false;
+        }
+
+        keys.forEach((key) => {
+            obj.voxelConfig[key] = changes[key];
+        });
+
+        if (keys.length > 0) {
+            const { opacity } = obj.voxelConfig;
+
+            obj.traverse(({ material }) => {
+                if (!material || material === obj.rollOverMaterial) {
+                    return;
+                }
+
+                if (material.userData.outline) {
+                    material.uniforms.opacity.value = opacity * OUTLINE_OPACITY;
+                    material.opacity = opacity * OUTLINE_OPACITY;
+                    material.uniforms.lineWidth.value = outlineWidth(obj.voxelConfig, obj.voxelSize);
+
+                    return;
+                }
+
+                material.opacity = opacity;
+
+                if (K3D.parameters.depthPeels === 0) {
+                    setBlending(material, opacity);
+                }
+
+                ['roughness', 'metalness'].forEach((key) => {
+                    if (keys.includes(key) && material[key] !== undefined) {
+                        material[key] = changes[key];
+                    }
+                });
+            });
+
+            keys.filter((key) => key !== 'model_matrix').forEach((key) => {
+                resolvedChanges[key] = null;
+            });
+        }
+
+        if (own) {
+            own(resolvedChanges);
+        }
+
+        Fn.commonUpdate(config, changes, resolvedChanges, obj, K3D);
+
+        if (Fn.areAllChangesResolve(changes, resolvedChanges)) {
+            return Promise.resolve({ json: config, obj });
+        }
+
+        return false;
     },
 
     generateRegularChunks(chunkSize, shape, voxels) {

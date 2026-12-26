@@ -185,6 +185,9 @@ def vtk_poly_data(
         triangles_attribute = nps.vtk_to_numpy(
             poly_data.GetCellData().GetArray(cell_color_attribute[0])
         )
+        # cell data runs over vertices and lines first, and only the polygons are drawn
+        first = poly_data.GetNumberOfVerts() + poly_data.GetNumberOfLines()
+        triangles_attribute = triangles_attribute[first:first + poly_data.GetNumberOfPolys()]
         color_range = cell_color_attribute[1:3]
     elif len(volume) > 0:
         color_range = check_attribute_color_range(volume, color_range)

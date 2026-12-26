@@ -1,12 +1,11 @@
 import base64
+import re
 from functools import wraps
 from typing import Any, Callable, Generator, List, Optional
 from typing import Dict as TypingDict
 
-import numpy as np
-
 from .._version import __version__ as version
-from ..helpers import environment_to_json, screenshot_encoding
+from ..helpers import environment_to_json, screenshot_encoding, to_plain
 from ..objects import create_object
 
 # Snapshot key -> trait name. One mapping used for both saving and restoring, so the JS-facing
@@ -81,21 +80,10 @@ _PLOT_PARAMS = (
 )
 
 
-def _msgpack_safe(value: Any) -> Any:
-    """Return `value` with numpy types replaced by plain Python equivalents.
-
-    The grid/camera/clipping_planes traits are ListOrArray and accept ndarrays, and casting one
-    to a list leaves numpy scalars behind, which msgpack cannot pack.
-    """
-    if isinstance(value, np.ndarray):
-        return value.tolist()
-    if isinstance(value, np.generic):
-        return value.item()
-    if isinstance(value, dict):
-        return {k: _msgpack_safe(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_msgpack_safe(v) for v in value]
-    return value
+def _inline_script(code: str) -> str:
+    """JavaScript as it can stand inside <script>, where the HTML parser reads it first."""
+    # "<!--" followed by "<script" would keep the element open past its own closing tag
+    return re.sub(r"<(?=/script|!--[\s\S]*<script)", r"\\x3C", code, flags=re.IGNORECASE)
 
 
 class PlotSnapshotMixin:
@@ -238,6 +226,9 @@ class PlotSnapshotMixin:
         object to shader='mesh' is enough to bring it into the export.
 
         The grid, axes, lights and color legend are not part of the model and never exported.
+
+        .. versionchanged:: 3.4.0
+            The model stands upright in the file: glTF is y up, and K3D's z up used to be written as it is.
         """
         self.send({"msg_type": "fetch_gltf"})
 
@@ -267,6 +258,11 @@ class PlotSnapshotMixin:
     def get_binary_snapshot(
             self, compression_level: int = 9, voxel_chunks: Optional[List[Any]] = None
     ) -> bytes:
+        """Serialise the plot - its objects, its settings and the k3d version - to bytes.
+
+        The result is zlib-compressed msgpack: what `get_snapshot` embeds in the HTML, what a
+        pickled plot stores, and what `load_binary_snapshot` reads back.
+        """
         import zlib
 
         import msgpack
@@ -280,25 +276,34 @@ class PlotSnapshotMixin:
         return zlib.compress(data, compression_level)
 
     def load_binary_snapshot(self, data: bytes) -> tuple:
+        """Apply the bytes of `get_binary_snapshot` to this plot: settings are set, objects added.
+
+        Returns the decoded snapshot and the list of voxel chunks it carried.
+        """
         import zlib
 
         import msgpack
 
-        data = msgpack.unpackb(zlib.decompress(data), strict_map_key=False)
-        self.voxel_chunks = []
+        # the browser packs a typed array as an extension type, whose data are the plain bytes
+        data = msgpack.unpackb(zlib.decompress(data), strict_map_key=False, ext_hook=lambda code, raw: raw)
+        chunks = []
         if "plot" in data:
             self.set_plot_params(data["plot"])
         if "objects" in data:
             for o in data["objects"]:
                 self += create_object(o)
         if "chunkList" in data:
-            for o in data["chunkList"]:
-                self.voxel_chunks.append(create_object(o, True))
-        return data, self.voxel_chunks
+            # a dict by id when the browser wrote it
+            listed = data["chunkList"]
+            chunks = [create_object(o, True) for o in (listed.values() if isinstance(listed, dict) else listed)]
+            loaded = {chunk.id for chunk in chunks}
+            self.voxel_chunks = [chunk for chunk in self.voxel_chunks if chunk.id not in loaded] + chunks
+        return data, chunks
 
     def get_binary_snapshot_objects(
             self, voxel_chunks: Optional[List[Any]] = None
     ) -> TypingDict[str, List[Any]]:
+        """The plot's objects, and the given voxel chunks, in their binary wire form."""
         if voxel_chunks is None:
             voxel_chunks = []
         snapshot = {"objects": [], "chunkList": []}
@@ -358,7 +363,7 @@ class PlotSnapshotMixin:
         )
         template = template.replace("[DATA]", base64.b64encode(data).decode("utf-8"))
         return template.replace("[ADDITIONAL]",
-                                    self.additional_js_code + '\n' + additional_js_code)
+                                    _inline_script(self.additional_js_code + '\n' + additional_js_code))
 
     def get_plot_params(self) -> dict:
         """Plot settings in the wire format shared with the JS side.
@@ -372,7 +377,7 @@ class PlotSnapshotMixin:
                 # a user map goes as a typed array, not a nested list
                 params[key] = environment_to_json(value, self)
             else:
-                params[key] = _msgpack_safe(value)
+                params[key] = to_plain(value)
         return params
 
     def set_plot_params(self, params: TypingDict[str, Any]) -> None:
@@ -384,4 +389,6 @@ class PlotSnapshotMixin:
         for key, value in params.items():
             trait = by_key.get(key)
             if trait is not None:
+                if trait != "custom_data" and isinstance(value, dict):
+                    value = {k: v for k, v in value.items() if k != "timeSeries"}  # a mark of the browser's
                 setattr(self, trait, value)

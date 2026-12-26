@@ -10,7 +10,7 @@
 
 ## Available commands
 
-* `grunt serve` - a developer build (open a window browser with live-reload)
+* `grunt serve` - a developer build with live-reload, served at http://localhost:9000/development.html
 * `grunt codeStyle` - to check coding style & standards
 * `npm run build` - the production bundle, which is what the Python package ships
 

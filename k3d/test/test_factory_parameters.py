@@ -36,6 +36,11 @@ NOT_A_PARAMETER = {
 
 # traits a particular factory derives from an argument of its own
 DERIVED_BY_FACTORY = {
+    # read off a chunked scalar_field
+    "marching_cubes": {"chunks", "space_size", "fill_value"},
+    "mip": {"chunks", "space_size", "fill_value"},
+    "volume": {"chunks", "space_size", "fill_value"},
+    "volume_slice": {"chunks", "space_size", "fill_value"},
     "stl": {"binary", "text"},
     "vtk_poly_data": {
         "attribute",
@@ -81,7 +86,7 @@ FACTORIES = {
     "volume": lambda **kw: k3d.volume(np.zeros((2, 2, 2), np.float32), **kw),
     "volume_slice": lambda **kw: k3d.volume_slice(np.zeros((2, 2, 2), np.float32), **kw),
     "voxels": lambda **kw: k3d.voxels(np.zeros((2, 2, 2), np.uint8), **kw),
-    "voxels_group": lambda **kw: k3d.voxels_group([2, 2, 2], voxels=[], **kw),
+    "voxels_group": lambda **kw: k3d.voxels_group([2, 2, 2], **kw),
 }
 
 

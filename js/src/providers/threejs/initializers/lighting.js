@@ -263,6 +263,7 @@ module.exports = function installLighting(K3D, self) {
     let pmrem = null;
     let environmentSource = null;
     let environmentEquirect = null;
+    let environmentTarget = null;
 
     // The equirect pole is +Y; scientific data is usually z-up. The user rotation spins
     // the map around the effective up axis.
@@ -279,6 +280,16 @@ module.exports = function installLighting(K3D, self) {
         }
     }
 
+    self.disposeEnvironment = function () {
+        if (environmentTarget !== null) {
+            self.scene.environment = null;
+            environmentTarget.dispose();
+            environmentTarget = null;
+            pmrem.dispose();
+            pmrem = null;
+        }
+    };
+
     self.applyRendererMode = function (K3D) {
         // both PBR modes build the environment - cinematic marches volumes with it;
         // only advanced binds it to the raster materials
@@ -293,21 +304,22 @@ module.exports = function installLighting(K3D, self) {
         }
 
         if (K3D.parameters.renderer === 'advanced' || K3D.parameters.renderer === 'cinematic') {
-            if (environmentSource !== K3D.parameters.environment || self.scene.environment === null) {
+            if (environmentSource !== K3D.parameters.environment || environmentTarget === null) {
                 if (pmrem === null) {
                     pmrem = new THREE.PMREMGenerator(self.renderer);
                 }
 
-                // not disposed: the helper hands the same instance to every caller
-                if (self.scene.environment) {
-                    // pmrem.fromEquirectangular allocates a new render target every time
-                    self.scene.environment.dispose();
+                // the target, not its texture alone; the equirect is the helper's, shared by every caller
+                if (environmentTarget !== null) {
+                    environmentTarget.dispose();
                 }
 
                 environmentEquirect = environmentHelper.getEnvironmentTexture(K3D.parameters.environment);
-                self.scene.environment = pmrem.fromEquirectangular(environmentEquirect).texture;
+                environmentTarget = pmrem.fromEquirectangular(environmentEquirect);
                 environmentSource = K3D.parameters.environment;
             }
+
+            self.scene.environment = environmentTarget.texture;
 
             const rotation = environmentRotation(K3D);
             // the angles WebGLRenderer negated, conjugated by the y flip r186 sampled PMREMs with and r187 dropped

@@ -7,7 +7,8 @@ from typing import List as TypingList
 
 import numpy as np
 
-from ..helpers import check_attribute_color_range, check_unsigned_range, rgb_volume_channels
+from ..chunked import chunked_bounds, chunked_color_range, chunked_traits, has_bounds, is_chunked
+from ..helpers import check_attribute_color_range, check_unsigned_range, nested_volume, rgb_volume_channels
 from ..objects import MIP, MarchingCubes, SparseVoxels, Volume, VolumeSlice, VoxelChunk, Voxels, VoxelsGroup
 from ..transform import process_transform_arguments
 from .common import _default_color, default_colormap, nice_colors
@@ -17,6 +18,19 @@ ArrayLike = Union[TypingList, np.ndarray, Tuple]
 ColorMap = Union[TypingList[TypingList[float]], TypingDict[str, Any], np.ndarray]
 ColorRange = TypingList[float]
 OpacityFunction = TypingList[float]
+
+
+_EMPTY_CHUNKED = {"chunks": [], "space_size": [], "fill_value": 0.0}
+
+
+def _chunked_volume(source, kwargs, dtypes=(np.float16, np.float32)):
+    """The traits of a chunk source drawn as a volume; places it unless the caller did."""
+    bounds = chunked_bounds(source, cell_centred=True)
+
+    if bounds is not None and not has_bounds(kwargs):
+        kwargs["bounds"] = bounds
+
+    return chunked_traits(source, dtypes)
 
 
 def _warn_rgb_ignores(color_map, color_range):
@@ -104,6 +118,8 @@ def volume(
         evenly in every direction; toward 1 the light carries on mostly the way it was going, so
         a beam in thin fog glows seen against its lamp and fades seen from the side; below 0 it
         scatters back. Only the cinematic renderer reads it. Default is 0.85.
+
+        .. versionadded:: 3.3.1
     shadow : str, optional
         Type of shadow on volume. Legal values are: 'off' shadow disabled, 'on_demand' update
         shadow map on demand ( self.shadow_map_update() ), 'dynamic' update shadow map
@@ -143,6 +159,12 @@ def volume(
     if mask_opacities is None:
         mask_opacities = []
 
+    chunked = _EMPTY_CHUNKED
+
+    if is_chunked(volume):
+        chunked, volume = _chunked_volume(volume, kwargs), np.zeros((0, 0, 0), np.float32)
+        color_range = chunked_color_range(chunked, color_range)
+
     if rgb_volume_channels(volume):
         _warn_rgb_ignores(color_map, color_range)
 
@@ -157,11 +179,7 @@ def volume(
         if color_map is None:
             color_map = default_colormap
 
-        color_range = (
-            check_attribute_color_range(volume, color_range)
-            if type(color_range) is not dict
-            else color_range
-        )
+        color_range = check_attribute_color_range(volume, color_range)
 
         if opacity_function is None:
             # ravel first: a colormap given as (N, 4) slices by row here, and the ramp then
@@ -177,6 +195,7 @@ def volume(
     return process_transform_arguments(
         Volume(
             volume=volume,
+            **chunked,
             color_map=color_map,
             opacity_function=opacity_function,
             color_range=color_range,
@@ -228,7 +247,9 @@ def mip(
     Parameters
     ----------
     volume : array_like
-        3D array of `float`, indexed as [z, y, x]. A 4D array of `uint8` shaped [z, y, x, 3] or
+        3D array of `float`, indexed as [z, y, x]. A chunked volume, such as a chunky3d Sparse, is
+        projected without being made dense and is placed by its origin and spacing unless bounds
+        are given. A 4D array of `uint8` shaped [z, y, x, 3] or
         [z, y, x, 4] is colour per voxel; the maximum along the ray is then taken over Rec. 709
         luminance and the pixel keeps the colour of the voxel that reached it, so color_map and
         color_range are ignored and opacity_function runs along that luminance.
@@ -286,6 +307,12 @@ def mip(
     if mask_opacities is None:
         mask_opacities = []
 
+    chunked = _EMPTY_CHUNKED
+
+    if is_chunked(volume):
+        chunked, volume = _chunked_volume(volume, kwargs), np.zeros((0, 0, 0), np.float32)
+        color_range = chunked_color_range(chunked, color_range)
+
     if rgb_volume_channels(volume):
         _warn_rgb_ignores(color_map, color_range)
 
@@ -300,11 +327,7 @@ def mip(
         if color_map is None:
             color_map = default_colormap
 
-        color_range = (
-            check_attribute_color_range(volume, color_range)
-            if type(color_range) is not dict
-            else color_range
-        )
+        color_range = check_attribute_color_range(volume, color_range)
 
         if opacity_function is None:
             # color_map may be a TimeSeries dict, which cannot be sliced; derive the default
@@ -322,6 +345,7 @@ def mip(
     return process_transform_arguments(
         MIP(
             volume=volume,
+            **chunked,
             color_map=color_map,
             opacity_function=opacity_function,
             color_range=color_range,
@@ -371,7 +395,9 @@ def volume_slice(
     Parameters
     ----------
     volume : array_like, optional
-        3D array of `float`, indexed as [z, y, x]. A list of two such arrays is a two-channel
+        3D array of `float`, indexed as [z, y, x]. A chunked volume, such as a chunky3d Sparse,
+        is sliced without being made dense and is placed by its origin and spacing unless bounds
+        are given. A list of two such arrays is a two-channel
         slice, read through a 2D colormap. A 4D array of `uint8` shaped [z, y, x, 3] or
         [z, y, x, 4] is colour per voxel and is drawn as it stands, without a colormap.
         Default is None.
@@ -393,8 +419,9 @@ def volume_slice(
     active_masks : array_like, optional
         List of values from mask. Default is None.
     color_map_masks : list, optional
-        Flat array of `int` packed RGB colors (0xff0000 is red, 0xff is blue). The color defined
-        at index i is for voxel value (i+1), e.g.: Default is None.
+        Flat array of `int` packed RGB colors (0xff0000 is red, 0xff is blue). Unlike the
+        color_map of voxels, the color at index i is for mask value i, so the first one belongs to
+        0. Default is k3d.nice_colors.
     mask_opacity : float, optional
         Mask enhanced coefficient. Default is 0.5.
     slice_x : int, optional
@@ -440,13 +467,21 @@ def volume_slice(
     if active_masks is None:
         active_masks = []
 
-    if color_map is None and not rgb_volume_channels(volume):
+    if color_map is None and (is_chunked(volume) or not rgb_volume_channels(volume)):
         color_map = default_colormap
 
     if color_map_masks is None:
         color_map_masks = nice_colors
 
-    if rgb_volume_channels(volume):
+    chunked = _EMPTY_CHUNKED
+    volume = nested_volume(volume)
+
+    if is_chunked(volume):
+        # an empty array, not a list: the browser reads a list as one volume per channel
+        chunked, volume = _chunked_volume(volume, kwargs), np.zeros((0, 0, 0), np.float32)
+        color_map = np.array(color_map, np.float32) if type(color_map) is not dict else color_map
+        color_range = chunked_color_range(chunked, color_range)
+    elif rgb_volume_channels(volume):
         _warn_rgb_ignores(color_map, color_range)
 
         if len(opacity_function) > 0:
@@ -479,6 +514,7 @@ def volume_slice(
     return process_transform_arguments(
         VolumeSlice(
             volume=volume,
+            **chunked,
             color_map=color_map,
             color_range=color_range,
             opacity_function=opacity_function,
@@ -573,7 +609,7 @@ def voxels(
     # did) shadowed those arguments even when the caller passed them and not bounds.
     if bounds is not None:
         kwargs["bounds"] = bounds
-    elif not any(k in kwargs for k in ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax")):
+    elif not any(k in kwargs for k in ("transform", "xmin", "xmax", "ymin", "ymax", "zmin", "zmax")):
         max_z, max_y, max_x = np.shape(voxels)
         kwargs["bounds"] = np.array([0, max_x, 0, max_y, 0, max_z])
 
@@ -726,7 +762,8 @@ def voxels_group(
         List of `chunks` in format {voxels 'np.array, coord' [x,y,z], multiple: number}. Default
         is None.
     chunks_ids : list, optional
-        Ids of the VoxelChunk objects the group is assembled from. Default is None.
+        Ids of the VoxelChunk objects the group is assembled from. A snapshot and the headless
+        browser take those objects from the list `plot.voxel_chunks`. Default is None.
     color_map : list, optional
         A list of float quadruplets (attribute value, R, G, B), sorted by attribute value. The
         first quadruplet should have value 0.0, the last 1.0; R, G, B are RGB color components in
@@ -831,7 +868,9 @@ def marching_cubes(
     ----------
     scalar_field : array_like
         3D array of the scalar field, indexed as [z, y, x]. The surface faces outwards where the
-        field is negative inside it.
+        field is negative inside it. A chunked volume, such as a chunky3d Sparse, is walked chunk
+        by chunk without being made dense; it is placed by its origin and spacing unless bounds
+        are given, and takes no attribute and no spacings.
     level : float
         Value at the computed isosurface.
     color : int, optional
@@ -916,10 +955,24 @@ def marching_cubes(
         np.array(attribute, np.float32) if type(attribute) is not dict else attribute
     )
     color_range = check_attribute_color_range(attribute, color_range)
+    chunked = _EMPTY_CHUNKED
+
+    if is_chunked(scalar_field):
+        if np.size(attribute) > 0 or any(np.size(s) > 0 for s in (spacings_x, spacings_y, spacings_z)):
+            raise ValueError("a chunked scalar_field takes no attribute and no spacings")
+
+        bounds = chunked_bounds(scalar_field)
+
+        if bounds is not None and not has_bounds(kwargs):
+            kwargs["bounds"] = bounds
+
+        chunked = chunked_traits(scalar_field)
+        scalar_field = np.zeros((0, 0, 0), np.float32)
 
     return process_transform_arguments(
         MarchingCubes(
             scalar_field=scalar_field,
+            **chunked,
             spacings_x=spacings_x,
             spacings_y=spacings_y,
             spacings_z=spacings_z,

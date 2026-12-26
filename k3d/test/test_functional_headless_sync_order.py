@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 import k3d
+from k3d.headless import get_headless_driver, k3d_remote
 
 from .plot_compare import prepare
 
@@ -58,3 +59,24 @@ def test_time_set_alongside_the_object_it_animates_is_kept():
     assert np.allclose(position, frame_b[0], atol=1e-6)
 
     pytest.plot.time = 0.0
+
+
+@pytest.mark.parametrize("logarithmic", [True, False])
+def test_what_only_a_new_plot_can_take_reaches_the_page(bundle, request, logarithmic):
+    if request.config.getoption("--no-browser"):
+        pytest.skip("needs a browser")
+
+    plot = k3d.plot(logarithmic_depth_buffer=logarithmic, antialias=0)
+    remote = k3d_remote(plot, get_headless_driver(), port=0)
+
+    try:
+        remote.sync(hold_until_refreshed=True)
+        depth, reversed_depth, samples = remote.browser.execute_script(
+            "var w = K3DInstance.getWorld();"
+            "return [w.renderer.logarithmicDepthBuffer, w.renderer.reversedDepthBuffer, w.frameTarget().samples];")
+    finally:
+        remote.close()
+
+    # on WebGPU the precision comes from a reversed buffer instead
+    assert (depth or reversed_depth) is logarithmic
+    assert samples == 0

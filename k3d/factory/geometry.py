@@ -433,6 +433,8 @@ def mesh(
     dispersion : float, optional
         Spread of the index of refraction across wavelengths - the rainbow fire of a gem - as in
         KHR_materials_dispersion, by default 0. Seen in the cinematic renderer.
+
+        .. versionadded:: 3.3.1
     name : str, optional
         Object name, by default None.
     group : str, optional
