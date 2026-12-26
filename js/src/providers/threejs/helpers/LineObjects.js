@@ -211,6 +211,7 @@ function mesh(what, edgesOf) {
             if (K3D.parameters.depthPeels === 0) {
                 material.depthWrite = config.opacity === 1.0;
             } else {
+                material.transparent = false;
                 material.blending = THREE.NoBlending;
                 K3D.peelMaterial(material);
                 material.userData.k3dPeelDepthOut = true;

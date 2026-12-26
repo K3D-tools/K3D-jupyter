@@ -49,6 +49,7 @@ module.exports = {
                     side: THREE.DoubleSide,
                     map: decoded ? texture : null,
                 });
+                material.userData.k3dOpaque = true;
                 object = new THREE.Mesh(geometry, material);
 
                 interactionsHelper.init(config, object, K3D);

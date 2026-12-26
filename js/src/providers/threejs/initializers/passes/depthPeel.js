@@ -79,14 +79,9 @@ module.exports = function createDepthPeel(K3D, self, shared) {
         }
 
         // a layer lands on an empty target and is composited premultiplied: blending would
-        // multiply its colour by alpha twice. An opaque one keeps three's mark of it, which is
-        // not blended either and has its alpha, of a texture say, taken for 1
-        Object.defineProperty(material, 'blending', {
-            get: () => (material.transparent ? THREE.NoBlending : THREE.NormalBlending),
-            set() {},
-            enumerable: true,
-            configurable: true,
-        });
+        // multiply its colour by alpha twice. One marked opaque is not blended either: with
+        // these flags three takes the alpha of its texture for 1
+        material.blending = material.userData.k3dOpaque ? THREE.NormalBlending : THREE.NoBlending;
         // translucent or not: only the depth test keeps the nearest fragment of a layer
         material.depthWrite = true;
         material.userData.k3dPeelDepthOut = true;

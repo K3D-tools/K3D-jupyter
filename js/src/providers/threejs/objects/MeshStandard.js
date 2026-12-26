@@ -91,6 +91,14 @@ function applyAlphaState(material, config, opacity, K3D) {
         }
         material.depthWrite = state.depthWrite;
         material.transparent = state.transparent;
+    } else {
+        // as K3D.peelMaterial does it: an opaque mesh ignores the alpha of its texture
+        const blending = state.transparent ? THREE.NoBlending : THREE.NormalBlending;
+
+        if (material.blending !== blending) {
+            material.needsUpdate = true;
+        }
+        material.blending = blending;
     }
 }
 
