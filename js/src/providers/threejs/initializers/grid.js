@@ -160,8 +160,26 @@ function gridBox(box) {
     return { box, majorScale, minorScale };
 }
 
-function sceneBox(K3D) {
-    return K3D.getSceneBoundingBox() || new THREE.Box3().setFromArray(K3D.parameters.grid);
+const DEFAULT_GRID = [-1, -1, -1, 1, 1, 1];
+
+// the box of a grid that does not fit the scene: the one the user gave, else the last one it had
+function fixedBox(K3D, grids) {
+    const { grid } = K3D.parameters;
+
+    return grids.box && !K3D.gridGiven && DEFAULT_GRID.every((v, i) => grid[i] === v)
+        ? grids.box.clone() : new THREE.Box3().setFromArray(grid);
+}
+
+function sceneBox(K3D, grids) {
+    const box = K3D.getSceneBoundingBox();
+
+    if (box) {
+        return box;
+    }
+
+    // everything hidden for a while: the grid waits as it is
+    return grids.box && Object.keys(K3D.getWorld().ObjectsListJson).length > 0
+        ? grids.box.clone() : new THREE.Box3().setFromArray(K3D.parameters.grid);
 }
 
 // whether an edit took the scene out of the box the grid and the camera planes were made for
@@ -175,7 +193,7 @@ function sceneDataOutdated(K3D, grids) {
         return true;
     }
 
-    const { box } = gridBox(sceneBox(K3D));
+    const { box } = gridBox(sceneBox(K3D, grids));
 
     // a box that is not a number equals nothing, and would be rebuilt for ever
     return !box.equals(grids.box) && Number.isFinite(box.getSize(new THREE.Vector3()).lengthSq());
@@ -198,7 +216,7 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
     let majorScale;
     let minorScale;
     let i;
-    let sceneBoundingBox = new THREE.Box3().setFromArray(K3D.parameters.grid);
+    let sceneBoundingBox = fixedBox(K3D, grids);
     const unitVectors = {
         x: new THREE.Vector3(1.0, 0.0, 0.0),
         y: new THREE.Vector3(0.0, 1.0, 0.0),
@@ -274,7 +292,7 @@ function rebuildSceneData(K3D, grids, axesHelper, force) {
 
         // only with auto fit: otherwise the box stays the grid the user asked for
         if (K3D.parameters.gridAutoFit) {
-            sceneBoundingBox = sceneBox(K3D);
+            sceneBoundingBox = sceneBox(K3D, grids);
         }
 
         // cleanup previous data
@@ -485,7 +503,7 @@ function setSceneReach(world, K3D, box) {
 
 // what a hidden grid still has to follow: its lines and labels wait until it is shown
 function fitCameraPlanes(K3D, grids) {
-    const { box } = gridBox(sceneBox(K3D));
+    const { box } = gridBox(sceneBox(K3D, grids));
 
     grids.box = box.clone();
     grids.unbuilt = true;

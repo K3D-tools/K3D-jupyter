@@ -244,8 +244,9 @@ def test_the_grid_fits_as_soon_as_it_is_told_to(bridge):
 
 def test_the_grid_goes_back_to_its_box_when_told_not_to_fit(bridge):
     cloud = k3d.points([[0, 0, 0], [3, 3, 3]], point_size=0.2)
-    plot = bridge.plot(cloud)
-    fixed = bridge.plot(cloud, grid_auto_fit=False)
+    grid = [-2, -1, 0, 4, 3, 5]
+    plot = bridge.plot(cloud, grid=grid)
+    fixed = bridge.plot(cloud, grid=grid, grid_auto_fit=False)
     plot.grid_visible = fixed.grid_visible = True
     bridge.show(plot, "a")
     bridge.show(fixed, "b")

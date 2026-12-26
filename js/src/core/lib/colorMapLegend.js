@@ -191,7 +191,10 @@ function getColorLegend(K3D, json) {
         }
 
         for (i = 0; i <= intervalCount; i++) {
-            intervals.push(range[0] + intervalOffset + i * majorScale);
+            const v = range[0] + intervalOffset + i * majorScale;
+
+            // the zero of a range around it, not what rounding left of it
+            intervals.push(Math.abs(v) < majorScale * 1e-6 ? 0 : v);
         }
     } else {
         // a range of zero width has no scale to divide: fmod by a step of 0 is NaN, and the

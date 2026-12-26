@@ -48,6 +48,12 @@ def _named_array(data: Any, name: str, where: str) -> np.ndarray:
         names = [data.GetArrayName(i) for i in range(data.GetNumberOfArrays())]
         raise ValueError("no %s array %r in the poly data; it has %s" % (where, name, names or "none"))
 
+    if array.GetNumberOfComponents() != 1:
+        raise ValueError(
+            "%s array %r has %d components, and a color map takes one; pass its magnitude or one component"
+            % (where, name, array.GetNumberOfComponents())
+        )
+
     return nps.vtk_to_numpy(array)
 
 

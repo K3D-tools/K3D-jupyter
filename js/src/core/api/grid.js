@@ -62,7 +62,7 @@ module.exports = function gridApi(self, context) {
             });
         }
 
-        // switched off, it goes back to `grid`
+        // switched off, it goes back to `grid`, or stays where it is when none was given
         if (!state || self.sceneDataOutdated()) {
             self.rebuildSceneData(!state).then(() => {
                 self.refreshGrid();
@@ -126,6 +126,8 @@ module.exports = function gridApi(self, context) {
      * @param {Array} vectors
      */
     self.setGrid = function (vectors) {
+        // set by the user, even if back to the default
+        self.gridGiven = self.gridGiven || vectors.some((v, i) => v !== self.parameters.grid[i]);
         self.parameters.grid = vectors;
 
         self.rebuildSceneData(true).then(() => {
