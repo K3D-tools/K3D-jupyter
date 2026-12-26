@@ -107,8 +107,21 @@ function update(K3D, json, GUI, changes) {
         return controller;
     }
 
+    // colours of their own leave the one colour of the object unused
+    const usesOneColor = () => ({
+        Points: ['colors'],
+        VectorField: ['colors'],
+        Vectors: ['colors'],
+        Line: ['colors', 'attribute'],
+    }[json.type] || []).every((key) => isEmpty(json[key]));
+
     // controls that exist only for some values of another parameter
     const dependent = {
+        color: usesOneColor,
+        origin_color: () => isEmpty(json.colors),
+        head_color: () => isEmpty(json.colors),
+        // the sphere of the mesh shader alone has a detail
+        mesh_detail: () => json.type === 'Points' && json.shader === 'mesh',
         // thick and mesh read it; simple draws one-pixel lines
         width: () => (json.type === 'Line' || json.type === 'Lines')
             && (json.shader === 'mesh' || json.shader === 'thick'),
@@ -257,10 +270,11 @@ function update(K3D, json, GUI, changes) {
 
     const params = (changes && Object.keys(changes)) || Object.keys(json);
 
-    // a shader or alpha_mode change does not carry the dependent controls: revisit them
-    if (changes && (params.indexOf('shader') !== -1 || params.indexOf('alpha_mode') !== -1)) {
-        Object.keys(dependent).forEach((name) => {
-            if (params.indexOf(name) === -1) {
+    // a change of these does not carry the controls that depend on it: revisit them
+    if (changes && ['shader', 'alpha_mode', 'colors', 'attribute', 'transmission']
+        .some((name) => params.indexOf(name) !== -1)) {
+        [...Object.keys(dependent), 'ior'].forEach((name) => {
+            if (params.indexOf(name) === -1 && name in json) {
                 params.push(name);
             }
         });
@@ -289,9 +303,11 @@ function update(K3D, json, GUI, changes) {
             moveToGroup(json);
         }
 
-        if (param === 'color_range' && json[param].length >= 2) {
-            json[`_${param}_low`] = json[param][0];
-            json[`_${param}_high`] = json[param][1];
+        if (param === 'color_range' && (json[param].timeSeries || json[param].length >= 2)) {
+            if (!json[param].timeSeries) {
+                json[`_${param}_low`] = json[param][0];
+                json[`_${param}_high`] = json[param][1];
+            }
 
             // handle colorLegend
             colorMapLegendControllers = findControllers('colorLegend');
@@ -318,14 +334,19 @@ function update(K3D, json, GUI, changes) {
             }
         }
 
-        // removed before tryUpdate, which would refresh a stale control in place
-        if (Object.prototype.hasOwnProperty.call(dependent, param) && !dependent[param]()) {
-            const existing = K3D.gui_map[json.id].controllersMap[param];
+        // removed before tryUpdate, which would refresh a stale control in place; one of a series
+        // would write a single value over it
+        if ((Object.prototype.hasOwnProperty.call(dependent, param) && !dependent[param]())
+            || (json[param] && json[param].timeSeries)) {
+            const { controllersMap } = K3D.gui_map[json.id];
+            const existing = findControllers(param);
 
-            if (typeof (existing) !== 'undefined') {
-                existing.destroy();
-                delete K3D.gui_map[json.id].controllersMap[param];
-            }
+            existing.forEach((stale) => stale.destroy());
+            Object.keys(controllersMap).forEach((name) => {
+                if (existing.indexOf(controllersMap[name]) !== -1) {
+                    delete controllersMap[name];
+                }
+            });
 
             return;
         }
@@ -334,7 +355,7 @@ function update(K3D, json, GUI, changes) {
             return;
         }
 
-        if (defaultParams.indexOf(param) !== -1 && !json[param].timeSeries) {
+        if (defaultParams.indexOf(param) !== -1) {
             // physically bounded parameters get a real slider instead of a free field
             const ranges = {
                 roughness: [0.0, 1.0, 0.01],
@@ -348,36 +369,15 @@ function update(K3D, json, GUI, changes) {
                 .onChange(changeParameter.bind(this, K3D, json, param));
         }
 
-        if (json[param] !== null && json[param].timeSeries) {
-            return;
-        }
-
-        // special dependencies
         if (param === 'color') {
-            // colours of their own leave the one colour of the object unused
-            const own = {
-                Points: ['colors'],
-                VectorField: ['colors'],
-                Vectors: ['colors'],
-                Line: ['colors', 'attribute'],
-            }[json.type] || [];
-
-            if (own.every((key) => isEmpty(json[key]))) {
-                addColorController(K3D.gui_map[json.id], json, param).onChange(
-                    changeParameter.bind(this, K3D, json, param),
-                );
-            }
+            addColorController(K3D.gui_map[json.id], json, param).onChange(
+                changeParameter.bind(this, K3D, json, param),
+            );
         }
 
         switch (param) {
             case 'origin_color':
             case 'head_color':
-                if (isEmpty(json.colors)) {
-                    addColorController(K3D.gui_map[json.id], json, param).onChange(
-                        changeParameter.bind(this, K3D, json, param),
-                    );
-                }
-                break;
             case 'outlines_color':
                 addColorController(K3D.gui_map[json.id], json, param).onChange(
                     changeParameter.bind(this, K3D, json, param),

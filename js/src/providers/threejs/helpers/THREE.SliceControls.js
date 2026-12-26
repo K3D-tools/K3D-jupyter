@@ -148,12 +148,17 @@ module.exports = function (THREE) {
             return true;
         };
 
+        // the camera stops short of the slice, at -2 it would pass through
+        function zoomBy(amount) {
+            _zoomPanCurrent.z = Math.max(_zoomPanCurrent.z + amount, -1.95);
+        }
+
         this.changeZoom = function (json) {
             const change = _mouseCurrent.clone().sub(_mouseLast);
 
             if (change.length() > 0) {
                 if (Math.abs(change.y) > EPS && !_this.noZoom) {
-                    _zoomPanCurrent.z += change.y;
+                    zoomBy(change.y);
                 }
 
                 if (Math.abs(change.x) > EPS) {
@@ -222,7 +227,7 @@ module.exports = function (THREE) {
                 change |= _this.changePan();
 
                 if (_touchZoomDistanceEnd !== _touchZoomDistanceStart) {
-                    _zoomPanCurrent.z += (_touchZoomDistanceStart - _touchZoomDistanceEnd) * 0.005;
+                    zoomBy((_touchZoomDistanceStart - _touchZoomDistanceEnd) * 0.005);
                     change = true;
                 }
             }

@@ -648,6 +648,7 @@ module.exports = function (THREE) {
 
             currentDocument.removeEventListener('keydown', keydown);
             currentDocument.removeEventListener('keyup', keyup);
+            currentWindow.removeEventListener('blur', keyup);
         };
 
         this.domElement.addEventListener('pointerdown', onPointerDown);
@@ -657,6 +658,8 @@ module.exports = function (THREE) {
 
         currentDocument.addEventListener('keydown', keydown);
         currentDocument.addEventListener('keyup', keyup);
+        // a key let go in another window sends no keyup here
+        currentWindow.addEventListener('blur', keyup);
 
         this.handleResize();
 

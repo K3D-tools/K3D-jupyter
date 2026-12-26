@@ -40,7 +40,7 @@ module.exports = function menuApi(self, context) {
         GUI.info = self.gui.addFolder('Info').close();
 
         screenshot.screenshotGUI(GUI.controls, self);
-        snapshot.snapshotGUI(GUI.controls, self);
+        shared.removeDropListeners = snapshot.snapshotGUI(GUI.controls, self);
         gltf.gltfGUI(GUI.controls, self);
         resetCameraGUI(GUI.controls, self);
 
@@ -319,12 +319,15 @@ module.exports = function menuApi(self, context) {
 
         clippingPlanesGUIProvider(self, GUI.clippingPlanes);
         manipulate.refreshManipulateGUI(self, GUI);
+        timeSeries.refreshTimeScale(self, GUI);
     }
 
     function destroyGUI() {
         if (!self.gui) {
             return;
         }
+
+        shared.removeDropListeners();
 
         if (shared.removeFullscreenListener) {
             shared.removeFullscreenListener();

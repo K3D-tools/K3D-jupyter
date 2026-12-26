@@ -171,13 +171,14 @@ class Bridge:
                 ".setValue(arguments[3])", name, obj.id, controller, value)
         self.pump()
 
-    def pointer(self, kind, x, y, name="view"):
+    def pointer(self, kind, x, y, name="view", button="left", held=False):
         left, top = self.js("var r = views[arguments[0]].el.getBoundingClientRect();"
                             "return [r.left, r.top];", name)
         moving = kind == "mouseMoved"
         self.browser.execute_cdp_cmd("Input.dispatchMouseEvent", {
-            "type": kind, "x": left + x, "y": top + y, "button": "none" if moving else "left",
-            "buttons": 1 if kind == "mousePressed" else 0, "clickCount": 0 if moving else 1,
+            "type": kind, "x": left + x, "y": top + y, "button": "none" if moving and not held else button,
+            "buttons": {"left": 1, "middle": 4}[button] if kind == "mousePressed" or held else 0,
+            "clickCount": 0 if moving else 1,
             "pointerType": "mouse",
         })
 
@@ -186,6 +187,21 @@ class Bridge:
         time.sleep(0.05)
         self.pointer("mousePressed", x, y, name)
         self.pointer("mouseReleased", x, y, name)
+        self.pump()
+
+    def drag(self, start, end, name="view", button="left", release=True):
+        self.pointer("mouseMoved", *start, name)
+        time.sleep(0.05)
+        self.pointer("mousePressed", *start, name, button)
+
+        for part in np.linspace(0, 1, 7)[1:]:
+            x, y = np.add(start, np.subtract(end, start) * part).tolist()
+            self.pointer("mouseMoved", x, y, name, button, held=True)
+            time.sleep(0.04)
+
+        if release:
+            self.pointer("mouseReleased", *end, name, button)
+
         self.pump()
 
     def errors(self):

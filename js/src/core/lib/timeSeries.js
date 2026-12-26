@@ -425,7 +425,8 @@ module.exports = {
                 changeParameters('time_speed', value);
             });
 
-        gui.controllersMap.autoPlay = animationGUI.add(obj, 'togglePlay').name('Play loop');
+        gui.controllersMap.autoPlay = animationGUI.add(obj, 'togglePlay')
+            .name(K3D.autoPlayed ? 'Stop loop' : 'Play loop');
     },
 
     startAutoPlay,

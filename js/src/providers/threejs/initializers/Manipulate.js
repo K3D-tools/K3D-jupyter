@@ -50,20 +50,42 @@ module.exports = function (K3D) {
     function applyViewMode(mode) {
         if (mode === viewModes.manipulate) {
             world.K3DObjects.children.forEach((obj) => {
-                if (!obj.transformControls && world.ObjectsListJson[obj.K3DIdentifier].model_matrix) {
+                // in the scene, but registered only when its load ends: that calls here again
+                const json = world.ObjectsListJson[obj.K3DIdentifier];
+
+                if (!obj.transformControls && json && json.model_matrix) {
                     const control = new TransformControls(world.camera, world.renderer.domElement);
+                    const { uniforms } = obj.material || {};
+                    const grabbed = new THREE.Matrix4();
 
                     control.addEventListener('change', () => {
+                        // the march reads the place of its box off these
+                        if (dragged === control && uniforms && uniforms.translation) {
+                            obj.updateMatrix();
+                            obj.matrix.decompose(
+                                uniforms.translation.value,
+                                uniforms.rotation.value,
+                                uniforms.scale.value,
+                            );
+                        }
+
                         world.render();
                     });
 
                     control.addEventListener('dragging-changed', (event) => {
                         if (event.value) {
                             startDragging(event.target);
+                            obj.updateMatrix();
+                            grabbed.copy(obj.matrix);
                         } else if (dragged === event.target) {
                             stopDragging();
 
                             obj.updateMatrix();
+
+                            // a click moves nothing, and what it would send replaces a series
+                            if (obj.matrix.equals(grabbed)) {
+                                return;
+                            }
 
                             // Surface, VectorField and MarchingCubes place their mesh at an
                             // offset of their own and commonUpdate reapplies it on the way

@@ -64,10 +64,12 @@ module.exports = {
         let lastShadowMapUpdated = 0;
 
         lightMapSize = (lightMapSize > 512 ? 512 : lightMapSize);
-        const lightMapRenderTargetSize = closestPowOfTwo(Math.sqrt(lightMapSize * lightMapSize * lightMapSize));
+        let lightMapRenderTargetSize = closestPowOfTwo(Math.sqrt(lightMapSize ** 3));
 
-        if (lightMapRenderTargetSize > maxTextureSize) {
-            throw new Error(`To big light map size. maxTextureDimension2D=${maxTextureSize}`);
+        // a coarser shadow where the device cannot hold the one asked for
+        while (lightMapRenderTargetSize > maxTextureSize) {
+            lightMapSize /= 2;
+            lightMapRenderTargetSize = closestPowOfTwo(Math.sqrt(lightMapSize ** 3));
         }
 
         modelMatrix(config.model_matrix).decompose(translation, rotation, scale);

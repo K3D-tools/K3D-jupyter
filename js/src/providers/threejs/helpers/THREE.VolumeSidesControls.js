@@ -100,6 +100,8 @@ module.exports = function (THREE) {
                 this.screen.width = box.width;
                 this.screen.height = box.height;
             }
+
+            trackBall.handleResize();
         };
 
         this.handleEvent = function (event) {
@@ -304,14 +306,17 @@ module.exports = function (THREE) {
             return true;
         };
 
+        // the camera stops short of the slice, at -2 it would pass through
+        function zoomBy(axis, amount) {
+            _zoomPanCurrent[axis].z = Math.max(_zoomPanCurrent[axis].z + amount, -1.95);
+        }
+
         this.changeZoom = function (json) {
             const change = _mouseCurrent.clone().sub(_mouseLast);
 
             if (change.length() > 0) {
                 if (Math.abs(change.y) > EPS && !_this.noZoom) {
-                    _zoomPanCurrent.x.z += change.y;
-                    _zoomPanCurrent.y.z += change.y;
-                    _zoomPanCurrent.z.z += change.y;
+                    ['x', 'y', 'z'].forEach((axis) => zoomBy(axis, change.y));
                 }
 
                 if (Math.abs(change.x) > EPS) {
@@ -340,19 +345,19 @@ module.exports = function (THREE) {
                 if (_mouseCurrent.x < 0.5 && _mouseCurrent.y < 0.5) {
                     _zoomPanCurrent.z.x += change.x * 2;
                     _zoomPanCurrent.z.y += change.y * 2;
-                    _zoomPanCurrent.z.z += bonus;
+                    zoomBy('z', bonus);
                 }
 
                 if (_mouseCurrent.x < 0.5 && _mouseCurrent.y > 0.5) {
                     _zoomPanCurrent.y.x += change.x * 2;
                     _zoomPanCurrent.y.y += change.y * 2;
-                    _zoomPanCurrent.y.z += bonus;
+                    zoomBy('y', bonus);
                 }
 
                 if (_mouseCurrent.x > 0.5 && _mouseCurrent.y < 0.5) {
                     _zoomPanCurrent.x.x += change.x * 2;
                     _zoomPanCurrent.x.y += change.y * 2;
-                    _zoomPanCurrent.x.z += bonus;
+                    zoomBy('x', bonus);
                 }
 
                 return true;
