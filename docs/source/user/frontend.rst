@@ -29,9 +29,13 @@ Every scene object (mesh, volume, points...) is a widget of its own, and a plot 
 them by id. Some frontends - Google Colab renders each output in its own frame - materialise
 widget models lazily, so the object models may not exist where the plot renders. The plot then
 fetches their state from the kernel over its own comm and keeps it updated (the ``.k3d``
-binary encoding is used on the wire). This is automatic; the one practical difference is that
-hover/click callbacks and volume shadow maps need real object models and stay inactive in such
-frontends.
+binary encoding is used on the wire). This is automatic, hover and click callbacks included; the
+one practical difference is that volume shadow maps need real object models and stay inactive in
+such frontends.
+
+A notebook saved with its widget state holds the state of a plot, but not the viewer, which comes
+from the kernel. Reopened, it says so in place of the plot until the cell is run again. To keep a
+picture that opens without a kernel, use :doc:`snapshots`.
 
 -------------------------
 Where the errors are
