@@ -45,6 +45,9 @@ function getScreenshot(K3D, scale, onlyCanvas) {
             for (let i = 0; i < styles.length; i++) {
                 style += styles[i].outerHTML;
             }
+
+            // the bundle holds the woff2 fonts only, and the rasterizer fetches every url it sees
+            style = style.replace(/,\s*url\((?!["']?data:)[^)]*\)\s*format\(["'](?:woff|truetype)["']\)/g, '');
             renderPromise = rasterizeHTML.drawHTML(
                 `<style>body{margin:0;}</style>
                 ${style}
