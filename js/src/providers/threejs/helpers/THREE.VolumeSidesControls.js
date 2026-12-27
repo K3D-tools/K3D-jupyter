@@ -198,6 +198,7 @@ module.exports = function (THREE) {
                     cameraTrackball.far = _this.object.far;
                     cameraTrackball.near = _this.object.near;
                     cameraTrackball.aspect = _this.object.aspect;
+                    cameraTrackball.fov = K3D.parameters.cameraFov;
                     // the renderer sets the depth convention on the camera it draws with only
                     cameraTrackball.coordinateSystem = _this.object.coordinateSystem;
                     cameraTrackball._reversedDepth = _this.object.reversedDepth;

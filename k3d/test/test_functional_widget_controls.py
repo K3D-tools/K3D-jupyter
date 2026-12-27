@@ -321,3 +321,20 @@ def test_slice_sliders_reach_the_end_of_a_new_volume(bridge):
     bridge.pump()
 
     assert bridge.js(limits, cut.id) == [31, 30, 29]
+
+
+def test_fewer_planes_from_python_after_one_was_deleted_in_the_panel(bridge):
+    folders = "return plot('view').GUI.clippingPlanes.folders.map(function (f) { return f._title; })"
+    plot = bridge.plot(triangle(), clipping_planes=[[1, 0, 0, 0.5], [0, 1, 0, 1], [0, 0, 1, 1]])
+    bridge.show(plot)
+    bridge.js("var c = plot('view').GUI.clippingPlanes.clippingPlanes.map[1].folder.controllers;"
+              "c[c.length - 1].object.delete();")
+    bridge.pump()
+    left = [list(plane) for plane in plot.clipping_planes]
+
+    plot.clipping_planes = [[0, 0, 1, 0]]
+    bridge.pump()
+
+    assert left == [[1, 0, 0, 0.5], [0, 0, 1, 1]]
+    assert bridge.js(folders) == ["Plane #1"]
+    assert bridge.js("return plot('view').parameters.clippingPlanes") == [[0, 0, 1, 0]]

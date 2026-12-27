@@ -84,13 +84,6 @@ function init(K3D, gui, planes, prefix, dispatch) {
         }, 'addPlane').name('Add new');
     }
 
-    while (planes.length < Object.keys(gui[prefix].map).length - 1) {
-        const i = Object.keys(gui[prefix].map).length - 1;
-        const controllers = gui[prefix].map[i - 1].folder.controllers;
-
-        controllers[controllers.length - 1].object.delete(true);
-    }
-
     let index = 0;
     // not sorted: number keys come in their order already, and as texts 10 would come before 2
     Object.keys(gui[prefix].map).forEach((key) => {
@@ -102,6 +95,14 @@ function init(K3D, gui, planes, prefix, dispatch) {
             index += 1;
         }
     });
+
+    // after the renumbering: a plane deleted in the panel leaves a gap in the keys
+    while (planes.length < Object.keys(gui[prefix].map).length - 1) {
+        const i = Object.keys(gui[prefix].map).length - 1;
+        const controllers = gui[prefix].map[i - 1].folder.controllers;
+
+        controllers[controllers.length - 1].object.delete(true);
+    }
 
     planes.forEach(function (plane, i) {
         if (typeof (gui[prefix].map[i]) === 'undefined') {

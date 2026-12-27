@@ -312,9 +312,13 @@ module.exports = function (K3D) {
     }
 
     function getCoordinate(event) {
+        const node = K3D.getWorld().targetDOMNode;
+        // offsetX counts pixels after CSS zoom, offsetWidth before it
+        const zoom = node.currentCSSZoom || 1;
+
         return {
-            x: (event.offsetX / K3D.getWorld().targetDOMNode.offsetWidth) * 2 - 1,
-            y: (-event.offsetY / K3D.getWorld().targetDOMNode.offsetHeight) * 2 + 1,
+            x: (event.offsetX / (node.offsetWidth * zoom)) * 2 - 1,
+            y: (-event.offsetY / (node.offsetHeight * zoom)) * 2 + 1,
         };
     }
 

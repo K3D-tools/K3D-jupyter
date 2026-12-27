@@ -115,3 +115,17 @@ def test_nearer_things_cover_farther_ones_in_the_3d_view(sides, draw):
 
     assert red > 0
     assert green > red / 3
+
+
+def test_a_new_field_of_view_leaves_the_slices_their_size(sides):
+    drawn = []
+
+    for fov in (60, 25):
+        pytest.plot.camera_fov = fov
+        pytest.headless.sync(hold_until_refreshed=True)
+        drawn.append([(np.abs(q - 255).max(axis=2) > 8).mean() for q in _quadrants(_render())[:3]])
+
+    pytest.plot.camera_fov = 60
+
+    assert min(drawn[0]) > 0.3
+    assert drawn[1] == pytest.approx(drawn[0], rel=0.1)

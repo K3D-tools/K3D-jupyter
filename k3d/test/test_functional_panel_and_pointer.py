@@ -256,3 +256,29 @@ def test_the_mouse_turns_the_camera_right_after_a_touch(bridge, mode):
     bridge.drag((240, 180), (300, 180))
 
     assert turned(before, camera(bridge)) > 5
+
+
+@pytest.mark.parametrize("mode", ["volume_sides", "slice_viewer"])
+def test_the_slices_are_found_without_the_menu(bridge, mode):
+    obj = k3d.volume_slice(VOLUME, slice_x=7, slice_y=6, slice_z=5, **WINDOW)
+    plot = bridge.plot(obj, camera_mode=mode, menu_visibility=False)
+    bridge.show(plot)
+
+    assert plot.slice_viewer_object_id == obj.id
+    assert bridge.js("return plot('view').parameters.sliceViewerObjectId") == obj.id
+
+
+def test_a_click_lands_where_the_pointer_is_under_css_zoom(bridge):
+    bridge.show(bridge.plot(quad(), menu_visibility=False))
+    bridge.js("views.view.el.style.zoom = '1.5';"
+              "plot('view').on(plot('view').events.MOUSE_CLICK, function (at) { window.clickedAt = at; });")
+    bridge.pump(quiet=1)
+    left, top, width, height = bridge.js(
+        "var c = plot('view').getWorld().renderer.domElement.getBoundingClientRect();"
+        "var v = views.view.el.getBoundingClientRect();"
+        "return [c.left - v.left, c.top - v.top, c.width, c.height];")
+
+    bridge.click(left + 0.3 * width, top + 0.4 * height)
+    at = bridge.js("return window.clickedAt")
+
+    assert [at["x"], at["y"]] == pytest.approx([-0.4, 0.2], abs=0.02)

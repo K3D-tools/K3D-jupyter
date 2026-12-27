@@ -403,6 +403,11 @@ module.exports = function objectsApi(self, context) {
             objects.forEach((object) => {
                 if (!object || !register(object)) { return; }
 
+                // here and not in the panel, which does not exist with the menu off
+                if (object.json.type === 'VolumeSlice' && self.parameters.sliceViewerObjectId === -1) {
+                    self.setSliceViewer(object.json);
+                }
+
                 objectsGUIProvider.update(self, object.json, GUI.objects, null);
 
                 // a mask that arrives after the slices were set is sectioned with the next frame
@@ -486,6 +491,11 @@ module.exports = function objectsApi(self, context) {
                 }
 
                 register(object);
+
+                // here and not in the panel, which does not exist with the menu off
+                if (object.json.type === 'VolumeSlice' && self.parameters.sliceViewerObjectId === -1) {
+                    self.setSliceViewer(object.json);
+                }
 
                 if (timeSeriesReload !== true) {
                     objectsGUIProvider.update(self, object.json, GUI.objects, changes);
