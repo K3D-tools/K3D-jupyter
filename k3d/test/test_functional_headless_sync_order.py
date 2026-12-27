@@ -98,3 +98,21 @@ def test_a_screenshot_and_a_camera_reset_need_no_sync_before_them(bundle, reques
         assert len(first) > 1000
     finally:
         remote.close()
+
+
+def test_a_grid_that_does_not_fit_keeps_its_box_from_the_first_sync(bundle, request):
+    if request.config.getoption("--no-browser"):
+        pytest.skip("needs a browser")
+
+    plot = k3d.plot(grid_auto_fit=False, antialias=0)
+    plot += k3d.points(POSITIONS, point_size=0.3)
+    remote = k3d_remote(plot, get_headless_driver(), port=0, width=320, height=240)
+
+    try:
+        remote.sync(hold_until_refreshed=True)
+        # the far plane is set from the grid: 15 half diagonals of [-1, 1] ** 3
+        far = remote.browser.execute_script("return K3DInstance.getWorld().camera.far;")
+    finally:
+        remote.close()
+
+    assert far == pytest.approx(15 * 3 ** 0.5, rel=1e-3)

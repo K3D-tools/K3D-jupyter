@@ -48,6 +48,9 @@
             backend: new URLSearchParams(location.search).get('backend') || 'auto',
             logarithmicDepthBuffer: plot.logarithmicDepthBuffer,
             antialias: plot.antialias,
+            // before the objects, or the grid fits itself to the first ones
+            gridAutoFit: plot.gridAutoFit,
+            grid: plot.grid,
           }
         );
       }
