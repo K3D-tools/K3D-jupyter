@@ -50,7 +50,8 @@ def test_ao_points_3d():
     pytest.plot.ao_radius = 0.05
     pytest.plot.ao_strength = 3.0
 
-    compare("advanced_ao_points_3d", modes=("advanced",))
+    # AO at a silhouette rounds differently from one CPU to another
+    compare("advanced_ao_points_3d", modes=("advanced",), max_mismatched_pixels=2)
 
 
 def test_ao_points_3d_responds_to_traits():
