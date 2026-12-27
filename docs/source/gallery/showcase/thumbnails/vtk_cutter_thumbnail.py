@@ -2,11 +2,10 @@ import os
 
 import numpy as np
 import vtk
+from vtk.util import numpy_support
 
 import k3d
 from k3d.headless import get_headless_driver, k3d_remote
-
-numpy_support = vtk.util.numpy_support
 
 
 def generate():
