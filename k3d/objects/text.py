@@ -1,9 +1,17 @@
 """Text objects for K3D."""
 
 import numpy as np
-from traitlets import Bool, Unicode
+from traitlets import Bool, Enum, Unicode
 
-from ..helpers import Array, Float, Int, array_serialization_wrap, get_bounding_box_point
+from ..helpers import (
+    Array,
+    Float,
+    Int,
+    _flatten_frames,
+    array_serialization_wrap,
+    get_bounding_box_point,
+    minmax,
+)
 from .base import EPSILON, Drawable, SingleOrList, TimeSeries
 
 
@@ -137,7 +145,7 @@ class Label(Drawable):
     """
 
     type = Unicode(read_only=True).tag(sync=True)
-    mode = Unicode().tag(sync=True)
+    mode = Enum(["dynamic", "local", "side"], default_value="dynamic").tag(sync=True)
     text = TimeSeries(SingleOrList(Unicode())).tag(sync=True)
     is_html = Bool(False).tag(sync=True)
     position = TimeSeries(Array(dtype=np.float32)).tag(
@@ -211,4 +219,6 @@ class TextureText(Drawable):
         self.set_trait("type", "TextureText")
 
     def get_bounding_box(self):
-        return get_bounding_box_point(self.position, self.model_matrix)
+        radius = 0.5 * minmax(_flatten_frames(self.size))[1]
+
+        return get_bounding_box_point(self.position, self.model_matrix, radius)

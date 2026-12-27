@@ -22,7 +22,7 @@ Examples
     # Example from helpers.array_serialization_wrap
 
     def array_serialization_wrap(name):
-    return {
-        "to_json": (lambda input, obj: to_json(name, input, obj)),
-        "from_json": from_json,
-    }
+        return {
+            "to_json": (lambda input, obj: to_json(name, input, obj)),
+            "from_json": from_json,
+        }

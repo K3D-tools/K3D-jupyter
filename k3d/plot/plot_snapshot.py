@@ -1,13 +1,14 @@
 import base64
+import re
+import uuid
 from functools import wraps
 from typing import Any, Callable, Generator, List, Optional
 from typing import Dict as TypingDict
 
-import numpy as np
-
 from .._version import __version__ as version
-from ..helpers import environment_to_json, screenshot_encoding
+from ..helpers import environment_to_json, screenshot_encoding, to_plain
 from ..objects import create_object
+from ..objects.utils import object_attributes, without_series_marks
 
 # Snapshot key -> trait name. One mapping used for both saving and restoring, so the JS-facing
 # key names cannot drift apart from the Python side.
@@ -81,24 +82,41 @@ _PLOT_PARAMS = (
 )
 
 
-def _msgpack_safe(value: Any) -> Any:
-    """Return `value` with numpy types replaced by plain Python equivalents.
-
-    The grid/camera/clipping_planes traits are ListOrArray and accept ndarrays, and casting one
-    to a list leaves numpy scalars behind, which msgpack cannot pack.
-    """
-    if isinstance(value, np.ndarray):
-        return value.tolist()
-    if isinstance(value, np.generic):
-        return value.item()
-    if isinstance(value, dict):
-        return {k: _msgpack_safe(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_msgpack_safe(v) for v in value]
-    return value
+def _inline_script(code: str) -> str:
+    """JavaScript as it can stand inside <script>, where the HTML parser reads it first."""
+    # "<!--" followed by "<script" would keep the element open past its own closing tag
+    return re.sub(r"<(?=/script|!--[\s\S]*<script)", r"\\x3C", code, flags=re.IGNORECASE)
 
 
 class PlotSnapshotMixin:
+    def _feed(
+            self,
+            generator: Generator[Any, Any, None],
+            trait: str,
+            decode: Callable[[str], Any],
+            finished: Callable[[], None] = lambda: None,
+    ) -> None:
+        """Run the generator, sending it each new value of `trait`, until it ends or raises."""
+
+        def step(value: Any) -> None:
+            ended = True
+
+            try:
+                generator.send(value)
+                ended = False
+            except StopIteration:
+                pass
+            finally:
+                if ended:
+                    self.unobserve(send_new_value, trait)
+                    finished()
+
+        def send_new_value(change: Any) -> None:
+            step(decode(change.new))
+
+        self.observe(send_new_value, trait)
+        step(None)
+
     def fetch_screenshot(
             self, only_canvas: bool = False, format: Optional[str] = None, quality: Optional[float] = None
     ) -> None:
@@ -117,6 +135,16 @@ class PlotSnapshotMixin:
 
         .. versionchanged:: 3.3.1
            format and quality.
+
+        Parameters
+        ----------
+        only_canvas : bool, optional
+            Leave out what is drawn over the canvas: labels, texts and the colour legend.
+            Default is False.
+        format : str, optional
+            "png", "webp" or "jpeg". Default is None: PNG, or what the decorator chose.
+        quality : float, optional
+            0..1 for WebP and JPEG. Default is None: the browser's default.
         """
         default_format, default_quality = getattr(self, "_screenshot_encoding", ("png", None))
 
@@ -127,9 +155,7 @@ class PlotSnapshotMixin:
 
         mime, quality = screenshot_encoding(format, quality)
 
-        self.send(
-            {"msg_type": "fetch_screenshot", "only_canvas": only_canvas, "mime": mime, "quality": quality}
-        )
+        self._ask("fetch_screenshot", "screenshot", only_canvas=only_canvas, mime=mime, quality=quality)
 
     def yield_screenshots(
             self,
@@ -146,6 +172,16 @@ class PlotSnapshotMixin:
 
         .. versionchanged:: 3.3.1
            format and quality.
+
+        Parameters
+        ----------
+        generator_function : callable, optional
+            A generator function that calls :meth:`fetch_screenshot` and then yields to receive
+            the image as `bytes`. Left out when the decorator is used with arguments.
+        format : str, optional
+            "png", "webp" or "jpeg". Default is "png".
+        quality : float, optional
+            0..1 for WebP and JPEG. Default is None: the browser's default.
         """
         # checked now, so a bad pair fails at the decorator rather than at the first frame;
         # stored as written, for fetch_screenshot to validate again the same way
@@ -155,24 +191,11 @@ class PlotSnapshotMixin:
         def decorate(function: Callable[[], Generator[bytes, None, None]]) -> Callable[[], None]:
             @wraps(function)
             def inner() -> None:
-                generator = function()
-
-                def finish() -> None:
-                    self.unobserve(send_new_value, "screenshot")
+                def reset() -> None:
                     self._screenshot_encoding = ("png", None)
 
-                def send_new_value(change: Any) -> None:
-                    try:
-                        generator.send(base64.b64decode(change.new))
-                    except StopIteration:
-                        finish()
-
                 self._screenshot_encoding = chosen
-                self.observe(send_new_value, "screenshot")
-                try:
-                    generator.send(None)
-                except StopIteration:
-                    finish()
+                self._feed(function(), "screenshot", base64.b64decode, reset)
 
             return inner
 
@@ -186,10 +209,14 @@ class PlotSnapshotMixin:
 
         The result is a string: a HTML document with this plot embedded.
         This function requires a round-trip of websocket messages. The result will
-        be available after the current cell finishes execution."""
-        self.send(
-            {"msg_type": "fetch_snapshot", "compression_level": compression_level}
-        )
+        be available after the current cell finishes execution.
+
+        Parameters
+        ----------
+        compression_level : int, optional
+            Level of zlib compression of the embedded data, 0 to 9. Default is 9.
+        """
+        self._ask("fetch_snapshot", "snapshot", compression_level=compression_level)
 
     def yield_snapshots(
             self, generator_function: Callable[[], Generator[str, None, None]]
@@ -199,20 +226,16 @@ class PlotSnapshotMixin:
         The generator receives the HTML document as a `str`: unlike screenshots, the frontend
         stores this trait as raw HTML (js/src/k3d.js sets it from getHTMLSnapshot), so there is
         nothing to base64-decode.
+
+        Parameters
+        ----------
+        generator_function : callable
+            A generator function that calls :meth:`fetch_snapshot` and then yields to receive it.
         """
 
         @wraps(generator_function)
         def inner() -> None:
-            generator = generator_function()
-
-            def send_new_value(change: Any) -> None:
-                try:
-                    generator.send(change.new)
-                except StopIteration:
-                    self.unobserve(send_new_value, "snapshot")
-
-            self.observe(send_new_value, "snapshot")
-            generator.send(None)
+            self._feed(generator_function(), "snapshot", str)
 
         return inner
 
@@ -238,8 +261,11 @@ class PlotSnapshotMixin:
         object to shader='mesh' is enough to bring it into the export.
 
         The grid, axes, lights and color legend are not part of the model and never exported.
+
+        .. versionchanged:: 3.4.0
+            The model stands upright in the file: glTF is y up, and K3D's z up used to be written as it is.
         """
-        self.send({"msg_type": "fetch_gltf"})
+        self._ask("fetch_gltf", "gltf")
 
     def yield_gltfs(
             self, generator_function: Callable[[], Generator[bytes, None, None]]
@@ -247,26 +273,35 @@ class PlotSnapshotMixin:
         """Decorator for a generator function receiving glTF exports via yield.
 
         The generator receives the .glb file as `bytes`, ready to be written to disk.
+
+        Parameters
+        ----------
+        generator_function : callable
+            A generator function that calls :meth:`fetch_gltf` and then yields to receive it.
         """
 
         @wraps(generator_function)
         def inner() -> None:
-            generator = generator_function()
-
-            def send_new_value(change: Any) -> None:
-                try:
-                    generator.send(base64.b64decode(change.new))
-                except StopIteration:
-                    self.unobserve(send_new_value, "gltf")
-
-            self.observe(send_new_value, "gltf")
-            generator.send(None)
+            self._feed(generator_function(), "gltf", base64.b64decode)
 
         return inner
 
     def get_binary_snapshot(
             self, compression_level: int = 9, voxel_chunks: Optional[List[Any]] = None
     ) -> bytes:
+        """Serialise the plot - its objects, its settings and the k3d version - to bytes.
+
+        The result is zlib-compressed msgpack: what `get_snapshot` embeds in the HTML, what a
+        pickled plot stores, and what `load_binary_snapshot` reads back.
+
+        Parameters
+        ----------
+        compression_level : int, optional
+            Level of zlib compression, 0 to 9. Default is 9.
+        voxel_chunks : list, optional
+            Voxel chunks to store with the plot. Default is None: the plot's own `voxel_chunks`,
+            if it has any.
+        """
         import zlib
 
         import msgpack
@@ -280,25 +315,55 @@ class PlotSnapshotMixin:
         return zlib.compress(data, compression_level)
 
     def load_binary_snapshot(self, data: bytes) -> tuple:
+        """Apply the bytes of `get_binary_snapshot` to this plot: settings are set, objects added.
+
+        Returns the decoded snapshot and the list of voxel chunks it carried.
+
+        Parameters
+        ----------
+        data : bytes
+            What `get_binary_snapshot` returned, or the content of a .k3d file.
+        """
         import zlib
 
         import msgpack
 
-        data = msgpack.unpackb(zlib.decompress(data))
-        self.voxel_chunks = []
+        # the browser packs a typed array as an extension type, whose data are the plain bytes
+        data = msgpack.unpackb(zlib.decompress(data), strict_map_key=False, ext_hook=lambda code, raw: raw)
+        chunks = []
         if "plot" in data:
             self.set_plot_params(data["plot"])
         if "objects" in data:
             for o in data["objects"]:
-                self += create_object(o)
+                cls, attributes = object_attributes(o)
+                known = next((mine for mine in self.objects if mine.id == attributes.get("id")), None)
+
+                # the snapshot of this very plot: its objects go back to what they were
+                if isinstance(known, cls):
+                    with known.hold_trait_notifications():
+                        for name, value in attributes.items():
+                            if name != "id":
+                                setattr(known, name, value)
+                else:
+                    self += create_object(o)
         if "chunkList" in data:
-            for o in data["chunkList"]:
-                self.voxel_chunks.append(create_object(o, True))
-        return data, self.voxel_chunks
+            # a dict by id when the browser wrote it
+            listed = data["chunkList"]
+            chunks = [create_object(o, True) for o in (listed.values() if isinstance(listed, dict) else listed)]
+            loaded = {chunk.id for chunk in chunks}
+            self.voxel_chunks = [chunk for chunk in self.voxel_chunks if chunk.id not in loaded] + chunks
+        return data, chunks
 
     def get_binary_snapshot_objects(
             self, voxel_chunks: Optional[List[Any]] = None
     ) -> TypingDict[str, List[Any]]:
+        """The plot's objects, and the given voxel chunks, in their binary wire form.
+
+        Parameters
+        ----------
+        voxel_chunks : list, optional
+            Voxel chunks to include. Default is None: none.
+        """
         if voxel_chunks is None:
             voxel_chunks = []
         snapshot = {"objects": [], "chunkList": []}
@@ -313,7 +378,19 @@ class PlotSnapshotMixin:
             voxel_chunks: Optional[List[Any]] = None,
             additional_js_code: str = "",
     ) -> str:
-        """Produce on the Python side a HTML document with the current plot embedded."""
+        """Produce on the Python side a HTML document with the current plot embedded.
+
+        Parameters
+        ----------
+        compression_level : int, optional
+            Level of zlib compression of the embedded data, 0 to 9. Default is 9.
+        voxel_chunks : list, optional
+            Voxel chunks to store with the plot. Default is None: the plot's own `voxel_chunks`,
+            if it has any.
+        additional_js_code : str, optional
+            JavaScript run in the document once the plot is loaded, after the plot's own
+            `additional_js_code`. Default is an empty string.
+        """
         import datetime
         import os
         import zlib
@@ -349,7 +426,7 @@ class PlotSnapshotMixin:
             # that trait carries anywidget's range, so the unpkg URL came out as k3d@~0.9.*
             template = template.replace("[VERSION]", version)
             template = template.replace("[HEIGHT]", str(self.height))
-            template = template.replace("[ID]", str(id(self)))
+            template = template.replace("[ID]", str(uuid.uuid4().int))
         # the title of every template carries it, and an unsubstituted placeholder is what a
         # viewer saw in its tab
         template = template.replace(
@@ -358,7 +435,7 @@ class PlotSnapshotMixin:
         )
         template = template.replace("[DATA]", base64.b64encode(data).decode("utf-8"))
         return template.replace("[ADDITIONAL]",
-                                    self.additional_js_code + '\n' + additional_js_code)
+                                    _inline_script(self.additional_js_code + '\n' + additional_js_code))
 
     def get_plot_params(self) -> dict:
         """Plot settings in the wire format shared with the JS side.
@@ -372,7 +449,7 @@ class PlotSnapshotMixin:
                 # a user map goes as a typed array, not a nested list
                 params[key] = environment_to_json(value, self)
             else:
-                params[key] = _msgpack_safe(value)
+                params[key] = to_plain(value)
         return params
 
     def set_plot_params(self, params: TypingDict[str, Any]) -> None:
@@ -384,4 +461,10 @@ class PlotSnapshotMixin:
         for key, value in params.items():
             trait = by_key.get(key)
             if trait is not None:
+                if value is None and not self.traits()[trait].allow_none:
+                    continue  # older browsers wrote null for what was never set
+                if trait == "custom_data":
+                    value = without_series_marks(value)
+                elif isinstance(value, dict):
+                    value = {k: v for k, v in value.items() if k != "timeSeries"}  # a mark of the browser's
                 setattr(self, trait, value)

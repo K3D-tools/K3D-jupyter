@@ -101,9 +101,9 @@ Bytes instead of a file
 ^^^^^^^^^^^^^^^^^^^^^^^
 
 A ``.glb`` holds everything it needs, so its bytes are enough - from the network, from a
-database, or from K3D's own export, which is z-up already:
+database, or from K3D's own export:
 
 .. code-block:: python3
 
-    blob = plot.fetch_gltf()            # what this plot exports
-    copy = k3d.glb(blob, up='z')
+    blob = b64decode(plot.gltf)         # what plot.fetch_gltf() left there
+    copy = k3d.glb(blob)

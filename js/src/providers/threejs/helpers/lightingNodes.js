@@ -10,6 +10,7 @@ const RECIPROCAL_PI = 0.3183098861837907;
 const EPSILON = 1e-6;
 // the kit's four, and room for the plot's own lights as these shaders take them (lighting.js)
 const MAX_DIR_LIGHTS = 8;
+let warned = false;
 
 function createLightNodes(world) {
     const directions = [];
@@ -66,6 +67,11 @@ function createLightNodes(world) {
 
         extra.forEach((light) => {
             if (count >= MAX_DIR_LIGHTS) {
+                if (!warned) {
+                    console.warn(`K3D: points and volumes take ${MAX_DIR_LIGHTS} lights at once, the rest is left out`);
+                    warned = true;
+                }
+
                 return;
             }
 

@@ -75,6 +75,8 @@ function generateGreedyVoxelMesh(chunk, colorMap, voxelSize, calculateOutlines, 
     const voxelsIsArray = chunk.voxels instanceof Uint8Array;
     const maxSize = Math.max.apply(null, chunk.size);
     const mask = new Array((maxSize + 1) * (maxSize + 1)).fill(0);
+    // faces of the mask the next chunk draws
+    const foreign = new Array(mask.length).fill(false);
     let d;
     let x;
     let u;
@@ -165,6 +167,23 @@ function generateGreedyVoxelMesh(chunk, colorMap, voxelSize, calculateOutlines, 
     const q = [1, width, width * height];
     const qxyz = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 
+    // whether no chunk before this one along u draws the edge at the corner x of the plane x[d]
+    function isFirst(x, d, u) {
+        if (chunk.offset[u] === 0 || voxelsIsArray) {
+            return chunk.offset[u] === 0;
+        }
+
+        const at = [x[0], x[1], x[2]];
+
+        at[u] -= 1;
+
+        const above = at[d] < dims[d] ? chunk.voxels.get(at[0], at[1], at[2]) : -1;
+
+        at[d] -= 1;
+
+        return above === -1 && (at[d] < 0 || chunk.voxels.get(at[0], at[1], at[2]) === -1);
+    }
+
     for (d = 0; d < 3; d++) {
         x = [0, 0, 0];
         u = (d + 1) % 3;
@@ -172,12 +191,13 @@ function generateGreedyVoxelMesh(chunk, colorMap, voxelSize, calculateOutlines, 
 
         // the plane at `ending` is the next chunk's lower boundary too. On a dense grid the
         // chunks tile it, so that chunk draws it and this one stops one plane short; a group of
-        // chunks may have gaps, so there it keeps drawing its own top face.
+        // chunks may have gaps, so there it draws its own top face, but only over a gap.
         const last = (voxelsIsArray && ending[d] < dims[d]) ? ending[d] - 1 : ending[d];
 
         for (x[d] = -1 + chunk.offset[d]; x[d] < last;) {
             // Compute mask
             let maskFilled = false;
+            const isShared = x[d] === ending[d] - 1 && ending[d] < dims[d];
 
             // compute last layer only if we are on edge of whole data
             for (x[v] = chunk.offset[v], n = 0; x[v] < extendedEnding[v]; x[v]++) {
@@ -195,6 +215,8 @@ function generateGreedyVoxelMesh(chunk, colorMap, voxelSize, calculateOutlines, 
                             ? chunk.voxels.get(x[0] + qxyz[d][0], x[1] + qxyz[d][1], x[2] + qxyz[d][2])
                             : -1);
                     }
+
+                    foreign[n] = isShared && b !== -1;
 
                     if (a === b || (a > 0 && b > 0 && !transparent)) {
                         mask[n] = 0;
@@ -230,26 +252,34 @@ function generateGreedyVoxelMesh(chunk, colorMap, voxelSize, calculateOutlines, 
                     x[u] = chunk.offset[u];
                     x[v] = j;
 
-                    if (chunk.offset[u] === 0 && mask[n] !== 0) {
+                    if (mask[n] !== 0 && !foreign[n] && isFirst(x, d, u)) {
                         makeOutline(outlines, x, v, outlineIndex++);
                     }
 
                     for (i = chunk.offset[u]; i < extendedEnding[u] - 1; i++, n++) {
                         x[u] = i + 1;
 
-                        if (mask[n] !== mask[n + 1]) {
+                        if (mask[n] !== mask[n + 1] && !(foreign[n] && foreign[n + 1])) {
                             makeOutline(outlines, x, v, outlineIndex++);
                         }
                     }
 
                     x[u] = ending[u];
 
-                    if (i === dims[u] - 1 && mask[n] !== 0) {
+                    if (i === dims[u] - 1 && mask[n] !== 0 && !foreign[n]) {
                         makeOutline(outlines, x, v, outlineIndex++);
                     }
 
                     n += 1;
                 }
+            }
+
+            if (isShared) {
+                foreign.forEach((isForeign, i) => {
+                    if (isForeign) {
+                        mask[i] = 0;
+                    }
+                });
             }
 
             // Generate mesh for mask using lexicographic ordering

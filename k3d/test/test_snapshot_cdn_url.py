@@ -30,3 +30,11 @@ def test_online_and_inline_snapshots_point_at_this_k3d_on_unpkg():
 def test_full_snapshot_needs_no_cdn():
     # `full` inlines the bundle, so it must not reference unpkg at all
     assert not UNPKG.search(_snapshot("full"))
+
+
+def test_inline_snapshots_of_one_plot_share_no_ids():
+    """Two of them on one page would both draw in the frame of the first."""
+    plot = k3d.plot(snapshot_type="inline")
+    ids = [re.search(r'canvasTarget_(\w+)', plot.get_snapshot()).group(1) for _ in range(2)]
+
+    assert ids[0] != ids[1]

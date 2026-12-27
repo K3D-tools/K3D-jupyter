@@ -1,19 +1,28 @@
 const threeMeshBVH = require('three-mesh-bvh');
 const StandardInteractions = require('../interactions/StandardCallback');
+const sectionIntersect = require('../interactions/SectionIntersect');
 
 module.exports = {
     init(config, object, K3D, InteractionsCallback, geometry, Intersect) {
+        const isSection = object.isLineSegments && Boolean(object.material.uniforms.slicePlanes);
+
+        if (isSection) {
+            Intersect = sectionIntersect;
+        }
+
         object.startInteraction = function () {
             if (!object.interactions) {
                 if (typeof (geometry) === 'undefined') {
                     geometry = object.geometry;
                 }
 
-                // indirect keeps the index buffer as it came, so faceIndex stays the triangle
-                // number the user sent; the points path maps the slot itself and needs the sort
-                object.geometry.boundsTree = new threeMeshBVH.MeshBVH(geometry, {
-                    indirect: typeof (Intersect) === 'undefined',
-                });
+                if (!isSection) {
+                    // indirect keeps the index buffer as it came, so faceIndex stays the triangle
+                    // number the user sent; the points path maps the slot itself and needs the sort
+                    object.geometry.boundsTree = new threeMeshBVH.MeshBVH(geometry, {
+                        indirect: typeof (Intersect) === 'undefined',
+                    });
+                }
 
                 if (InteractionsCallback) {
                     object.interactions = InteractionsCallback(object, K3D);

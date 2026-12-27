@@ -1,7 +1,8 @@
 const THREE = require('three');
 const BufferGeometryUtils = require('three/examples/jsm/utils/BufferGeometryUtils');
 const { areAllChangesResolve } = require('../helpers/Fn');
-const { commonUpdate } = require('../helpers/Fn');
+const { applyModelMatrix, commonUpdate } = require('../helpers/Fn');
+const { refreshBounds } = require('../helpers/liveFields');
 
 /**
  * Loader strategy to handle STL object
@@ -20,7 +21,6 @@ module.exports = {
         config.metalness = typeof (config.metalness) !== 'undefined' ? config.metalness : 0.0;
 
         const loader = new THREE.STLLoader();
-        const modelMatrix = new THREE.Matrix4();
         const MaterialConstructor = config.wireframe ? THREE.MeshBasicMaterial : THREE.MeshStandardMaterial;
         // MeshBasicMaterial warns about every lighting parameter, so the wireframe branch gets none
         let material = new MaterialConstructor(config.wireframe ? {
@@ -58,6 +58,7 @@ module.exports = {
                 roughness: config.roughness,
                 metalness: config.metalness,
                 vertexColors: true,
+                flatShading: config.flat_shading,
                 wireframe: config.wireframe,
             });
         }
@@ -69,19 +70,17 @@ module.exports = {
         }
 
         if (config.flat_shading === false) {
+            // the normals of the file are its facets', and would keep every corner apart
+            geometry.deleteAttribute('normal');
             geometry = BufferGeometryUtils.mergeVertices(geometry);
             geometry.computeVertexNormals();
         }
 
         const object = new THREE.Mesh(geometry, material);
 
-        geometry.computeBoundingSphere();
-        geometry.computeBoundingBox();
+        refreshBounds(geometry);
 
-        modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-        object.applyMatrix4(modelMatrix);
-
-        object.updateMatrixWorld();
+        applyModelMatrix(object, config.model_matrix);
 
         return Promise.resolve(object);
     },
@@ -91,7 +90,10 @@ module.exports = {
 
         if (typeof (changes.color) !== 'undefined' && !changes.color.timeSeries
             && obj.material && obj.material.color) {
-            obj.material.color.set(changes.color);
+            // the colours of the file stand on their own, as in create()
+            if (!obj.material.vertexColors) {
+                obj.material.color.set(changes.color);
+            }
 
             resolvedChanges.color = null;
         }

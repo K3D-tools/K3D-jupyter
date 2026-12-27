@@ -34,11 +34,8 @@ Examples
               'coord': chunk2['coord'],
               'multiple': chunk2['multiple']}]
 
-    ids = [chunk1['id'], chunk2['id']]
-
     plt_voxels_group = k3d.voxels_group(space_size=[10, 10, 10],
-                                        voxels_group=group,
-                                        chunks_ids=ids)
+                                        voxels_group=group)
 
     plot = k3d.plot()
     plot += plt_voxels_group

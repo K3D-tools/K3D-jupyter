@@ -15,6 +15,13 @@ module.exports = {
             cache[name] = read === null
                 ? Promise.resolve(null)
                 : Promise.resolve().then(() => read(name)).then((bytes) => bytes || null, () => null);
+
+            // a file that did not come this time is asked for again
+            cache[name].then((bytes) => {
+                if (bytes === null) {
+                    delete cache[name];
+                }
+            });
         }
 
         return cache[name];

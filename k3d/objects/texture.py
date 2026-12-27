@@ -27,7 +27,8 @@ class Texture(DrawableWithCallback):
             Format of the data, it should be the second part of MIME format of type 'image/',
             for example 'jpeg', 'png', 'gif', 'tiff'.
         attribute: `array_like`.
-            Array of float attribute for the color mapping, coresponding to each pixels.
+            Array of float attribute for the color mapping, coresponding to each pixels, or a dict of
+            them for a time series.
         color_map: `list`.
             A list of float quadruplets (attribute value, R, G, B), sorted by attribute value. The first
             quadruplet should have value 0.0, the last 1.0; R, G, B are RGB color components in the range 0.0 to 1.0.
@@ -49,7 +50,7 @@ class Texture(DrawableWithCallback):
     type = Unicode(read_only=True).tag(sync=True)
     binary = Bytes(allow_none=True).tag(sync=True, **array_serialization_wrap("binary"))
     file_format = Unicode(allow_none=True).tag(sync=True)
-    attribute = Array().tag(sync=True, **array_serialization_wrap("attribute"))
+    attribute = TimeSeries(Array()).tag(sync=True, **array_serialization_wrap("attribute"))
     puv = Array(dtype=np.float32).tag(sync=True, **array_serialization_wrap("puv"))
     color_map = Array(dtype=np.float32).tag(
         sync=True, **array_serialization_wrap("color_map")
@@ -63,6 +64,8 @@ class Texture(DrawableWithCallback):
         sync=True, **array_serialization_wrap("model_matrix")
     )
 
+    _color_range_sources = ("attribute",)
+
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
@@ -72,7 +75,7 @@ class Texture(DrawableWithCallback):
         puv = np.asarray(self.puv, dtype=np.float64).flatten()
 
         if puv.shape[0] != 9:
-            return get_bounding_box(self.model_matrix)
+            return get_bounding_box(self.model_matrix, [-0.5, 0.5, -0.5, 0.5, 0.0, 0.0])
 
         # the quad is p, p + u, p + v, p + u + v - not the unit square
         p, u, v = puv[0:3], puv[3:6], puv[6:9]

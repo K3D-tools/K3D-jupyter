@@ -41,7 +41,7 @@ classifiers = [
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    # stops at 3.12: that is what test.yml runs
+    # test.yml runs 3.12 only; 3.9-3.11 are declared, not tested in CI
     "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -56,7 +56,7 @@ dependencies = [
     "deepcomparer",
     "numpy",
     "traitlets",
-    "traittypes",
+    "traittypes>=0.2",
 ]
 dynamic = ["version"]
 
@@ -72,13 +72,18 @@ Issues = "https://github.com/K3D-tools/K3D-jupyter/issues"
 Changelog = "https://github.com/K3D-tools/K3D-jupyter/releases"
 
 [project.optional-dependencies]
+# k3d.headless: a browser driven from a script; Chrome itself is the user's to install
+headless = [
+    "flask",
+    "selenium",
+]
 dev = [
     "build",
     "flask",
     "jupyterlab",
     "notebook",
     # pinned like the Chrome version is: pixelmatch decides whether a visual test passes
-    "pixelmatch==0.4.0",
+    "pixelmatch==0.4.0; python_version >= '3.10'",
     "ruff",
     "pytest",
     # one browser per worker: the suite is serial by construction, not by necessity
@@ -91,17 +96,23 @@ dev = [
     # Draco-compressed glTF, read by k3d.glb / k3d.gltf when installed
     "DracoPy"
 ]
-# these cover all packages necessary to run the notebooks in `examples/`
+# what the notebooks in `examples/` import; snowflake_film.ipynb also wants cupy, left to the user
 examples = [
     "flask",
+    "laspy",
     "matplotlib",
     "nibabel",
-    "numba",
     "opencv-python",
+    "pandas",
+    "pillow",
     "pyunpack",
+    "pyvista",
     "scikit-image",
     "scikit-learn",
     "scipy",
+    "selenium",
+    "SimpleITK",
+    "six",
     "tqdm",
     "vtk",
     "DracoPy"
@@ -205,8 +216,6 @@ npm = [
 line-length = 120
 # matches requires-python; raise both together
 target-version = "py39"
-# an archived copy of the 2.1.0 test notebook, not maintained code
-extend-exclude = ["examples/old"]
 
 [tool.ruff.lint]
 # pycodestyle (E, W), pyflakes (F), import order (I), bugbear (B), comprehensions (C4),

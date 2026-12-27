@@ -32,6 +32,11 @@ function runOnEveryPlot(id, cb) {
     });
 }
 
+// the views of one plot on this page, oldest first
+function viewsOf(model) {
+    return REG.plots.filter((v) => v.K3DInstance && v.model.get('_plot_id') === model.get('_plot_id'));
+}
+
 function deserialized(model, key) {
     return serialize.deserialize(model.get(key));
 }
@@ -170,21 +175,96 @@ function attrsOf(model) {
     return attrs;
 }
 
-function saveChanges(model, key, value) {
+function saveChanges(model, key, value, { owner = model, always = false } = {}) {
     // model.set fires 'change:' listeners synchronously - the bridges below must not
     // reload the scene for a change the scene itself just produced (a second reload
     // in the same tick double-creates the object and orphans one copy)
-    model._k3dOwnChange = (model._k3dOwnChange || 0) + 1;
+    owner._k3dOwnChange = (owner._k3dOwnChange || 0) + 1;
 
     // the comm can be gone (kernel restart, page teardown) - a failed echo must not throw
     try {
-        model.set(key, value);
+        if (always) {
+            // painting voxels edits the very array the model holds, which then equals the new value
+            model.set(key, null);
+        }
+
+        // a copy: the scene edits its arrays in place, and a model holding the same one sees no change
+        model.set(key, _.cloneDeep(value));
         model.save_changes();
     } catch (e) {
-        console.log(e);
+        console.warn(e);
     } finally {
-        model._k3dOwnChange -= 1;
+        owner._k3dOwnChange -= 1;
     }
+}
+
+// the kernel reads what is sent during a cell after it: each time and camera names the one set in
+// Python it follows, so that an older one does not undo it, and the last correction seen here
+function saveAnswered(view, key, value) {
+    view._k3dOwnChange = (view._k3dOwnChange || 0) + 1;
+    view.model.set(`_${key}_answer`, [
+        view.model.get(`_${key}_rev`), _.cloneDeep(value), view.model.get(`_${key}_fix`),
+    ]);
+    view._k3dOwnChange -= 1;
+    saveChanges(view.model, key, value, { owner: view });
+}
+
+// whether the controls made something else of a camera than its rounding
+function isCorrected(camera, asked) {
+    const reach = Math.max(...asked.map(Math.abs));
+
+    return asked.length === 9 && camera.some((v, i) => Math.abs(v - asked[i]) > (i < 6 ? reach : 1) * 1e-6);
+}
+
+// a notebook server drops a message over 10 MB, and the widget then waits for its receipt for good
+const PART = 2000000;
+
+/**
+ * Answers the kernel in messages of a size that gets through; k3d/_widget.py puts them together.
+ * @param {String|Uint8Array} value bytes are the msgpack of the trait's wire form
+ * @param {Number} request the question answered: another page may answer it too
+ */
+function sendAnswer(model, key, value, request = null) {
+    const parts = [];
+
+    for (let start = 0, end; start === 0 || start < value.length; start = end) {
+        end = Math.min(start + PART, value.length) || 1;
+
+        // both halves of a surrogate pair travel together
+        if (end < value.length && typeof (value) === 'string' && (value.charCodeAt(end - 1) & 0xFC00) === 0xD800) {
+            end += 1;
+        }
+
+        parts.push(value.slice(start, end));
+    }
+
+    const answer = {
+        msg_type: 'answer', key, request, sender: Math.random(), count: parts.length,
+    };
+
+    // the comm can be gone, as in saveChanges
+    try {
+        parts.forEach((part) => {
+            if (typeof (part) === 'string') {
+                model.send({ ...answer, part });
+            } else {
+                model.send(answer, undefined, [part]);
+            }
+        });
+    } catch (e) {
+        console.warn(e);
+    }
+}
+
+// a changed trait goes to the json every view shares, then to each view that does not show it yet
+function applyObjectChange(id, key, value, origin = null) {
+    REG.objects[id].attributes[key] = value;
+
+    REG.plots.forEach((plot) => {
+        if (plot !== origin) {
+            plot.refreshObject(id, { [key]: value });
+        }
+    });
 }
 
 // K3D needs a laid-out node; anywidget can call render before el joins the document
@@ -215,17 +295,7 @@ function initObject({ model }) {
                 return;
             }
 
-            const value = deserialized(model, key);
-
-            attrs[key] = value;
-
-            const changed = {};
-
-            changed[key] = value;
-
-            REG.plots.forEach((plot) => {
-                plot.refreshObject(attrs.id, changed);
-            });
+            applyObjectChange(attrs.id, key, deserialized(model, key));
         });
     });
 
@@ -240,12 +310,22 @@ function initObject({ model }) {
                     shape: property.shape,
                     compression_level: attrs.compression_level,
                 });
+            } else if (Array.isArray(property)) {
+                property = serialize.serialize(property);
+            } else if (property && property.timeSeries) {
+                property = serialize.serialize(_.pickBy(property, (v, k) => k !== 'timeSeries'));
             } else if (_.isObject(property) && property !== null) {
                 // force change detection for plain objects echoed back unchanged
                 property = { ...property, _lastModified: Date.now() };
             }
 
-            saveChanges(model, msg.field, property);
+            const { data, compressed_data: compressed } = property || {};
+
+            if (((compressed || data || {}).byteLength || 0) > PART) {
+                sendAnswer(model, msg.field, msgpack.encode(relayEncodableValue(property)));
+            } else {
+                saveChanges(model, msg.field, property, { always: true });
+            }
         }
 
         if (msg.msg_type === 'shadow_map_update' && attrs.type === 'Volume') {
@@ -280,17 +360,8 @@ function initChunk({ model }) {
 
             attrs[key] = deserialized(model, key);
 
-            Object.keys(REG.objects).forEach((id) => {
-                if (REG.objects[id].attributes.type === 'VoxelsGroup') {
-                    runOnEveryPlot(REG.objects[id].attributes.id, (plot, objInstance) => {
-                        // a hidden group is not in the scene and has no instance to update;
-                        // the edit stays in REG.chunks, which is what rebuilds it
-                        if (objInstance && objInstance.updateChunk) {
-                            objInstance.updateChunk(attrs);
-                        }
-                    });
-                }
-            });
+            // a hidden group has no instance to update: REG.chunks is what rebuilds it
+            REG.plots.filter((plot) => plot.K3DInstance).forEach((plot) => plot.K3DInstance.updateChunk(attrs));
         });
     });
 
@@ -325,9 +396,15 @@ const PLOT_HANDLERS = {
     camera_auto_fit: (v) => v.K3DInstance.setCameraAutoFit(v.model.get('camera_auto_fit')),
     lighting: (v) => v.K3DInstance.setDirectionalLightingIntensity(v.model.get('lighting')),
     time: (v) => {
-        if (v.K3DInstance.parameters.time !== v.model.get('time')) {
+        const { requestedTime, parameters } = v.K3DInstance;
+
+        // the time asked for, not the one shown: it is what a series added later starts at
+        if ((requestedTime === undefined ? parameters.time : requestedTime) !== v.model.get('time')) {
             trackRender(v, v.K3DInstance.setTime(v.model.get('time')));
         }
+    },
+    custom_data: (v) => {
+        v.K3DInstance.parameters.customData = v.model.get('custom_data');
     },
     fps: (v) => v.K3DInstance.setFps(v.model.get('fps')),
     time_speed: (v) => v.K3DInstance.setTimeSpeed(v.model.get('time_speed')),
@@ -356,9 +433,28 @@ const PLOT_HANDLERS = {
     screenshot_scale: (v) => v.K3DInstance.setScreenshotScale(v.model.get('screenshot_scale')),
     voxel_paint_color: (v) => v.K3DInstance.setVoxelPaint(v.model.get('voxel_paint_color')),
     background_color: (v) => v.K3DInstance.setClearColor(v.model.get('background_color')),
+    height: (v) => { v.containerEnvelope.style.height = `${v.model.get('height')}px`; },
     grid: (v) => v.K3DInstance.setGrid(v.model.get('grid')),
     render_on_change: (v) => v.K3DInstance.setRenderOnChange(v.model.get('render_on_change')),
-    camera: (v) => v.K3DInstance.setCamera(v.model.get('camera')),
+    camera: (v) => {
+        const asked = Array.from(v.model.get('camera'));
+
+        // the kernel knows the camera it sent
+        v.pendingCamera = null;
+        v.cameraFromKernel = true;
+
+        try {
+            v.K3DInstance.setCamera(asked);
+        } finally {
+            v.cameraFromKernel = false;
+        }
+
+        const camera = v.K3DInstance.getWorld().controls.getCameraArray();
+
+        if (isCorrected(camera, asked)) {
+            saveAnswered(v, 'camera', camera);
+        }
+    },
     camera_animation: (v) => v.K3DInstance.setCameraAnimation(v.model.get('camera_animation')),
     clipping_planes: (v) => v.K3DInstance.setClippingPlanes(v.model.get('clipping_planes')),
     slice_viewer_mask_object_ids: (v) => v.K3DInstance.setSliceViewerMaskObjects(
@@ -427,6 +523,35 @@ const PLOT_HANDLERS = {
     },
 };
 
+const ANSWERS = {
+    fetch_screenshot(view, {
+        mime = 'image/png', quality, only_canvas: onlyCanvas, request,
+    }) {
+        const { K3DInstance } = view;
+
+        return K3DInstance.getScreenshot(K3DInstance.parameters.screenshotScale, onlyCanvas).then((canvas) => {
+            const url = canvas.toDataURL(mime, quality === null ? undefined : quality);
+
+            // a browser that cannot encode the format quietly hands back a PNG
+            if (!url.startsWith(`data:${mime}`)) {
+                console.warn(`K3D: this browser cannot encode ${mime} screenshots, sending PNG.`);
+            }
+
+            sendAnswer(view.model, 'screenshot', url.split(',')[1], request);
+        });
+    },
+    fetch_snapshot(view, obj) {
+        sendAnswer(view.model, 'snapshot', view.K3DInstance.getHTMLSnapshot(obj.compression_level), obj.request);
+    },
+    fetch_gltf(view, { request }) {
+        return view.K3DInstance.getGLTF().then((glb) => {
+            sendAnswer(view.model, 'gltf', buffer.arrayBufferToBase64(glb), request);
+        }, (e) => {
+            console.error('Failed to export glTF.', e);
+        });
+    },
+};
+
 function renderPlot({ model, el }) {
     const containerEnvelope = window.document.createElement('div');
     const container = window.document.createElement('div');
@@ -451,6 +576,7 @@ function renderPlot({ model, el }) {
 
     const view = {
         model,
+        containerEnvelope,
         K3DInstance: null,
         renderPromises: [],
         objectIds: model.get('object_ids'),
@@ -458,6 +584,8 @@ function renderPlot({ model, el }) {
         lastCameraSync: Date.now(),
         cameraSyncTimeout: null,
         pendingCamera: null,
+        cameraFromKernel: false,
+        autoPlayed: false,
         evalInContext() {
             const K3DInstance = view.K3DInstance;
             // eslint-disable-next-line no-eval
@@ -525,47 +653,14 @@ function renderPlot({ model, el }) {
                 // with a live model in this context the trait sync delivers the same
                 // change - applying the relay copy too would reload twice
                 if (entry && entry.model === null) {
-                    const value = serialize.deserialize(patch.value);
-
-                    entry.attributes[patch.key] = value;
-
-                    const changed = {};
-
-                    changed[patch.key] = value;
-
-                    REG.plots.forEach((plot) => {
-                        plot.refreshObject(patch.id, changed);
-                    });
+                    applyObjectChange(patch.id, patch.key, serialize.deserialize(patch.value));
                 }
             }
 
-            if (obj.msg_type === 'fetch_screenshot') {
-                const mime = obj.mime || 'image/png';
-                const quality = obj.quality === null || obj.quality === undefined ? undefined : obj.quality;
-
-                view.K3DInstance.getScreenshot(view.K3DInstance.parameters.screenshotScale, obj.only_canvas)
-                    .then((canvas) => {
-                        const url = canvas.toDataURL(mime, quality);
-
-                        // a browser that cannot encode the format quietly hands back a PNG
-                        if (!url.startsWith(`data:${mime}`)) {
-                            console.warn(`K3D: this browser cannot encode ${mime} screenshots, sending PNG.`);
-                        }
-
-                        saveChanges(model, 'screenshot', url.split(',')[1]);
-                    });
-            }
-
-            if (obj.msg_type === 'fetch_snapshot') {
-                saveChanges(model, 'snapshot', view.K3DInstance.getHTMLSnapshot(obj.compression_level));
-            }
-
-            if (obj.msg_type === 'fetch_gltf') {
-                view.K3DInstance.getGLTF().then((glb) => {
-                    saveChanges(model, 'gltf', buffer.arrayBufferToBase64(glb));
-                }, (e) => {
-                    console.error('Failed to export glTF.', e);
-                });
+            // one answer to one question, however many views show the plot
+            if (ANSWERS[obj.msg_type] && viewsOf(model)[0] === view) {
+                // what was sent before the question is part of the answer
+                Promise.allSettled(view.renderPromises).then(() => ANSWERS[obj.msg_type](view, obj));
             }
 
             if (obj.msg_type === 'start_auto_play') {
@@ -573,7 +668,14 @@ function renderPlot({ model, el }) {
             }
 
             if (obj.msg_type === 'stop_auto_play') {
+                const played = view.autoPlayed;
+
                 view.K3DInstance.stopAutoPlay();
+
+                // nothing to stop, but the time picked here was refused together with the ticks
+                if (!played && viewsOf(model)[0] === view && !viewsOf(model).some((v) => v.autoPlayed)) {
+                    saveAnswered(view, 'time', view.K3DInstance.parameters.time);
+                }
             }
 
             if (obj.msg_type === 'reset_camera') {
@@ -584,11 +686,18 @@ function renderPlot({ model, el }) {
                 if (view.renderPromises.length === 0) {
                     view.K3DInstance.refreshAfterObjectsChange(false, true);
                 } else {
-                    Promise.all(view.renderPromises).then((values) => {
+                    // allSettled: a failed load would otherwise hold every later render() back
+                    Promise.allSettled(view.renderPromises).then((values) => {
                         view.K3DInstance.refreshAfterObjectsChange(false, true);
 
                         if (values.length === view.renderPromises.length) {
                             view.renderPromises = [];
+                        }
+
+                        const failed = values.find((value) => value.status === 'rejected');
+
+                        if (failed) {
+                            throw failed.reason;
                         }
                     });
                 }
@@ -600,7 +709,7 @@ function renderPlot({ model, el }) {
                 return;
             }
             listen(`change:${key}`, () => {
-                if (model._k3dOwnChange) {
+                if (view._k3dOwnChange) {
                     return;
                 }
 
@@ -632,7 +741,7 @@ function renderPlot({ model, el }) {
                 cameraFov: model.get('camera_fov'),
                 colorbarObjectId: model.get('colorbar_object_id'),
                 cameraAnimation: model.get('camera_animation'),
-                sliceViewerMaskObjectIds: model.get('slice_viewer_mask_object_ids'),
+                sliceViewerMaskObjectIds: _.cloneDeep(model.get('slice_viewer_mask_object_ids')),
                 sliceViewerObjectId: model.get('slice_viewer_object_id'),
                 sliceViewerDirection: model.get('slice_viewer_direction'),
                 name: model.get('name'),
@@ -660,7 +769,7 @@ function renderPlot({ model, el }) {
                 gridVisible: model.get('grid_visible'),
                 gridColor: model.get('grid_color'),
                 gridAutoFit: model.get('grid_auto_fit'),
-                clippingPlanes: model.get('clipping_planes'),
+                clippingPlanes: _.cloneDeep(model.get('clipping_planes')),
                 labelColor: model.get('label_color'),
                 voxelPaintColor: model.get('voxel_paint_color'),
                 hiddenObjectIds: model.get('hidden_object_ids'),
@@ -679,12 +788,15 @@ function renderPlot({ model, el }) {
 
             if (model.get('camera_auto_fit') === false) {
                 view.K3DInstance.setCamera(model.get('camera'));
+                view.K3DInstance.applyCameraAnimation();
             }
         } catch (e) {
-            console.log(e);
+            console.error(e);
             return;
         }
 
+        // the cleanup below ends the plot, not a cell output folded for a while
+        view.K3DInstance.keepDetached = true;
         view.K3DInstance.setClearColor(model.get('background_color'));
         view.K3DInstance.setChunkList(REG.chunks);
 
@@ -697,13 +809,17 @@ function renderPlot({ model, el }) {
         requestMissingObjects(view, model.get('object_ids'));
 
         view.cameraChangeId = view.K3DInstance.on(view.K3DInstance.events.CAMERA_CHANGE, (control) => {
+            if (view.cameraFromKernel) {
+                return;
+            }
+
             const now = Date.now();
             const sinceLast = now - view.lastCameraSync;
 
             if (sinceLast > 200) {
                 view.lastCameraSync = now;
                 view.pendingCamera = null;
-                saveChanges(model, 'camera', control);
+                saveAnswered(view, 'camera', control);
                 return;
             }
 
@@ -715,7 +831,7 @@ function renderPlot({ model, el }) {
 
                     if (view.pendingCamera) {
                         view.lastCameraSync = Date.now();
-                        saveChanges(model, 'camera', view.pendingCamera);
+                        saveAnswered(view, 'camera', view.pendingCamera);
                         view.pendingCamera = null;
                     }
                 }, 200 - sinceLast);
@@ -728,6 +844,8 @@ function renderPlot({ model, el }) {
             if (!entry) {
                 return;
             }
+
+            applyObjectChange(change.id, change.key, change.value, view);
 
             let { value } = change;
 
@@ -742,7 +860,6 @@ function renderPlot({ model, el }) {
             // relayed objects have no model in this context - route the edit
             // through the plot comm instead
             if (entry.model === null) {
-                entry.attributes[change.key] = change.value;
                 view.model.send({ msg_type: 'object_change' }, undefined, [
                     fflate.zlibSync(msgpack.encode({
                         id: change.id,
@@ -758,8 +875,35 @@ function renderPlot({ model, el }) {
 
         view.GUIParametersChanges = view.K3DInstance.on(
             view.K3DInstance.events.PARAMETERS_CHANGE,
-            (change) => saveChanges(model, change.key, change.value),
+            (change) => {
+                if (change.key === 'time' && change.value !== model.get('time')) {
+                    saveAnswered(view, 'time', change.value);
+                } else {
+                    saveChanges(model, change.key, change.value, { owner: view });
+                }
+            },
         );
+
+        const playing = () => viewsOf(model).filter((v) => v.autoPlayed);
+
+        view.K3DInstance.leadsTime = () => playing()[0] === view;
+
+        view.autoPlayChange = view.K3DInstance.on(view.K3DInstance.events.AUTO_PLAY_CHANGE, (autoPlayed) => {
+            const led = playing()[0] === view;
+
+            view.autoPlayed = autoPlayed;
+            saveChanges(model, '_auto_play', playing().length > 0, { owner: view });
+
+            // the ticks before the stop may be refused: where the time came to rest is not one of them
+            if (!autoPlayed && led) {
+                saveAnswered(view, 'time', view.K3DInstance.parameters.time);
+            }
+        });
+
+        // started before this view was there to hear it
+        if (model.get('_auto_play')) {
+            view.K3DInstance.startAutoPlay();
+        }
 
         // a relayed object has no model in this context, so its callback travels over the
         // plot comm carrying the id the kernel needs to find the object
@@ -779,6 +923,15 @@ function renderPlot({ model, el }) {
 
         view.voxelsCallback = view.K3DInstance.on(view.K3DInstance.events.VOXELS_CALLBACK, (param) => {
             sendCallback(param.object.K3DIdentifier, { msg_type: 'click_callback', coord: param.coord });
+        });
+
+        view.voxelsPainted = view.K3DInstance.on(view.K3DInstance.events.VOXELS_PAINTED, ({ id, coord, value }) => {
+            runOnEveryPlot(id, (plot, objInstance) => {
+                if (plot !== view && objInstance && objInstance.paint) {
+                    objInstance.paint(coord, value);
+                    plot.K3DInstance.render();
+                }
+            });
         });
 
         view.objectHoverCallback = view.K3DInstance.on(view.K3DInstance.events.OBJECT_HOVERED, (param) => {
@@ -816,7 +969,9 @@ function renderPlot({ model, el }) {
             view.K3DInstance.off(view.K3DInstance.events.CAMERA_CHANGE, view.cameraChangeId);
             view.K3DInstance.off(view.K3DInstance.events.OBJECT_CHANGE, view.GUIObjectChanges);
             view.K3DInstance.off(view.K3DInstance.events.PARAMETERS_CHANGE, view.GUIParametersChanges);
+            view.K3DInstance.off(view.K3DInstance.events.AUTO_PLAY_CHANGE, view.autoPlayChange);
             view.K3DInstance.off(view.K3DInstance.events.VOXELS_CALLBACK, view.voxelsCallback);
+            view.K3DInstance.off(view.K3DInstance.events.VOXELS_PAINTED, view.voxelsPainted);
             view.K3DInstance.off(view.K3DInstance.events.OBJECT_HOVERED, view.objectHoverCallback);
             view.K3DInstance.off(view.K3DInstance.events.OBJECT_CLICKED, view.objectClickCallback);
         }
@@ -861,13 +1016,31 @@ function renderTFEditor({ model, el }) {
     // change events fire synchronously on set - the flag mutes the echo of our own edits
     let ownEdit = false;
 
+    let disposed = false;
+
     const resizeObserver = new ResizeObserver(() => {
         if (instance) {
             instance.refresh();
         }
     });
 
+    function onColorMap() {
+        if (!ownEdit && !instance.isDragging()) {
+            instance.setColorMap(Array.from(deserialized(model, 'color_map').data));
+        }
+    }
+
+    function onOpacityFunction() {
+        if (!ownEdit && !instance.isDragging()) {
+            instance.setOpacityFunction(Array.from(deserialized(model, 'opacity_function').data));
+        }
+    }
+
     whenConnected(el).then(() => {
+        if (disposed) {
+            return;
+        }
+
         try {
             instance = new K3DTransferFunctionEditor(container, {
                 height: model.get('height'),
@@ -882,29 +1055,25 @@ function renderTFEditor({ model, el }) {
                 ownEdit = false;
             }));
         } catch (e) {
-            console.log(e);
+            console.error(e);
             return;
         }
 
-        model.on('change:color_map', () => {
-            if (ownEdit || instance.isDragging()) {
-                return;
-            }
-            instance.setColorMap(Array.from(deserialized(model, 'color_map').data));
-        });
-
-        model.on('change:opacity_function', () => {
-            if (ownEdit || instance.isDragging()) {
-                return;
-            }
-            instance.setOpacityFunction(Array.from(deserialized(model, 'opacity_function').data));
-        });
+        model.on('change:color_map', onColorMap);
+        model.on('change:opacity_function', onOpacityFunction);
 
         resizeObserver.observe(el);
     });
 
     return () => {
+        disposed = true;
         resizeObserver.disconnect();
+        model.off('change:color_map', onColorMap);
+        model.off('change:opacity_function', onOpacityFunction);
+
+        if (instance) {
+            instance.dispose();
+        }
     };
 }
 

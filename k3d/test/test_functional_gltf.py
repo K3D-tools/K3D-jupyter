@@ -7,6 +7,7 @@ nothing like the render, so the exporter hides those objects for the duration of
 hiding, and the naming that goes with it, mutates the live scene and has to be undone afterwards.
 """
 
+import base64
 import json
 import struct
 
@@ -15,6 +16,7 @@ import pytest
 
 import k3d
 
+from .live_edit import differing, image, ink, shot
 from .plot_compare import prepare
 
 GLB_MAGIC = 0x46546C67
@@ -186,3 +188,101 @@ def test_the_gui_offers_the_export():
     )
 
     assert "Export glTF" in names
+
+
+OCTAHEDRON = np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1], [-1, 0, 0], [0, -1, 0], [0, 0, -1]], np.float32)
+SIDES = np.array([[0, 1, 2], [1, 3, 2], [3, 4, 2], [4, 0, 2], [1, 0, 5], [3, 1, 5], [4, 3, 5], [0, 4, 5]], np.uint32)
+GRID = np.linspace(-1, 1, 12, dtype=np.float32)
+Z, Y, X = np.meshgrid(GRID, GRID, GRID, indexing="ij")
+# one white pixel
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"
+)
+RAINBOW = {"color_map": k3d.matplotlib_color_maps.Jet, "color_range": [-1, 1]}
+
+
+def _with_gap(points):
+    points = np.array(points, np.float32)
+    points[3] = np.nan
+
+    return points
+
+
+def _round_trip(obj, **settings):
+    """The picture of an object, and of what its file reads back as."""
+    before = shot(obj, **settings)
+    blob = pytest.headless.get_gltf()
+    group = k3d.glb(blob)
+    pytest.plot -= obj
+    pytest.plot += group
+    after = image()
+
+    return before, after, _document(blob), list(group)
+
+
+@pytest.mark.parametrize("make", [
+    lambda: k3d.mesh(OCTAHEDRON, SIDES, opacity=0.5, color=0xFF8000),
+    lambda: k3d.marching_cubes(1 - np.sqrt(X * X + Y * Y + Z * Z), 0.3, opacity=0.5),
+    lambda: k3d.mesh(OCTAHEDRON, SIDES, alpha_mode="blend", opacities=np.linspace(0.2, 1, 6, dtype=np.float32)),
+], ids=["mesh", "marching_cubes", "blend"])
+def test_transparency_is_exported_whatever_the_plot_peels(make):
+    for peels in (0, 4):
+        shot(make(), depth_peels=peels)
+
+        assert [m.get("alphaMode") for m in _document(pytest.headless.get_gltf())["materials"]] == ["BLEND"]
+
+
+def test_the_colour_of_glass_comes_back():
+    glass = k3d.mesh(OCTAHEDRON, SIDES, color=0x808080, transmission=0.8, ior=1.4, thickness=0.3,
+                     attenuation_color=0x808080, attenuation_distance=0.5)
+    shot(glass)
+
+    assert list(k3d.glb(pytest.headless.get_gltf()))[0].attenuation_color == 0x808080
+
+
+@pytest.mark.parametrize("make", [
+    lambda: k3d.line(_with_gap(np.random.RandomState(1).rand(8, 3)), shader="simple"),
+    lambda: k3d.points(_with_gap(np.random.RandomState(1).rand(8, 3)), point_size=0.2, shader="mesh"),
+    lambda: k3d.surface(np.where((X[0] > 0.2) & (Y[:, 0] > 0.2), np.nan, X[0] * Y[:, 0]).astype(np.float32),
+                        flat_shading=False),
+    lambda: k3d.mesh(_with_gap(OCTAHEDRON), SIDES, side="double", flat_shading=False),
+    lambda: k3d.mesh(_with_gap(OCTAHEDRON), SIDES, wireframe=True),
+], ids=["line", "points", "surface", "mesh", "wireframe"])
+def test_a_gap_leaves_a_valid_file(make):
+    drawn = shot(make())
+    blob = pytest.headless.get_gltf()
+    document = _document(blob)
+    start = 12 + 8 + struct.unpack_from("<I", blob, 12)[0] + 8
+
+    assert ink(drawn) > 100
+    assert document["accessors"]
+
+    for accessor in document["accessors"]:
+        assert None not in accessor.get("min", []) + accessor.get("max", [])
+
+        if accessor["componentType"] == 5126:
+            view = document["bufferViews"][accessor["bufferView"]]
+            data = blob[start + view.get("byteOffset", 0):][:view["byteLength"]]
+            assert np.isfinite(np.frombuffer(data, np.float32)).all()
+
+
+def test_a_mesh_with_a_gap_reads_back_as_drawn():
+    before, after, _, _ = _round_trip(k3d.mesh(_with_gap(OCTAHEDRON), SIDES, side="double", color=0xFF8000))
+
+    assert ink(before) > 1000
+    assert differing(before, after, level=12) < 100
+
+
+@pytest.mark.parametrize("make", [
+    lambda: k3d.mesh(OCTAHEDRON, SIDES, side="back", color=0xFF8000),
+    lambda: k3d.mesh(OCTAHEDRON, SIDES, side="back", color=0xFF8000, flat_shading=False),
+    lambda: k3d.mesh(OCTAHEDRON, SIDES, triangles_attribute=np.linspace(-1, 1, 8, dtype=np.float32),
+                     texture=PNG, texture_file_format="png",
+                     uvs=OCTAHEDRON[:, :2], **RAINBOW),
+], ids=["back", "back-smooth", "colormap-and-texture"])
+def test_a_mesh_reads_back_as_drawn(make):
+    before, after, document, _ = _round_trip(make())
+
+    assert ink(before) > 1000
+    assert differing(before, after, level=12) < 100
+    assert not any("extras" in m for m in document["materials"])

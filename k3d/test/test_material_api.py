@@ -105,6 +105,19 @@ def test_rgba_colours_make_a_blended_mesh():
     assert k3d.mesh(*TRIANGLE, colors=np.array([[1, 0, 0, 0.5]] * 3), alpha_mode="mask").alpha_mode == "mask"
 
 
+def test_colour_keyframes_pack_frame_by_frame():
+    rgb = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    rgba = np.array([[255, 128, 0, 51]] * 3, np.uint8)
+
+    mesh = k3d.mesh(*TRIANGLE, colors={"0": rgb, "1": rgba})
+
+    np.testing.assert_array_equal(mesh.colors["0"], [0xFF0000, 0x00FF00, 0x0000FF])
+    np.testing.assert_array_equal(mesh.colors["1"], [0xFF8000] * 3)
+    np.testing.assert_allclose(mesh.opacities["0"], [1.0] * 3)
+    np.testing.assert_allclose(mesh.opacities["1"], [0.2] * 3)
+    assert mesh.alpha_mode == "blend"
+
+
 def test_opacities_cannot_come_twice():
     with pytest.raises(ValueError, match="twice"):
         k3d.mesh(*TRIANGLE, colors=np.array([[1, 0, 0, 0.5]] * 3), opacities=[1, 1, 1])

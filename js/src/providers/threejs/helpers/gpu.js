@@ -146,7 +146,114 @@ function installPlain3DTextures(renderer) {
     };
 }
 
+// the largest power of two keeping the values inside a half float, whose precision is relative
+function halfFloatGain(data) {
+    let max = 0;
+
+    for (let i = 0; i < data.length; i++) {
+        const value = Math.abs(data[i]);
+
+        if (value > max && value < Infinity) {
+            max = value;
+        }
+    }
+
+    return max > 0 ? 2 ** (15 - Math.ceil(Math.log2(max))) : 1;
+}
+
+function toHalfFloats(data, gain) {
+    const out = new Uint16Array(data.length);
+
+    for (let i = 0; i < data.length; i++) {
+        const value = data[i] * gain;
+
+        if (value === Infinity || value === -Infinity) {
+            out[i] = value > 0 ? 0x7C00 : 0xFC00;
+        } else {
+            out[i] = THREE.DataUtils.toHalfFloat(value);
+        }
+    }
+
+    return out;
+}
+
+/**
+ * Filtered float32 data on a device without float32-filterable (phones, mostly): three reads such a
+ * texture unfiltered, and a 3D one not at all. A shader that is about to read one gets it as half
+ * floats, scaled into their range, and scales the sample back.
+ */
+function installHalfFloatData(renderer) {
+    const { backend } = renderer;
+
+    if (!isWebGPU(renderer) || renderer.hasFeature('float32-filterable')) {
+        return;
+    }
+
+    const createNodeBuilder = backend.createNodeBuilder.bind(backend);
+
+    const gainOf = (texture) => {
+        if (texture.type === THREE.FloatType && texture.magFilter === THREE.LinearFilter
+            && (texture.isData3DTexture || texture.isDataTexture)) {
+            const { data } = texture.image;
+            const gain = halfFloatGain(data);
+
+            texture.userData.k3dFloats = { data, gain };
+            texture.image.data = toHalfFloats(data, gain);
+            texture.type = THREE.HalfFloatType;
+            texture.needsUpdate = true;
+        }
+
+        return texture.userData.k3dFloats ? texture.userData.k3dFloats.gain : 1;
+    };
+
+    backend.createNodeBuilder = (object, owner) => {
+        const builder = createNodeBuilder(object, owner);
+        let nested = false;
+
+        ['generateTexture', 'generateTextureLevel', 'generateTextureGrad', 'generateTextureBias',
+            'generateTextureLoad'].forEach((name) => {
+            const generate = builder[name];
+
+            builder[name] = function (texture, ...rest) {
+                const gain = gainOf(texture);
+
+                // these call one another
+                if (nested || gain === 1) {
+                    return generate.call(this, texture, ...rest);
+                }
+
+                nested = true;
+
+                try {
+                    return `( ${generate.call(this, texture, ...rest)} * ${(1 / gain).toExponential()} )`;
+                } finally {
+                    nested = false;
+                }
+            };
+        });
+
+        return builder;
+    };
+}
+
+// values of a data texture as K3D got them, whatever the device made of them
+function textureData(texture) {
+    return texture.userData.k3dFloats ? texture.userData.k3dFloats.data : texture.image.data;
+}
+
+// what the samples of a screenshot are summed in: float32, where the device can blend it
+function accumulationType(renderer) {
+    const blendable = isWebGPU(renderer)
+        ? renderer.hasFeature('float32-blendable')
+        : renderer.backend.extensions.has('EXT_float_blend');
+
+    return blendable ? THREE.FloatType : THREE.HalfFloatType;
+}
+
 module.exports = {
+    installHalfFloatData,
+    textureData,
+    accumulationType,
     isWebGPU,
     installPlain3DTextures,
     forgetBlendState,

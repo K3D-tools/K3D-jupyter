@@ -2,6 +2,16 @@
 Installation
 ============
 
+------------
+Requirements
+------------
+
+* Python 3.9 or newer.
+* A notebook frontend: JupyterLab, Jupyter Notebook, Google Colab or VS Code notebooks.
+* A browser with WebGPU or WebGL2. The frontend draws through WebGPU, which current Chrome and
+  Edge have, and falls back to WebGL2 on its own where the browser has none. Only the
+  ``cinematic`` renderer needs WebGPU - :ref:`backends` shows how to tell which one a plot got.
+
 --------------------
 Installing from PyPi
 --------------------

@@ -62,7 +62,8 @@ function unpremultiply(image) {
 
 // straight-alpha bytes, rows top-down, from a premultiplied float accumulation
 function getArrayFromRenderTarget(renderer, rt) {
-    return readTarget(renderer, rt).then((array) => {
+    return readTarget(renderer, rt).then((raw) => {
+        const array = raw instanceof Uint16Array ? Float32Array.from(raw, THREE.DataUtils.fromHalfFloat) : raw;
         const image = new Uint8ClampedArray(rt.width * rt.height * 4);
 
         for (let i = 0; i < array.length; i += 4) {
@@ -87,7 +88,6 @@ module.exports = function (renderer, scene, camera, rt, fullWidth, fullHeight, c
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
         format: THREE.RGBAFormat,
-        stencilBuffer: true,
     });
 
     renderer.autoClear = false;

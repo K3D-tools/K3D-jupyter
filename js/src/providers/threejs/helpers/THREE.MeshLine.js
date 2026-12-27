@@ -282,10 +282,13 @@ module.exports = function (THREE) {
             const nextP = fix(nextPos).toVar();
 
             const pixelWidth = finalPosition.w.mul(pixelWidthRatio);
+            // what a unit takes up in clip space, whatever the camera's angle
+            const unit = cameraProjectionMatrix.element(1).y;
             const w = select(
                 sizeAttenuation.equal(1.0),
-                max(pixelWidth.mul(1.8 * 2.0), lineWidth.mul(width).mul(1.8)),
-                pixelWidth.mul(lineWidth).mul(width).mul(1.8),
+                // a hair over a pixel, or a distant line breaks up
+                max(pixelWidth.mul(unit).mul(3.6 / Math.sqrt(3.0)), lineWidth.mul(width).mul(unit)),
+                pixelWidth.mul(lineWidth).mul(width).mul(unit),
             );
 
             const dir = vec2(0.0).toVar();
@@ -360,7 +363,6 @@ module.exports = function (THREE) {
         delete parameters.far;
         delete parameters.visibility;
 
-        material.type = 'MeshLineMaterial';
         material.isMeshLineMaterial = true;
         material.setValues(parameters);
 

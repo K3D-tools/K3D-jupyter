@@ -50,8 +50,7 @@ def vector_field(
         empty. Default is None.
     color : int, optional
         Packed RGB color of the vectors (0xff0000 is red, 0xff is blue), used for whichever of
-        `origin_color` and `head_color` is not given. Both multiply `colors`. Default is 255,
-        or white when `colors` is given.
+        `origin_color` and `head_color` is not given. Default is 255.
     use_head : bool, optional
         Whether vectors should display an arrow head. Default is True.
     head_size : float, optional

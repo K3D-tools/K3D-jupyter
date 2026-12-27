@@ -80,7 +80,11 @@ module.exports = function wgslPowLoader(source) {
     const name = path.basename(this.resourcePath);
     let patched = source;
 
-    (PATCHES[name] || []).forEach(({ from, to, count }) => {
+    if (!PATCHES[name]) {
+        throw new Error(`wgsl_pow_loader: no patch is listed for ${this.resourcePath}`);
+    }
+
+    PATCHES[name].forEach(({ from, to, count }) => {
         const found = patched.split(from).length - 1;
 
         if (found !== count) {

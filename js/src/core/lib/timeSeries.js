@@ -2,14 +2,19 @@ const THREE = require('three');
 const _ = require('../../lodash');
 const { pow10ceil } = require('./helpers/math');
 const Float16Array = require('./helpers/float16Array');
+const { interpolateModelMatrix } = require('./helpers/modelMatrix');
 
 // custom_data is free-form metadata: a dict keyed by numbers there is the user's, not a time axis
 function isTimeSeries(property, value) {
     return property !== 'custom_data' && Boolean(value) && typeof (value.timeSeries) !== 'undefined';
 }
 
+// integers whose fractions mean nothing: counts are rounded, modes and indices keep a keyframe
+const COUNTS = ['radial_segments', 'mesh_detail', 'shadow_res', 'shadow_delay'];
+const STEPPED = ['indices', 'interpolation'];
+
 function clone(val) {
-    if (typeof (val) === 'object') {
+    if (val !== null && typeof (val) === 'object') {
         if (val.data) {
             return {
                 // not slice(): it goes through Symbol.species and drops the Float16Array marker
@@ -23,14 +28,13 @@ function clone(val) {
     return val;
 }
 
-function getObjectsWithTimeSeriesAndMinMax(K3D) {
+function getObjectsWithTimeSeriesAndMinMax(K3D, incoming = []) {
     let min = 0.0;
     let max = 0.0;
     const world = K3D.getWorld();
     const objects = [];
 
-    Object.keys(world.ObjectsListJson).forEach((id) => {
-        const obj = world.ObjectsListJson[id];
+    Object.values(world.ObjectsListJson).concat(incoming).forEach((obj) => {
         let hasTimeSeries = false;
 
         Object.keys(obj).forEach((property) => {
@@ -100,36 +104,12 @@ function interpolate(a, b, f, property) {
     let i;
     let interpolated;
 
+    if (a === null || b === null || STEPPED.includes(property)) {
+        return clone((f > 0.5) ? b : a);
+    }
+
     if (property === 'model_matrix') {
-        const matrix = new THREE.Matrix4();
-        const translationA = new THREE.Vector3();
-        const rotationA = new THREE.Quaternion();
-        const scaleA = new THREE.Vector3();
-        const translationB = new THREE.Vector3();
-        const rotationB = new THREE.Quaternion();
-        const scaleB = new THREE.Vector3();
-
-        matrix.set.apply(matrix, a.data);
-        matrix.decompose(translationA, rotationA, scaleA);
-        matrix.set.apply(matrix, b.data);
-        matrix.decompose(translationB, rotationB, scaleB);
-
-        translationA.lerp(translationB, f);
-        rotationA.slerp(rotationB, f);
-        scaleA.lerp(scaleB, f);
-
-        matrix.compose(translationA, rotationA, scaleA);
-        const d = matrix.toArray();
-
-        return {
-            data: new Float32Array([
-                d[0], d[4], d[8], d[12],
-                d[1], d[5], d[9], d[13],
-                d[2], d[6], d[10], d[14],
-                d[3], d[7], d[11], d[15],
-            ]),
-            shape: a.shape,
-        };
+        return interpolateModelMatrix(a, b, f);
     }
 
     if (typeof (a) === 'string') {
@@ -153,7 +133,9 @@ function interpolate(a, b, f, property) {
             return mix(16) | mix(8) | mix(0);
         }
 
-        return a + f * (b - a);
+        const value = a + f * (b - a);
+
+        return COUNTS.includes(property) ? Math.round(value) : value;
     }
 
     if (a.data) {
@@ -206,19 +188,12 @@ function interpolate(a, b, f, property) {
         return (f > 0.5) ? b : a;
     }
 
-    interpolated = Array(a.length);
-
-    for (i = 0; i < interpolated.length; i++) {
-        interpolated[i] = a[i] + f * (b[i] - a[i]);
-    }
-
-    return interpolated;
+    // element by element: numbers, texts, or one array per channel
+    return Array.from(a, (value, index) => interpolate(value, b[index], f, property));
 }
 
 function startAutoPlay(K3D, changeParameters) {
-    let frameIndex = -1;
-
-    K3D.timeSeriesStartTick = null;
+    let lastTick = null;
 
     if (K3D.autoPlayed) {
         return;
@@ -227,33 +202,31 @@ function startAutoPlay(K3D, changeParameters) {
     K3D.autoPlayed = true;
     K3D.dispatch(K3D.events.AUTO_PLAY_CHANGE, true);
 
-    const fallbackMaxT = getObjectsWithTimeSeriesAndMinMax(K3D).max;
-
     function loop(time) {
         if (!K3D.autoPlayed) {
             return;
         }
 
-        if (K3D.timeSeriesStartTick === null) {
-            K3D.timeSeriesStartTick = time - (K3D.parameters.time * 1000.0) / K3D.parameters.timeSpeed;
+        if (lastTick === null) {
+            lastTick = time;
         }
 
-        const t = (time - K3D.timeSeriesStartTick) / 1000.0;
-        const currentFrame = Math.round(t * K3D.parameters.fps);
+        const { fps, timeSpeed } = K3D.parameters;
 
-        if (currentFrame !== frameIndex) {
-            let newT = t * K3D.parameters.timeSpeed;
-            const controls = K3D.GUI && K3D.GUI.controls;
-            // Prefer the live GUI value so a refreshTimeScale mid-playback still applies.
-            const maxT = controls ? controls.controllersMap.time._max : fallbackMaxT;
+        if (!K3D.leadsTime()) {
+            // the time comes from another view of the same plot
+            lastTick = time;
+        } else if (Math.round((time * fps) / 1000.0) !== Math.round((lastTick * fps) / 1000.0)) {
+            // on from the current time, so that a time or a speed set meanwhile is kept
+            const { min, max } = getObjectsWithTimeSeriesAndMinMax(K3D);
+            let newT = K3D.parameters.time + ((time - lastTick) / 1000.0) * timeSpeed;
 
-            if (newT > maxT) {
-                newT -= maxT;
-                K3D.timeSeriesStartTick = time - newT;
+            if (newT > max) {
+                newT = max > min ? min + ((newT - min) % (max - min)) : min;
             }
 
+            lastTick = time;
             K3D.setTime(newT);
-            frameIndex = currentFrame;
             changeParameters('time', newT);
         }
 
@@ -285,7 +258,8 @@ module.exports = {
         const timeSeriesInfo = getObjectsWithTimeSeriesAndMinMax(K3D);
 
         GUI.controls.controllersMap.time.min(timeSeriesInfo.min).max(timeSeriesInfo.max)
-            .step(pow10ceil(timeSeriesInfo.max - timeSeriesInfo.min) / 10000.0);
+            .step(pow10ceil(timeSeriesInfo.max - timeSeriesInfo.min) / 10000.0)
+            .updateDisplay();
 
         if (K3D.timeSeriesAnimationGUI) {
             K3D.timeSeriesAnimationGUI.domElement.hidden = timeSeriesInfo.min === timeSeriesInfo.max;
@@ -312,6 +286,12 @@ module.exports = {
                     return p;
                 }, []).sort((q, w) => q.v - w.v);
 
+                // how far from a keyframe still counts as on it
+                const tolerance = keypoints.reduce(
+                    (t, { v }, index) => (index > 0 ? Math.min(t, (v - keypoints[index - 1].v) * 0.01) : t),
+                    0.001,
+                );
+
                 if (time <= keypoints[0].v) {
                     // clone: an object's update() writes into what it is given, and that would
                     // overwrite the stored keyframe
@@ -322,7 +302,7 @@ module.exports = {
                     );
                 } else {
                     for (i = 0; i < keypoints.length; i++) {
-                        if (Math.abs(keypoints[i].v - time) < 0.001) {
+                        if (Math.abs(keypoints[i].v - time) <= tolerance) {
                             interpolatedJson[property] = clone(json[property][keypoints[i].k]);
 
                             break;
@@ -360,6 +340,35 @@ module.exports = {
         });
 
         return { json: interpolatedJson, changes };
+    },
+
+    // changes with every new series replaced by its value in `json`, already interpolated
+    resolveChanges(changes, json) {
+        return Object.keys(changes).reduce((resolved, key) => {
+            resolved[key] = isTimeSeries(key, changes[key]) ? json[key] : changes[key];
+
+            return resolved;
+        }, {});
+    },
+
+    // the time asked for before there was a series to hold it, once `incoming` objects bring one,
+    // or the camera got its animation
+    adoptRequestedTime(K3D, incoming = null, changes = null) {
+        const bringsSeries = incoming === null || incoming.some((json, i) => {
+            const change = changes && changes[i];
+            const news = change && !change.visible ? change : json;
+
+            return Boolean(news) && Object.keys(news).some((property) => isTimeSeries(property, news[property]));
+        });
+
+        if (!bringsSeries) {
+            return;
+        }
+
+        const { min, max } = getObjectsWithTimeSeriesAndMinMax(K3D, incoming || []);
+        const requested = typeof (K3D.requestedTime) === 'number' ? K3D.requestedTime : K3D.parameters.time;
+
+        K3D.parameters.time = Math.min(Math.max(requested, min), max);
     },
 
     getObjectsWithTimeSeriesAndMinMax,
@@ -414,11 +423,11 @@ module.exports = {
                 'timeSpeed',
             )
             .onChange((value) => {
-                K3D.timeSeriesStartTick = null;
-                changeParameters('timeSpeed', value);
+                changeParameters('time_speed', value);
             });
 
-        gui.controllersMap.autoPlay = animationGUI.add(obj, 'togglePlay').name('Play loop');
+        gui.controllersMap.autoPlay = animationGUI.add(obj, 'togglePlay')
+            .name(K3D.autoPlayed ? 'Stop loop' : 'Play loop');
     },
 
     startAutoPlay,

@@ -12,3 +12,4 @@ K3D-jupyter reference
     transform
     colormaps
     helpers
+    utilities

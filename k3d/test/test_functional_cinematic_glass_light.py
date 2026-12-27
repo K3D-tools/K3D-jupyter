@@ -89,7 +89,7 @@ def _fog(anisotropy, plot=None):
                          bounds=[-1.5, 1.5, -1.5, 1.5, 0.0, 3.0], interpolation=False,
                          scattering_anisotropy=anisotropy)
         plot += fog
-        plot.colorbar_object_id = -1
+        plot.colorbar_object_id = 0
         # the lamp beside the view: its light crosses the fog at right angles to the camera's rays
         plot += k3d.light('point', position=[1.2, 0.0, 1.0], intensity=8.0)
         return _mean(), fog

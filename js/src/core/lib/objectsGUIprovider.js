@@ -1,8 +1,16 @@
 const planeHelper = require('./helpers/planeGUI');
+const { volumeShape } = require('./helpers/chunkedField');
 
+// an array arrives as {data, shape}, an empty one too
+function isEmpty(value) {
+    return !value || (value.data || value).length === 0;
+}
+
+// every change made in the page goes this way: the json, the scene, then whoever listens
 function changeParameter(K3D, json, key, value, timeSeriesReload) {
     const change = {};
 
+    json[key] = value;
     change[key] = value;
 
     if (key !== 'name') {
@@ -14,6 +22,25 @@ function changeParameter(K3D, json, key, value, timeSeriesReload) {
         key,
         value,
     });
+}
+
+// [z, y, x] of the volume a slice cuts, taken from a keyframe when the volume is a time series
+function slicedShape(json) {
+    if (json.volume && json.volume.timeSeries) {
+        const key = Object.keys(json.volume).find((k) => !Number.isNaN(parseFloat(k)));
+
+        return volumeShape({ ...json, volume: json.volume[key] });
+    }
+
+    return volumeShape(json);
+}
+
+// fields of the panel that have to stay above zero
+const SIZES = ['head_size', 'line_width', 'size', 'point_size', 'samples', 'gradient_step'];
+const SLICES = { slice_x: 2, slice_y: 1, slice_z: 0 };
+
+function lastSlice(json, param) {
+    return slicedShape(json)[SLICES[param]] - 1;
 }
 
 function update(K3D, json, GUI, changes) {
@@ -75,6 +102,11 @@ function update(K3D, json, GUI, changes) {
         return controller;
     }
 
+    // a free field of a size: a wheel notch changes it by a tenth, never to what Python refuses
+    function addSizeController(folder, obj, param) {
+        return addController(folder, obj, param, 1e-6).step((Math.abs(obj[param]) || 1) / 1000, false);
+    }
+
     function addColorController(folder, obj, param) {
         const controller = folder.addColor(obj, param);
         folder.controllersMap[param] = controller;
@@ -82,8 +114,21 @@ function update(K3D, json, GUI, changes) {
         return controller;
     }
 
+    // colours of their own leave the one colour of the object unused
+    const usesOneColor = () => ({
+        Points: ['colors'],
+        VectorField: ['colors'],
+        Vectors: ['colors'],
+        Line: ['colors', 'attribute'],
+    }[json.type] || []).every((key) => isEmpty(json[key]));
+
     // controls that exist only for some values of another parameter
     const dependent = {
+        color: usesOneColor,
+        origin_color: () => isEmpty(json.colors),
+        head_color: () => isEmpty(json.colors),
+        // the sphere of the mesh shader alone has a detail
+        mesh_detail: () => json.type === 'Points' && json.shader === 'mesh',
         // thick and mesh read it; simple draws one-pixel lines
         width: () => (json.type === 'Line' || json.type === 'Lines')
             && (json.shader === 'mesh' || json.shader === 'thick'),
@@ -145,6 +190,8 @@ function update(K3D, json, GUI, changes) {
     }
 
     if (typeof (K3D.gui_map[json.id]) === 'undefined') {
+        // a new folder shows the whole object, whatever change brought it here
+        changes = null;
         K3D.gui_counts[json.type] = K3D.gui_counts[json.type] + 1 || 1;
         let parent;
 
@@ -230,10 +277,11 @@ function update(K3D, json, GUI, changes) {
 
     const params = (changes && Object.keys(changes)) || Object.keys(json);
 
-    // a shader or alpha_mode change does not carry the dependent controls: revisit them
-    if (changes && (params.indexOf('shader') !== -1 || params.indexOf('alpha_mode') !== -1)) {
-        Object.keys(dependent).forEach((name) => {
-            if (params.indexOf(name) === -1) {
+    // a change of these does not carry the controls that depend on it: revisit them
+    if (changes && ['shader', 'alpha_mode', 'colors', 'attribute', 'transmission']
+        .some((name) => params.indexOf(name) !== -1)) {
+        [...Object.keys(dependent), 'ior'].forEach((name) => {
+            if (params.indexOf(name) === -1 && name in json) {
                 params.push(name);
             }
         });
@@ -262,9 +310,11 @@ function update(K3D, json, GUI, changes) {
             moveToGroup(json);
         }
 
-        if (param === 'color_range' && json[param].length >= 2) {
-            json[`_${param}_low`] = json[param][0];
-            json[`_${param}_high`] = json[param][1];
+        if (param === 'color_range' && (json[param].timeSeries || json[param].length >= 2)) {
+            if (!json[param].timeSeries) {
+                json[`_${param}_low`] = json[param][0];
+                json[`_${param}_high`] = json[param][1];
+            }
 
             // handle colorLegend
             colorMapLegendControllers = findControllers('colorLegend');
@@ -291,14 +341,19 @@ function update(K3D, json, GUI, changes) {
             }
         }
 
-        // removed before tryUpdate, which would refresh a stale control in place
-        if (Object.prototype.hasOwnProperty.call(dependent, param) && !dependent[param]()) {
-            const existing = K3D.gui_map[json.id].controllersMap[param];
+        // removed before tryUpdate, which would refresh a stale control in place; one of a series
+        // would write a single value over it
+        if ((Object.prototype.hasOwnProperty.call(dependent, param) && !dependent[param]())
+            || (json[param] && json[param].timeSeries)) {
+            const { controllersMap } = K3D.gui_map[json.id];
+            const existing = findControllers(param);
 
-            if (typeof (existing) !== 'undefined') {
-                existing.destroy();
-                delete K3D.gui_map[json.id].controllersMap[param];
-            }
+            existing.forEach((stale) => stale.destroy());
+            Object.keys(controllersMap).forEach((name) => {
+                if (existing.indexOf(controllersMap[name]) !== -1) {
+                    delete controllersMap[name];
+                }
+            });
 
             return;
         }
@@ -307,7 +362,7 @@ function update(K3D, json, GUI, changes) {
             return;
         }
 
-        if (defaultParams.indexOf(param) !== -1 && !json[param].timeSeries) {
+        if (defaultParams.indexOf(param) !== -1) {
             // physically bounded parameters get a real slider instead of a free field
             const ranges = {
                 roughness: [0.0, 1.0, 0.01],
@@ -315,49 +370,25 @@ function update(K3D, json, GUI, changes) {
                 // the trait has no ceiling; 1 is neutral and a few times that is plenty
                 light_scale: [0.0, 4.0, 0.05],
                 mask_opacity: [0.0, 1.0, 0.01],
+                max_length: [0.0, 1.0, 0.01],
             };
 
-            addController(K3D.gui_map[json.id], json, param, ...(ranges[param] || []))
+            const isSize = SIZES.includes(param) && typeof (json[param]) === 'number';
+
+            (isSize ? addSizeController(K3D.gui_map[json.id], json, param)
+                : addController(K3D.gui_map[json.id], json, param, ...(ranges[param] || [])))
                 .onChange(changeParameter.bind(this, K3D, json, param));
         }
 
-        // special dependencies
         if (param === 'color') {
-            if (['Line', 'Points', 'VectorField', 'Vectors'].indexOf(json.type) === -1) {
-                addColorController(K3D.gui_map[json.id], json, param).onChange(
-                    changeParameter.bind(this, K3D, json, param),
-                );
-            } else if (['Points', 'VectorField', 'Vectors'].indexOf(json.type) !== -1) {
-                if (typeof (json.colors) === 'undefined' || json.colors.length === 0) {
-                    addColorController(K3D.gui_map[json.id], json, param).onChange(
-                        changeParameter.bind(this, K3D, json, param),
-                    );
-                }
-            } else if (json.type === 'Line') {
-                if ((typeof (json.colors) === 'undefined' || json.colors.length === 0)
-                    && (typeof (json.attribute) === 'undefined' || json.attribute.length === 0)
-                    && (typeof (json.color_range) === 'undefined' || json.color_range.length === 0)
-                    && (typeof (json.color_map) === 'undefined' || json.color_map.length === 0)) {
-                    addColorController(K3D.gui_map[json.id], json, param).onChange(
-                        changeParameter.bind(this, K3D, json, param),
-                    );
-                }
-            }
-        }
-
-        if (json[param] !== null && json[param].timeSeries) {
-            return;
+            addColorController(K3D.gui_map[json.id], json, param).onChange(
+                changeParameter.bind(this, K3D, json, param),
+            );
         }
 
         switch (param) {
             case 'origin_color':
             case 'head_color':
-                if (typeof (json.colors) === 'undefined') {
-                    addColorController(K3D.gui_map[json.id], json, param).onChange(
-                        changeParameter.bind(this, K3D, json, param),
-                    );
-                }
-                break;
             case 'outlines_color':
                 addColorController(K3D.gui_map[json.id], json, param).onChange(
                     changeParameter.bind(this, K3D, json, param),
@@ -459,28 +490,10 @@ function update(K3D, json, GUI, changes) {
                 }
                 break;
             case 'slice_x':
-                if (json.type === 'VolumeSlice') {
-                    const shape = Array.isArray(json.volume) ? json.volume[0].shape : json.volume.shape;
-
-                    addController(K3D.gui_map[json.id], json, param, -1, shape[2] - 1, 1).onChange(
-                        changeParameter.bind(this, K3D, json, param),
-                    );
-                }
-                break;
             case 'slice_y':
-                if (json.type === 'VolumeSlice') {
-                    const shape = Array.isArray(json.volume) ? json.volume[0].shape : json.volume.shape;
-
-                    addController(K3D.gui_map[json.id], json, param, -1, shape[1] - 1, 1).onChange(
-                        changeParameter.bind(this, K3D, json, param),
-                    );
-                }
-                break;
             case 'slice_z':
                 if (json.type === 'VolumeSlice') {
-                    const shape = Array.isArray(json.volume) ? json.volume[0].shape : json.volume.shape;
-
-                    addController(K3D.gui_map[json.id], json, param, -1, shape[0] - 1, 1).onChange(
+                    addController(K3D.gui_map[json.id], json, param, -1, lastSlice(json, param), 1).onChange(
                         changeParameter.bind(this, K3D, json, param),
                     );
                 }
@@ -501,7 +514,7 @@ function update(K3D, json, GUI, changes) {
                 break;
             case 'width':
                 if (dependent.width()) {
-                    addController(K3D.gui_map[json.id], json, param).onChange(
+                    addSizeController(K3D.gui_map[json.id], json, param).onChange(
                         changeParameter.bind(this, K3D, json, param),
                     );
                 }
@@ -531,8 +544,7 @@ function update(K3D, json, GUI, changes) {
                 if (json[param].length === 2) {
                     controller = addController(K3D.gui_map[json.id], json, `_${param}_low`)
                         .name('vmin').onChange((value) => {
-                            json.color_range[0] = value;
-                            changeParameter(K3D, json, 'color_range', json.color_range);
+                            changeParameter(K3D, json, 'color_range', [value, json.color_range[1]]);
                         });
 
                     if (controller.initialValue < 20) {
@@ -541,8 +553,7 @@ function update(K3D, json, GUI, changes) {
 
                     controller = addController(K3D.gui_map[json.id], json, `_${param}_high`)
                         .name('vmax').onChange((value) => {
-                            json.color_range[1] = value;
-                            changeParameter(K3D, json, 'color_range', json.color_range);
+                            changeParameter(K3D, json, 'color_range', [json.color_range[0], value]);
                         });
 
                     if (controller.initialValue < 20) {
@@ -554,6 +565,12 @@ function update(K3D, json, GUI, changes) {
                 break;
         }
     });
+
+    if (json.type === 'VolumeSlice' && params.includes('volume')) {
+        Object.keys(SLICES).forEach((param) => {
+            findControllers(param).forEach((controller) => controller.max(lastSlice(json, param)).updateDisplay());
+        });
+    }
 
     if (json.type === 'Mesh') {
         if (typeof (K3D.gui_map[json.id].controllersMap.volumeSliceMask) === 'undefined') {
@@ -576,17 +593,27 @@ function update(K3D, json, GUI, changes) {
             });
         }
 
-        if (typeof (K3D.gui_map[json.id].controllersMap.slice_planes) === 'undefined') {
-            K3D.gui_map[json.id].controllersMap.slice_planes = K3D.gui_map[json.id].addFolder('Slice planes');
-        }
+        const { controllersMap } = K3D.gui_map[json.id];
 
-        planeHelper.init(
-            K3D,
-            K3D.gui_map[json.id].controllersMap.slice_planes,
-            json.slice_planes,
-            'slicePlanes',
-            changeParameter.bind(null, K3D, json, 'slice_planes'),
-        );
+        // a time series has no widgets, like every other parameter
+        if (json.slice_planes && json.slice_planes.timeSeries) {
+            if (controllersMap.slice_planes) {
+                controllersMap.slice_planes.destroy();
+                delete controllersMap.slice_planes;
+            }
+        } else {
+            if (typeof (controllersMap.slice_planes) === 'undefined') {
+                controllersMap.slice_planes = K3D.gui_map[json.id].addFolder('Slice planes');
+            }
+
+            planeHelper.init(
+                K3D,
+                controllersMap.slice_planes,
+                planeHelper.planeList(json.slice_planes),
+                'slicePlanes',
+                changeParameter.bind(null, K3D, json, 'slice_planes'),
+            );
+        }
     }
 
     // the light map exists only while shadows are on, and so does the method behind this
@@ -613,5 +640,6 @@ function update(K3D, json, GUI, changes) {
 
 module.exports = {
     update,
+    slicedShape,
     changeParameter,
 };

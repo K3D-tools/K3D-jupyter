@@ -1,10 +1,11 @@
 const planeHelper = require('./helpers/planeGUI');
 
 function clippingPlanesGUIProvider(K3D, clippingPlanesGUI) {
-    function dispatch() {
+    function dispatch(planes) {
+        K3D.parameters.clippingPlanes = planes;
         K3D.dispatch(K3D.events.PARAMETERS_CHANGE, {
             key: 'clipping_planes',
-            value: K3D.parameters.clippingPlanes,
+            value: planes,
         });
     }
 

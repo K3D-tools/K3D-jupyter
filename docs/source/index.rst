@@ -56,6 +56,11 @@ Brief Examples
 .. k3d_plot ::
   :filename: plot.py
 
+The data it loads: :download:`streamlines_data.npz <gallery/showcase/assets/streamlines_data.npz>`.
+
+More to run: the `example notebooks <https://github.com/K3D-tools/K3D-jupyter/tree/main/examples>`_
+in the repository, most of them a single feature each, and the :doc:`gallery <gallery/index>`.
+
 -----------------
 Advanced Examples
 -----------------

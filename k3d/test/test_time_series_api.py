@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 import k3d
+from k3d.helpers import map_colors
 
 A = np.array([[0, 0, 0], [1, 1, 1]], dtype=np.float32)
 
@@ -83,3 +84,53 @@ def test_stepping_by_more_than_one(step):
     expected = 2.0 if step > 0 else 0.0
 
     assert plot.step_frame(step) == expected
+
+
+TRIANGLE = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], dtype=np.float32)
+FIELD = np.linspace(0, 100, 8, dtype=np.float32).reshape(2, 2, 2)
+VALUES = np.array([0, 50, 100], dtype=np.float32)
+
+FACTORIES = {
+    "points": lambda **kw: k3d.points(TRIANGLE, attribute=VALUES, **kw),
+    "line": lambda **kw: k3d.line(TRIANGLE, attribute=VALUES, **kw),
+    "lines": lambda **kw: k3d.lines(TRIANGLE, [[0, 1, 2]], attribute=VALUES, **kw),
+    "mesh": lambda **kw: k3d.mesh(TRIANGLE, [[0, 1, 2]], attribute=VALUES, **kw),
+    "mesh_triangles": lambda **kw: k3d.mesh(TRIANGLE, [[0, 1, 2]], triangles_attribute=[100], **kw),
+    "mesh_volume": lambda **kw: k3d.mesh(
+        TRIANGLE, [[0, 1, 2]], volume=FIELD, volume_bounds=[0, 1, 0, 1, 0, 1], **kw
+    ),
+    "surface": lambda **kw: k3d.surface(FIELD[0], attribute=FIELD[1], **kw),
+    "marching_cubes": lambda **kw: k3d.marching_cubes(FIELD, level=50, attribute=FIELD, **kw),
+    "volume_slice": lambda **kw: k3d.volume_slice(FIELD, **kw),
+}
+
+
+@pytest.mark.parametrize("count", [2, 3])
+@pytest.mark.parametrize("factory", list(FACTORIES))
+def test_color_range_keyframes_survive_the_factory(factory, count):
+    keyframes = {str(i): [0.0, i + 1.0] for i in range(count)}
+
+    obj = FACTORIES[factory](color_range=keyframes)
+
+    assert obj.color_range == keyframes
+
+
+def test_volume_slice_resolves_each_color_range_keyframe_per_channel():
+    obj = k3d.volume_slice([FIELD, 2 * FIELD], color_range={"0": [5, 5], "1": [0, 2]})
+
+    assert obj.color_range == {"0": [5, 6, 5, 6], "1": [0, 2, 0, 2]}
+
+
+def test_empty_color_range_dict_means_the_data_range():
+    obj = k3d.points(TRIANGLE, attribute=VALUES, color_range={})
+
+    assert obj.color_range == [0, 100]
+    assert np.array_equal(
+        map_colors(VALUES, k3d.basic_color_maps.Jet, {}),
+        map_colors(VALUES, k3d.basic_color_maps.Jet),
+    )
+
+
+def test_map_colors_rejects_a_color_range_time_series():
+    with pytest.raises(ValueError, match="time series"):
+        map_colors(VALUES, k3d.basic_color_maps.Jet, {"0": [0, 1], "1": [0, 2]})

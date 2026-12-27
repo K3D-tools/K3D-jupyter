@@ -12,9 +12,11 @@ def generate():
                             '../../../reference/assets/factory/bunny.vtp')
 
     data = pv.read(filepath)
+    # a color map takes one number per point
+    data['normal_z'] = data['Normals'][:, 2]
 
     plt_vtk = k3d.vtk_poly_data(data,
-                                color_attribute=('Normals', 0, 1),
+                                color_attribute=('normal_z', -1, 1),
                                 color_map=matplotlib_color_maps.Rainbow,
                                 model_matrix=(1.0, 0.0, 0.0, 0.0,
                                               0.0, 0.0, 1.0, 0.0,

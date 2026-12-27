@@ -69,8 +69,7 @@ Reading one is a question for the file, not for k3d. SimpleITK returns RGB24 str
 ``[z, y, x, 3]`` ``uint8``, the order a volume is indexed in; nibabel hands the same file over as
 a structured dtype, one ``uint8`` field per channel, which needs a ``view`` before it is an
 ordinary array. A film needs neither: ``(frames, height, width, 3)`` is already the shape, with
-time where depth usually goes. ``examples/volume_rgb.ipynb`` loads this head and ends with ten
-seconds of video as a space-time block.
+time where depth usually goes.
 
 .. note::
    The head on this page is ``visiblehuman.nii.gz`` from `niivue-images
@@ -159,7 +158,7 @@ the same camera and the same environment:
           :width: 100%
           :target: ../_images/renderers_heart_simple_shadow.png
 
-     - ``simple`` with ``shadow='on-demand'`` on the volume - the only change. A light map
+     - ``simple`` with ``shadow='on_demand'`` on the volume - the only change. A light map
        is built once and the march reads it, so dense tissue darkens what lies behind it.
        Look at the middle of the frame, where the heart's body meets what is behind it:
        the far tissue drops back and the near vessels separate from it. The measured change

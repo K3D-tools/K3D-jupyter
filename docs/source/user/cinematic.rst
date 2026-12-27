@@ -99,6 +99,18 @@ The parameters
     cinematic render looks hot where ``advanced`` looked fine, reach for
     ``plot.tone_mapping`` before ``plot.lighting``.
 
+Looking inside a mesh
+~~~~~~~~~~~~~~~~~~~~~
+
+A closed mesh with ``side='back'`` is black here. The other renderers draw its inner side lit;
+the tracer follows the light, and the walls let the camera in but none of the light, which would
+have to come through them from outside. Cut the mesh open instead:
+
+.. code::
+
+    plot += k3d.mesh(vertices, indices, side='double')
+    plot.clipping_planes = [[0, 1, 0, 0]]
+
 Anti-aliasing
 ~~~~~~~~~~~~~
 
@@ -285,7 +297,7 @@ post: what the lens did not resolve was never traced.
 Environments are the light
 --------------------------
 
-There are no light objects in ``cinematic``. The environment map is the only
+Unless you add lights of your own with ``k3d.light``, the environment map is the only
 source of illumination, and it is what every reflective surface reflects, so
 choosing it is the single biggest decision about how a plot looks - more than any
 material parameter.

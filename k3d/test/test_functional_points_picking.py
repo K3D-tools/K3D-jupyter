@@ -122,3 +122,47 @@ def test_switching_shader_keeps_picking_armed():
     pytest.headless.sync(hold_until_refreshed=True)
 
     assert _probe(2)["index"] == 2
+
+
+MIRRORED = np.diag([-1.0, 1.0, 1.0, 1.0]).astype(np.float32)
+SQUEEZED = np.diag([1.0, 1.0, 0.01, 1.0]).astype(np.float32)
+AIM = """
+var world = K3DInstance.getWorld(), obj = K3DInstance.getObjectById(arguments[0]);
+var v = obj.position.clone().fromArray(arguments[1]).project(world.camera);
+
+world.raycaster.setFromCamera({x: v.x, y: v.y}, world.camera);
+
+var hits = obj.interactions.intersect(world.raycaster);
+
+return hits.length ? hits[0].index : null;
+"""
+
+
+@pytest.mark.parametrize("matrix", [MIRRORED, SQUEEZED], ids=["mirrored", "squeezed"])
+@pytest.mark.parametrize("shader", ["3d", "mesh"])
+def test_the_pick_radius_is_what_is_drawn_under_any_matrix(shader, matrix):
+    """Averaging the signed scales gave a mirrored cloud three times the radius."""
+    obj = _cloud(shader)
+    obj.model_matrix = matrix
+    camera = list(CAMERA)
+    camera[0] = camera[3] = 3.5 * matrix[0, 0]
+    pytest.plot.camera = camera
+    pytest.headless.sync(hold_until_refreshed=True)
+
+    def picked(offset):
+        x, y, z = matrix[:3, :3] @ POSITIONS[27]
+        return pytest.headless.browser.execute_script(AIM, obj.id, [float(x) + offset, float(y), float(z)])
+
+    # a point of size 0.2 ends 0.1 from its centre
+    assert [picked(0.08), picked(0.14)] == [27, None]
+
+
+def test_a_point_larger_than_the_cloud_default_is_hit_at_its_edge():
+    obj = _cloud("3d")
+    sizes = np.full(len(POSITIONS), 0.1, np.float32)
+    sizes[0] = 6.0
+    obj.point_sizes = sizes
+    pytest.headless.sync(hold_until_refreshed=True)
+
+    # below the whole cloud, on the one big point alone
+    assert pytest.headless.browser.execute_script(AIM, obj.id, [0.0, -2.5, 0.0]) == 0

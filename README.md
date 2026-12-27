@@ -78,7 +78,14 @@ Click to watch at YouTube:
 
 Watch: [Interactive showcase gallery](https://k3d-jupyter.org/gallery/index.html)
 
+Run: the notebooks in [examples/](https://github.com/K3D-tools/K3D-jupyter/tree/main/examples), most of them a
+single feature each.
+
 ## Installation
+
+K3D-jupyter needs Python 3.9 or newer and a browser with WebGPU or WebGL2. Plots draw through WebGPU
+(current Chrome and Edge have it) and fall back to WebGL2 on their own where the browser has none;
+only the `cinematic` renderer needs WebGPU.
 
 ### PyPI
 
@@ -148,7 +155,7 @@ If it saves you time, you can help keep it maintained:
   [three-gpu-pathtracer](https://github.com/gkjohnson/three-gpu-pathtracer) and
   [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) by Garrett Johnson - thank you 🙏
 - Its denoiser is Intel's [Open Image Denoise](https://www.openimagedenoise.org), run in the browser by
-  [oidn-web](https://github.com/pissang/oidn-web)
+  [oidn-webgpu](https://github.com/pissang/oidn-webgpu)
 
 ## Acknowledgments
 

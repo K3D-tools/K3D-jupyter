@@ -101,50 +101,53 @@ function msgpackDecode(data) {
 function CreateK3DAndLoadBinarySnapshot(data, targetDOMNode) {
     return new Promise((resolve, reject) => {
         let K3DInstance;
-        // Decompress the data using fflate
-        fflate.unzlib(new Uint8Array(data), (err, decompressData) => {
-            if (!err) {
-                data = decompressData;
-            }
 
-            try {
-                data = msgpackDecode(data);
-            } catch (e) {
-                console.error('K3D: failed to decode snapshot data', e);
-                return reject(e);
-            }
+        // not fflate's async twin: a page whose policy refuses blob workers never heard back from it
+        try {
+            data = fflate.unzlibSync(new Uint8Array(data));
+        } catch (e) {
+            // not compressed
+        }
 
-            try {
-                // Create the K3D instance with the decoded plot. standaloneGUI
-                // restricts the environment dropdown to what a kernel-less page
-                // can regenerate (procedural presets, sideloads, the baked map)
-                K3DInstance = new K3D(
-                    ThreeJsProvider,
-                    targetDOMNode,
-                    ({ ...data.plot, standaloneGUI: true }),
-                );
-            } catch (e) {
-                // Log and reject on error
-                console.log(e);
-                return reject(e);
-            }
-            // Set the snapshot and camera, then resolve
-            return K3DInstance.setSnapshot(data).then(() => {
-                setTimeout(() => {
-                    if (data.plot.camera.length > 0) {
-                        K3DInstance.setCamera(data.plot.camera);
-                    }
+        try {
+            data = msgpackDecode(data);
+        } catch (e) {
+            console.error('K3D: failed to decode snapshot data', e);
+            reject(e);
+            return;
+        }
 
-                    // unconditionally: a snapshot without a camera still has to be drawn, and in
-                    // cinematic this is the only thing that starts the accumulation - the raster
-                    // modes hide the omission behind their own refresh loop
-                    K3DInstance.render();
-                }, 10);
-                return resolve(K3DInstance);
-            }).catch((e) => {
-                console.error('K3D: failed to apply snapshot', e);
-                return reject(e);
-            });
+        try {
+            // Create the K3D instance with the decoded plot. standaloneGUI
+            // restricts the environment dropdown to what a kernel-less page
+            // can regenerate (procedural presets, sideloads, the baked map)
+            K3DInstance = new K3D(
+                ThreeJsProvider,
+                targetDOMNode,
+                ({ ...data.plot, standaloneGUI: true }),
+            );
+        } catch (e) {
+            console.error(e);
+            reject(e);
+            return;
+        }
+        // Set the snapshot and camera, then resolve
+        K3DInstance.setSnapshot(data).then(() => {
+            setTimeout(() => {
+                if (data.plot.camera.length > 0) {
+                    K3DInstance.setCamera(data.plot.camera);
+                    K3DInstance.applyCameraAnimation();
+                }
+
+                // unconditionally: a snapshot without a camera still has to be drawn, and in
+                // cinematic this is the only thing that starts the accumulation - the raster
+                // modes hide the omission behind their own refresh loop
+                K3DInstance.render();
+            }, 10);
+            resolve(K3DInstance);
+        }).catch((e) => {
+            console.error('K3D: failed to apply snapshot', e);
+            reject(e);
         });
     });
 }

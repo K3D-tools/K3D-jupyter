@@ -151,7 +151,7 @@ def test_voxels_outline_clipping_plane():
     obj = k3d.voxels(voxels.astype(np.uint8), color_map, outlines=True)
 
     pytest.plot += obj
-    pytest.plot.clipping_planes = [[-1, 0, -1, 50]]
+    pytest.plot.clipping_planes = [[-1, 0, -1, 100]]
 
     compare("voxels_outline_clipping_plane")
 

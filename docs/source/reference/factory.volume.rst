@@ -69,8 +69,8 @@ Mask
 
 :download:`heart.mhd <./assets/factory/heart.mhd>`
 :download:`heart.zraw <./assets/factory/heart.zraw>`
-:download:`heart.mhd <./assets/factory/mask.mhd>`
-:download:`heart.zraw <./assets/factory/mask.zraw>`
+:download:`mask.mhd <./assets/factory/mask.mhd>`
+:download:`mask.zraw <./assets/factory/mask.zraw>`
 
 .. code-block:: python3
 

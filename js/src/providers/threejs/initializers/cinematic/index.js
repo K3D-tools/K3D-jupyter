@@ -5,6 +5,8 @@ const createWebGPUBackend = require('./webgpuBackend');
 const createSceneProxy = require('./sceneProxy');
 const { emptySceneAnchor } = require('./sceneProxy');
 const { getEnvironmentTexture } = require('../../helpers/environment');
+const createHud = require('./hud');
+const materialOnly = require('./changes');
 
 // must match Scene.applyRendererMode: both renderer modes orient the environment alike
 function environmentRotation(K3D) {
@@ -57,6 +59,8 @@ module.exports = function cinematic(K3D, renderer, hooks) {
     let sceneDirty = true;
     let materialsDirty = false;
     let envKey = null;
+    // a map is known by identity: every array has the same key
+    let envSource = null;
     let lastBounces = null;
     let lastGlossyFilter = null;
     // the rasterised layer of what the tracer did not take over; rebuilt once per accumulation
@@ -74,8 +78,7 @@ module.exports = function cinematic(K3D, renderer, hooks) {
     let announceCompile = true;
     // a bump strands every in-flight accumulation loop
     let generation = 0;
-    let hud = null;
-    let hudText = null;
+    const { setHud, sampleHud, hideHud } = createHud(K3D, backend);
     // Above this the BVH goes to a worker: the build is one uninterruptible block, and on a
     // few million triangles it stops answering the OS, taking the whole browser down rather
     // than one tab. Below it, the build is shorter than the worker round trip.
@@ -110,47 +113,9 @@ module.exports = function cinematic(K3D, renderer, hooks) {
         settleUntil = performance.now() + SETTLE_MS;
     }
 
-    // edits the tracer refreshes without a BVH rebuild, whatever the object is
-    // not opacity: it flips `transparent`, and a fast-path update measured 68 pixels off a
-    // fresh build on voxels (test_visual_voxels, dynamic opacity), so it rebuilds until the
-    // difference is understood
-    const MATERIAL_ONLY = ['roughness', 'metalness', 'light_scale'];
-    // and these on a volume only - on points and tubes the same keys are baked into vertex
-    // attributes, where changing one is geometry
-    const VOLUME_MATERIAL_ONLY = ['color_range', 'alpha_coef', 'gradient_step', 'scattering_anisotropy'];
-
-    // A headless sync addresses its diff: k3d.headless sends {id, type, ...changed}, so a
-    // material edit arrives carrying two keys that are bookkeeping, not content.
-    const BOOKKEEPING = ['id', 'type'];
-
-    // OBJECT_CHANGE names one key, OBJECT_LOADED a whole set; no payload means assume the worst
-    function materialOnly(change) {
-        if (!change || typeof change !== 'object') {
-            return false;
-        }
-
-        const keys = change.keys || (typeof change.key === 'string' ? [change.key] : null);
-
-        if (keys === null || keys.length === 0) {
-            return false;
-        }
-
-        const json = K3D.getWorld().ObjectsListJson[change.id];
-        const volume = Boolean(json) && json.type === 'Volume';
-
-        const content = keys.filter((key) => BOOKKEEPING.indexOf(key) === -1);
-
-        if (content.length === 0) {
-            return false;
-        }
-
-        return content.every((key) => MATERIAL_ONLY.indexOf(key) !== -1
-            || (volume && VOLUME_MATERIAL_ONLY.indexOf(key) !== -1));
-    }
-
     ['OBJECT_LOADED', 'OBJECT_REMOVED', 'OBJECT_CHANGE'].forEach((name) => {
         K3D.on(K3D.events[name], (change) => {
-            if (materialOnly(change)) {
+            if (materialOnly(K3D, change)) {
                 materialsDirty = true;
             } else {
                 if (name === 'OBJECT_LOADED') {
@@ -262,51 +227,6 @@ module.exports = function cinematic(K3D, renderer, hooks) {
         return triangles;
     }
 
-    function ensureHud() {
-        if (hud !== null) {
-            return hud;
-        }
-
-        hud = document.createElement('div');
-        hud.style.cssText = 'position:absolute;top:0;left:0;padding:3px 6px;'
-            + 'background:rgba(0,0,0,0.65);color:#eee;font:12px monospace;'
-            + 'z-index:10;pointer-events:none;display:none;';
-        K3D.getWorld().targetDOMNode.appendChild(hud);
-
-        return hud;
-    }
-
-    // whole samples every pixel has, or the compile that holds the counter at zero
-    function sampleHud(samples, budget) {
-        // the counter cannot move until the kernels compile: say so rather than look stopped
-        if (backend.isReady() && backend.isCompiling()) {
-            return 'cinematic: compiling shader…';
-        }
-
-        const whole = Math.floor(Math.min(samples, budget));
-
-        return `cinematic: ${whole} / ${budget} samples`;
-    }
-
-    function setHud(text) {
-        const node = ensureHud();
-
-        if (text === null) {
-            node.style.display = 'none';
-            hudText = null;
-
-            return;
-        }
-
-        // the counter is touched once per tile; rewriting the same string flickers
-        if (text !== hudText) {
-            node.textContent = text;
-            hudText = text;
-        }
-
-        node.style.display = 'block';
-    }
-
     // ensurePrepared runs before the scene reaches the tracer, so on a first prepare there is
     // no camera to put a lens on - which is why the scene handover calls this again.
     function applyDepthOfField() {
@@ -348,6 +268,7 @@ module.exports = function cinematic(K3D, renderer, hooks) {
         sceneDirty = false;
         materialsDirty = false;
         envKey = key;
+        envSource = K3D.parameters.environment;
         setHud('cinematic: building BVH…');
         announceCompile = true;
 
@@ -458,16 +379,26 @@ module.exports = function cinematic(K3D, renderer, hooks) {
             // recompile the program, and the first sample after that rebuilds the stratified
             // texture - warm up like a rebuild does, or the noise pattern shifts.
             proxy.syncMaterials();
-            backend.updateMaterials();
             materialsDirty = false;
             needsWarmup = true;
+
+            const settling = backend.updateMaterials();
+
+            if (settling !== null) {
+                buildPromise = settling.finally(() => {
+                    buildPromise = null;
+                });
+
+                return buildPromise.then(ensurePrepared);
+            }
         }
 
-        if (key !== envKey) {
+        if (key !== envKey || envSource !== K3D.parameters.environment) {
             // lighting-only change: no BVH rebuild
             applyEnvironment(scene);
             backend.updateEnvironment();
             envKey = key;
+            envSource = K3D.parameters.environment;
             holdSamples();
         }
 
@@ -479,6 +410,14 @@ module.exports = function cinematic(K3D, renderer, hooks) {
     }
 
     // the tracer is usually ready in this very tick; only an off-thread build defers the work
+    // text faces the camera the accumulation starts with
+    function turnTexts() {
+        if (proxy.hasCameraFacing() && builtCameraKnown
+            && !builtCamera.equals(K3D.getWorld().camera.matrixWorld)) {
+            sceneDirty = true;
+        }
+    }
+
     function prepared(run) {
         const building = ensurePrepared();
 
@@ -497,6 +436,7 @@ module.exports = function cinematic(K3D, renderer, hooks) {
     // stall the suite. The interactive path drives itself off rAF instead (see wake()).
     // Not setTimeout: Chrome clamps a self-rescheduling chain to ~4.4 ms, and this one turns
     // once per tile - at 4K that alone floors a 128-sample frame at 45 s.
+    let closeChannel = () => {};
     const yieldToBrowser = (() => {
         if (typeof MessageChannel === 'undefined') {
             return (fn) => setTimeout(fn, 0);
@@ -512,6 +452,9 @@ module.exports = function cinematic(K3D, renderer, hooks) {
                 fn();
             }
         };
+
+        // an open port keeps its handler, and through it the whole plot
+        closeChannel = () => channel.port1.close();
 
         return (fn) => {
             pending.push(fn);
@@ -680,7 +623,7 @@ module.exports = function cinematic(K3D, renderer, hooks) {
         renderBudget(width, height) {
             const budget = K3D.parameters.cinematicSamples;
 
-            return Promise.resolve().then(() => prepared(() => {
+            return Promise.resolve().then(turnTexts).then(() => prepared(() => {
                 backend.updateCamera();
                 backend.setFixedSize(width, height);
                 backend.setTiles(width, height);
@@ -939,11 +882,7 @@ module.exports = function cinematic(K3D, renderer, hooks) {
             return true;
         },
 
-        hideHud() {
-            if (hud !== null) {
-                hud.style.display = 'none';
-            }
-        },
+        hideHud,
 
         // whether the interactive loop is running, for callers that have to stop it and put
         // it back afterwards
@@ -974,7 +913,12 @@ module.exports = function cinematic(K3D, renderer, hooks) {
 
         updateCamera: backend.updateCamera,
         reset: backend.reset,
-        dispose: backend.dispose,
+
+        // the end of the plot: what still runs is stranded where it next yields
+        dispose() {
+            closeChannel();
+            backend.dispose();
+        },
     };
 };
 

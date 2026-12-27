@@ -1,6 +1,6 @@
 # Open Image Denoise weights
 
-Trained weights of the Intel Open Image Denoise RT filter, read by `oidn-web` for
+Trained weights of the Intel Open Image Denoise RT filter, read by `oidn-webgpu` for
 `cinematic_denoise`. Copied unchanged from https://github.com/RenderKit/oidn-weights at commit
 28883d1769d5930e13cf7f1676dd852bd81ed9e7, under the Apache 2.0 licence in `LICENSE.txt`.
 

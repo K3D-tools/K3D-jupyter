@@ -2,10 +2,9 @@ import os
 
 import numpy as np
 import vtk
+from vtk.util import numpy_support
 
 import k3d
-
-numpy_support = vtk.util.numpy_support
 
 
 def generate():

@@ -49,6 +49,11 @@ class PlotTimeMixin:
         """Move `time` by whole keyframes and return the new value.
 
         Steps from the keyframe nearest the current time and clamps at both ends; it does not wrap.
+
+        Parameters
+        ----------
+        step : int, optional
+            Keyframes to move by; negative goes back. Default is 1.
         """
         times = self.get_time_series_times()
 

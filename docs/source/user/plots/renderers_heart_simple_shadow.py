@@ -7,4 +7,4 @@ from _renderers_heart import screenshot
 
 
 def generate():
-    return screenshot('simple', shadow='on-demand')
+    return screenshot('simple', shadow='on_demand')

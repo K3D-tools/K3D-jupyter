@@ -1,8 +1,8 @@
 const THREE = require('three');
-let katex = require('katex');
-const { areAllChangesResolve } = require('../helpers/Fn');
+const Fn = require('../helpers/Fn');
+const Labels = require('../helpers/Labels');
 
-katex = katex.default || katex;
+const { areAllChangesResolve } = Fn;
 
 /**
  * Loader strategy to handle LaTex object
@@ -12,35 +12,17 @@ katex = katex.default || katex;
  * @param {K3D}
  * @return {Object} 3D object ready to render
  */
-
-// KaTeX throws on bad LaTeX, and create() runs before the promise exists: the exception would
-// come out of load() and take the whole batch with it
-function renderLatex(domElement, text) {
-    try {
-        domElement.innerHTML = katex.renderToString(text, { displayMode: true });
-    } catch (error) {
-        console.warn('K3D: KaTeX could not render', text, error.message);
-        domElement.textContent = typeof (text) === 'string' ? text : '';
-    }
-}
-
 module.exports = {
     create(config, K3D, axesHelper) {
         config.visible = typeof (config.visible) !== 'undefined' ? config.visible : true;
         config.color = typeof (config.color) !== 'undefined' ? config.color : 0;
         config.text = typeof (config.text) !== 'undefined' ? config.text : '\\KaTeX';
 
-        const modelMatrix = new THREE.Matrix4();
         const { text } = config;
-        const { color } = config;
         const referencePoint = config.reference_point || 'lb';
-        const size = config.size || 1;
         const { position } = config;
         const object = new THREE.Object3D();
         const world = K3D.getWorld();
-        const { overlayDOMNode } = world;
-        let domElements = [];
-        let i;
 
         if (position.data) {
             object.positions = position.data;
@@ -50,47 +32,25 @@ module.exports = {
 
         object.text = text;
 
-        for (i = 0; i < object.positions.length / 3; i++) {
-            const domElement = document.createElement('div');
+        const domElements = Labels.createElements(config, text, object.positions.length / 3, world);
 
-            if (config.is_html) {
-                domElement.innerHTML = Array.isArray(text) ? text[i] : text;
-                domElement.style.cssText = 'pointer-events: all';
-            } else {
-                renderLatex(domElement, Array.isArray(text) ? text[i] : text);
-            }
-
-            domElement.style.position = 'absolute';
-            domElement.style.color = colorToHex(color);
-            domElement.style.fontSize = `${size}em`;
-
-            if (config.label_box) {
-                domElement.style.padding = '5px';
-                domElement.style.background = K3D.getWorld().targetDOMNode.style.backgroundColor;
-                domElement.style.border = `1px solid ${colorToHex(color)}`;
-                domElement.style.borderRadius = '10px';
-            }
-
-            overlayDOMNode.appendChild(domElement);
-            domElements.push(domElement);
-        }
-
-        if (config.model_matrix) {
-            modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-            object.applyMatrix4(modelMatrix);
-        }
-
-        object.updateMatrixWorld();
+        Fn.applyModelMatrix(object, config.model_matrix);
 
         function render() {
+            const shown = Labels.isShown(object, world);
+
+            Labels.show(domElements, shown);
+
+            if (!shown) {
+                return;
+            }
+
+            Labels.refreshBoxes(domElements, config, world);
+
             domElements.forEach((domElement, index) => {
                 let coord;
                 let x;
                 let y;
-
-                if (domElement.style.display === 'hidden') {
-                    return;
-                }
 
                 if (axesHelper) {
                     coord = toScreenPosition(
@@ -108,12 +68,7 @@ module.exports = {
                     coord = toScreenPosition(
                         object,
                         index,
-                        {
-                            width: world.width,
-                            height: world.height,
-                            offsetX: 0,
-                            offsetY: 0,
-                        },
+                        Labels.sceneViewport(world, K3D),
                         world.camera,
                     );
                 }
@@ -155,28 +110,18 @@ module.exports = {
         object.domElements = domElements;
 
         object.onRemove = function () {
-            domElements.forEach((domElement) => {
-                if (overlayDOMNode.contains(domElement)) {
-                    overlayDOMNode.removeChild(domElement);
-                    domElement = null;
-                }
-            });
-
-            domElements = [];
-
+            Labels.removeElements(domElements);
             K3D.off(K3D.events.BEFORE_RENDER, listenersId);
         };
 
         object.hide = function () {
-            domElements.forEach((domElement) => {
-                domElement.style.display = 'none';
-            });
+            object.visible = false;
+            Labels.show(domElements, false);
         };
 
         object.show = function () {
-            domElements.forEach((domElement) => {
-                domElement.style.display = 'block';
-            });
+            object.visible = true;
+            Labels.show(domElements, true);
         };
 
         object.boundingBox = new THREE.Box3().setFromArray(object.positions);
@@ -193,34 +138,15 @@ module.exports = {
     update(config, changes, obj) {
         const resolvedChanges = {};
 
-        // one div per label was decided in create(): a different count has to be rebuilt
-        const incoming = changes.position && (changes.position.data || changes.position);
-        const wanted = incoming ? incoming.length / 3 : obj.domElements.length;
-        const labels = (typeof (changes.text) !== 'undefined' && Array.isArray(changes.text))
-            ? changes.text.length : obj.domElements.length;
-
-        if (wanted !== obj.domElements.length || labels !== obj.domElements.length) {
+        if (!Labels.sameCount(changes, obj, 3)) {
             return false;
         }
 
-        if (typeof (changes.text) !== 'undefined' && !changes.text.timeSeries) {
-            obj.domElements.forEach((domElement, i) => {
-                const text = Array.isArray(changes.text) ? changes.text[i] : changes.text;
-
-                if (config.is_html) {
-                    domElement.innerHTML = text;
-                    domElement.style.pointerEvents = 'all';
-                } else {
-                    renderLatex(domElement, text);
-                    domElement.style.pointerEvents = 'none';
-                }
-            });
-
-            resolvedChanges.text = null;
-        }
+        Labels.updateText(config, changes, resolvedChanges, obj);
 
         if (typeof (changes.position) !== 'undefined' && !changes.position.timeSeries) {
             obj.positions = changes.position.data || changes.position;
+            obj.boundingBox.setFromArray(obj.positions);
 
             resolvedChanges.position = null;
         }
@@ -259,8 +185,4 @@ function toScreenPosition(obj, index, viewport, camera) {
         // nearer is smaller, as the on_top stacking expects, under a reversed projection too
         z: camera.reversedDepth === true ? 1 - vector.z : vector.z,
     };
-}
-
-function colorToHex(color) {
-    return `#${new THREE.Color(color).getHexString()}`;
 }

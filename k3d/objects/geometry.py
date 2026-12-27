@@ -1,7 +1,5 @@
 """Geometric objects for K3D."""
 
-import warnings
-
 import numpy as np
 from traitlets import Bool, Bytes, TraitError, Unicode, validate
 
@@ -18,7 +16,9 @@ from .base import (
     DrawableWithCallback,
     ListOrArray,
     TimeSeries,
+    check_positions,
     resolve_color,
+    volume_dtype,
 )
 
 TEXTURE_WRAPS = ("clamp", "repeat", "mirror")
@@ -95,6 +95,8 @@ class Line(Drawable):
         sync=True, **array_serialization_wrap("model_matrix")
     )
 
+    _color_range_sources = ("attribute",)
+
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
@@ -103,9 +105,13 @@ class Line(Drawable):
     def get_bounding_box(self):
         return get_bounding_box_points(self.vertices, self.model_matrix)
 
+    @validate("vertices")
+    def _validate_vertices(self, proposal):
+        return check_positions("vertices", proposal["value"])
+
     @validate("colors")
     def _validate_colors(self, proposal):
-        if type(proposal["value"]) is dict or type(self.vertices) is dict:
+        if type(self.vertices) is dict:
             return proposal["value"]
 
         required = self.vertices.size // 3  # (x, y, z) triplet per 1 color
@@ -201,6 +207,8 @@ class Lines(Drawable):
         sync=True, **array_serialization_wrap("model_matrix")
     )
 
+    _color_range_sources = ("attribute",)
+
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
@@ -209,9 +217,13 @@ class Lines(Drawable):
     def get_bounding_box(self):
         return get_bounding_box_points(self.vertices, self.model_matrix)
 
+    @validate("vertices")
+    def _validate_vertices(self, proposal):
+        return check_positions("vertices", proposal["value"])
+
     @validate("colors")
     def _validate_colors(self, proposal):
-        if type(proposal["value"]) is dict or type(self.vertices) is dict:
+        if type(self.vertices) is dict:
             return proposal["value"]
 
         required = self.vertices.size // 3  # (x, y, z) triplet per 1 color
@@ -405,6 +417,8 @@ class Mesh(DrawableWithCallback):
         sync=True, **array_serialization_wrap("model_matrix")
     )
 
+    _color_range_sources = ("attribute", "triangles_attribute", "volume")
+
     def __init__(self, **kwargs):
         sources = ("colors", "attribute", "triangles_attribute", "texture")
         left_out = [resolve_color(kwargs, sources)]
@@ -432,7 +446,7 @@ class Mesh(DrawableWithCallback):
 
     @validate("opacities")
     def _validate_opacities(self, proposal):
-        if type(proposal["value"]) is dict or type(self.vertices) is dict:
+        if type(self.vertices) is dict:
             return proposal["value"]
 
         required = self.vertices.size // 3
@@ -443,9 +457,13 @@ class Mesh(DrawableWithCallback):
             )
         return proposal["value"]
 
+    @validate("vertices")
+    def _validate_vertices(self, proposal):
+        return check_positions("vertices", proposal["value"])
+
     @validate("colors")
     def _validate_colors(self, proposal):
-        if type(proposal["value"]) is dict or type(self.vertices) is dict:
+        if type(self.vertices) is dict:
             return proposal["value"]
 
         required = self.vertices.size // 3  # (x, y, z) triplet per 1 color
@@ -458,27 +476,7 @@ class Mesh(DrawableWithCallback):
 
     @validate("volume")
     def _validate_volume(self, proposal):
-        if type(proposal["value"]) is dict:
-            return proposal["value"]
-
-        if type(proposal["value"]) is np.ndarray and proposal[
-            "value"
-        ].dtype is np.dtype(object):
-            return proposal["value"].tolist()
-
-        if proposal["value"].shape == (0,):
-            return np.array(proposal["value"], dtype=np.float32)
-
-        required = [np.float16, np.float32]
-        actual = proposal["value"].dtype
-
-        if actual not in required:
-            warnings.warn("wrong dtype: %s (%s required)" % (actual, required),
-                          stacklevel=2)
-
-            return proposal["value"].astype(np.float32)
-
-        return proposal["value"]
+        return volume_dtype(proposal["value"], rgb=False)
 
     def get_bounding_box(self):
         return get_bounding_box_points(self.vertices, self.model_matrix)
@@ -597,6 +595,8 @@ class Surface(DrawableWithCallback):
     model_matrix = TimeSeries(Array(dtype=np.float32)).tag(
         sync=True, **array_serialization_wrap("model_matrix")
     )
+
+    _color_range_sources = ("attribute",)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)

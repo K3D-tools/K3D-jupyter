@@ -9,17 +9,14 @@ function getScreenshot(K3D, scale, onlyCanvas) {
         const { clearColor } = K3D.parameters;
         const world = K3D.getWorld();
         let renderPromise;
-        let t;
-
-        t = new Date().getTime();
 
         // the output resolution is the plot's own size times screenshot_scale, and nothing else:
         // the canvas backing store would bring the adaptive quality factor with it, which Canvas.js
         // lowers to hold minimum_fps, so a file would shrink because the last frames were slow, and
         // the display's pixel ratio would make the same plot produce different files on different
         // machines. With minimum_fps off, which is the default, this is what the canvas already is.
-        const width = Math.floor(world.width * scale);
-        const height = Math.floor(world.height * scale);
+        const width = Math.max(1, Math.floor(world.width * scale));
+        const height = Math.max(1, Math.floor(world.height * scale));
 
         finalCanvas.width = width;
         htmlElementCanvas.width = width;
@@ -48,6 +45,9 @@ function getScreenshot(K3D, scale, onlyCanvas) {
             for (let i = 0; i < styles.length; i++) {
                 style += styles[i].outerHTML;
             }
+
+            // the bundle holds the woff2 fonts only, and the rasterizer fetches every url it sees
+            style = style.replace(/,\s*url\((?!["']?data:)[^)]*\)\s*format\(["'](?:woff|truetype)["']\)/g, '');
             renderPromise = rasterizeHTML.drawHTML(
                 `<style>body{margin:0;}</style>
                 ${style}
@@ -62,9 +62,6 @@ function getScreenshot(K3D, scale, onlyCanvas) {
 
         K3D.heavyOperationAsync = true;
         renderPromise.then((result) => {
-            console.log(`K3D: Screenshot [html]: ${(new Date().getTime() - t) / 1000}`, 's');
-            t = new Date().getTime();
-
             // a renderOffScreen rejection must reject the outer promise, or it never settles
             world.renderOffScreen(finalCanvas.width, finalCanvas.height).catch((e) => {
                 K3D.heavyOperationAsync = false;
@@ -75,9 +72,6 @@ function getScreenshot(K3D, scale, onlyCanvas) {
                 if (arrays === null) {
                     return;
                 }
-
-                console.log(`K3D: Screenshot [canvas]: ${(new Date().getTime() - t) / 1000}`, 's');
-                t = new Date().getTime();
 
                 // the arrays run top-down, like the canvas
                 arrays.forEach((array) => {
@@ -118,8 +112,8 @@ function screenshotGUI(gui, K3D) {
 
                     FileSaver.saveAs(blob, filename);
                 });
-            }, () => {
-                console.error('Failed to render screenshot.');
+            }, (e) => {
+                console.error('Failed to render screenshot.', e);
             });
         },
     };

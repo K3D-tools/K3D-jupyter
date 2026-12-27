@@ -406,6 +406,8 @@ module.exports = function (THREE) {
             removePointer(event);
 
             if (scope._pointers.length === 0) {
+                // the end of a touch, read with its last finger still counted, leaves a touch state
+                _state = STATE.NONE;
                 scope.domElement.releasePointerCapture(event.pointerId);
 
                 scope.domElement.removeEventListener('pointermove', onPointerMove);
@@ -415,6 +417,10 @@ module.exports = function (THREE) {
 
         function onPointerCancel(event) {
             removePointer(event);
+
+            if (scope._pointers.length === 0) {
+                _state = STATE.NONE;
+            }
         }
 
         function keydown(event) {
@@ -648,6 +654,7 @@ module.exports = function (THREE) {
 
             currentDocument.removeEventListener('keydown', keydown);
             currentDocument.removeEventListener('keyup', keyup);
+            currentWindow.removeEventListener('blur', keyup);
         };
 
         this.domElement.addEventListener('pointerdown', onPointerDown);
@@ -657,6 +664,8 @@ module.exports = function (THREE) {
 
         currentDocument.addEventListener('keydown', keydown);
         currentDocument.addEventListener('keyup', keyup);
+        // a key let go in another window sends no keyup here
+        currentWindow.addEventListener('blur', keyup);
 
         this.handleResize();
 

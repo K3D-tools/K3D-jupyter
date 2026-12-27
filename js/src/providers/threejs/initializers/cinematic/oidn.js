@@ -1,7 +1,7 @@
 // Open Image Denoise over a converged accumulation, through oidn-webgpu.
 //
-// The network runs on WebGPU; the tracer stays on WebGL. The two share nothing on the GPU, so
-// the traced image crosses through the CPU: read back once, denoised in tiles, uploaded once.
+// The network takes and returns CPU arrays, so the traced image crosses through the CPU:
+// read back once, denoised in tiles, uploaded once.
 // That is one round trip per converged frame, never per sample.
 // the bundled build: lib/ is ESM with extensionless imports webpack refuses in a module package
 const { initUNetFromBuffer } = require('oidn-webgpu/dist/oidn.js');

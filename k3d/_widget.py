@@ -3,6 +3,7 @@
 import pathlib
 
 import anywidget
+import msgpack
 from traitlets import List, Unicode, default
 
 _STATIC = pathlib.Path(__file__).parent / "static"
@@ -52,38 +53,86 @@ _ASSETS = {"k3d-bvh-worker.mjs", "rt_hdr_alb_nrm.tza", "rt_hdr.tza"}
 # kernel on demand and cached on globalThis: once per page, not once per plot.
 _LOADER = """
 const KEY = '__k3dWidgetModule';
+const PATIENCE = 1500;
 
-function load(model) {
-    if (globalThis[KEY]) {
-        return globalThis[KEY];
+function fetchModule() {
+    const waiting = [];
+    let timer = null;
+    let wait = PATIENCE;
+    let settle;
+    const module = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+
+    function onMessage(msg, buffers) {
+        if (!msg || msg.msg_type !== 'widget_module' || !settle) {
+            return;
+        }
+
+        const { resolve, reject } = settle;
+        const buffer = buffers[0];
+        const bytes = buffer instanceof Uint8Array
+            ? buffer : new Uint8Array(buffer.buffer || buffer);
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'text/javascript' }));
+
+        settle = null;
+        clearTimeout(timer);
+
+        import(url).then((loaded) => {
+            URL.revokeObjectURL(url);
+            resolve(loaded.default);
+        }, reject);
     }
 
-    globalThis[KEY] = new Promise((resolve, reject) => {
-        function onMessage(msg, buffers) {
-            if (!msg || msg.msg_type !== 'widget_module') {
-                return;
-            }
+    // the newest first: a model restored from a saved notebook has no kernel to answer it
+    function askNext() {
+        const model = waiting.pop();
 
-            model.off('msg:custom', onMessage);
+        if (!settle || !model) {
+            return;
+        }
 
-            const buffer = buffers[0];
-            const bytes = buffer instanceof Uint8Array
-                ? buffer : new Uint8Array(buffer.buffer || buffer);
-            const url = URL.createObjectURL(new Blob([bytes], { type: 'text/javascript' }));
+        clearTimeout(timer);
+        timer = setTimeout(askNext, wait);
+        wait *= 2;
 
-            import(url).then((module) => {
-                URL.revokeObjectURL(url);
-                resolve(module.default);
-            }, reject);
+        try {
+            model.send({ msg_type: 'fetch_widget_module' });
+        } catch (error) {
+            askNext();
+        }
+    }
+
+    module.ask = (model) => {
+        if (!settle) {
+            return;
         }
 
         model.on('msg:custom', onMessage);
-        model.send({ msg_type: 'fetch_widget_module' });
-    }).catch((error) => {
+        waiting.push(model);
+
+        if (timer === null) {
+            askNext();
+        } else {
+            wait = PATIENCE;
+            clearTimeout(timer);
+            timer = setTimeout(askNext, wait);
+        }
+    };
+
+    return module;
+}
+
+function load(model) {
+    if (!globalThis[KEY]) {
+        const module = fetchModule();
+
+        globalThis[KEY] = module;
         // one failed fetch must not leave every later widget on the page holding it
-        delete globalThis[KEY];
-        throw error;
-    });
+        module.catch(() => { delete globalThis[KEY]; });
+    }
+
+    if (globalThis[KEY].ask) {
+        globalThis[KEY].ask(model);
+    }
 
     return globalThis[KEY];
 }
@@ -94,17 +143,36 @@ function defer(hook) {
     return function (ctx) {
         let cleanup = null;
         let cancelled = false;
+        let note = null;
+
+        // a busy kernel answers later, a notebook opened from its saved state has none to answer
+        const waiting = setTimeout(() => {
+            if (!cancelled && ctx.el) {
+                note = document.createElement('div');
+                note.textContent = 'K3D is waiting for the kernel, which holds the viewer. '
+                    + 'If this notebook was just opened, run the cell again.';
+                ctx.el.appendChild(note);
+            }
+        }, 5000);
 
         load(ctx.model).then((module) => {
+            clearTimeout(waiting);
+
+            if (note) {
+                note.remove();
+            }
+
             if (!cancelled) {
                 cleanup = module[hook](ctx);
             }
         }, (error) => {
+            clearTimeout(waiting);
             console.error('K3D: the widget module could not be loaded', error);
         });
 
         return () => {
             cancelled = true;
+            clearTimeout(waiting);
 
             if (typeof cleanup === 'function') {
                 cleanup();
@@ -117,6 +185,11 @@ export default { initialize: defer('initialize'), render: defer('render') };
 """
 
 
+def unpack(data):
+    """What the page packed: its codec marks a typed array, and the bytes of one are all K3D reads."""
+    return msgpack.unpackb(data, strict_map_key=False, ext_hook=lambda code, content: content)
+
+
 class K3DAnyWidget(anywidget.AnyWidget):
     """One shared front-end module for all K3D widgets; the JS side dispatches on _kind.
 
@@ -127,7 +200,51 @@ class K3DAnyWidget(anywidget.AnyWidget):
 
     _esm = _LOADER
 
+    def _ask(self, msg_type, trait, **content):
+        """Ask the page for the value of a trait; the first answer to the request is taken."""
+        self._requests = getattr(self, "_requests", 0) + 1
+        self._open_requests = getattr(self, "_open_requests", {})
+        self._open_requests[self._requests] = trait
+        self.send({"msg_type": msg_type, "request": self._requests, **content})
+
+    def _receive_answer(self, content, buffers):
+        """One part of an answer of the page: too long a message would not pass the server."""
+        key, request = content["key"], content.get("request")
+        requests = getattr(self, "_open_requests", {})
+
+        if key not in self._synced_props or (request is not None and requests.get(request) != key):
+            return
+
+        answers = self._answers = getattr(self, "_answers", {})
+        source = (key, request, content["sender"])
+        parts = answers.setdefault(source, [])
+        parts.append(bytes(buffers[0]) if buffers else content["part"])
+
+        if len(parts) < content["count"]:
+            return
+
+        # what other pages have sent to the same question goes too
+        for other in [other for other in answers if other[:2] == source[:2]]:
+            del answers[other]
+
+        requests.pop(request, None)
+
+        if isinstance(parts[0], bytes):
+            value = unpack(b"".join(parts))
+        else:
+            value = "".join(parts)
+
+            # an equal value would tell no one that it came; base64 and HTML ignore the newline
+            if value == getattr(self, key):
+                value += "\n"
+
+        self.set_state({key: value})
+
     def _handle_custom_msg(self, content, buffers):
+        if content.get("msg_type") == "answer":
+            self._receive_answer(content, buffers)
+            return
+
         if content.get("msg_type") == "fetch_widget_module":
             self.send({"msg_type": "widget_module"}, buffers=[_MODULE.read_bytes()])
             return

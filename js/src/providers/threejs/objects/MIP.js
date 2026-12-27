@@ -1,15 +1,21 @@
 const THREE = require('three');
 const _ = require('../../../lodash');
-const colorMapHelper = require('../../../core/lib/helpers/colorMap');
 const { volumeChannels } = require('../helpers/Fn');
-const { volumeTexture } = require('../helpers/Fn');
+const { isChunked, createVolumeFields } = require('../helpers/volumeField');
+const { volumeShape } = require('../../../core/lib/helpers/chunkedField');
 const { areAllChangesResolve } = require('../helpers/Fn');
-const { commonUpdate } = require('../helpers/Fn');
+const { applyModelMatrix, commonUpdate, modelMatrix } = require('../helpers/Fn');
 const { ensure256size } = require('../helpers/Fn');
-const { depthFromViewZ, filterableScalarData } = require('../helpers/nodes');
+const { depthFromViewZ } = require('../helpers/nodes');
+const {
+    isChanged, createColormap, updateColormap, replaceTextureData,
+} = require('../helpers/liveFields');
 const {
     createClipPlanes, createVolumeUniforms, uniformsContract, createMIPMarch, marchMaterial, aoShellFragment,
 } = require('../helpers/volumeNodes');
+
+// the colour of an RGB volume is its own, the ramp carries only the alpha
+const rampOptions = (config) => ({ ramp: true, rgb: volumeChannels(volumeShape(config)) > 1 });
 
 /**
  * Loader strategy to handle Volume object
@@ -27,35 +33,21 @@ module.exports = {
 
         const randomMul = typeof (window.randomMul) !== 'undefined' ? window.randomMul : 255.0;
         const geometry = new THREE.BoxGeometry(1, 1, 1);
-        const modelMatrix = new THREE.Matrix4();
         const translation = new THREE.Vector3();
         const rotation = new THREE.Quaternion();
         const scale = new THREE.Vector3();
-        const colorMap = (config.color_map && config.color_map.data) || null;
         let mask = null;
         let maskEnabled = false;
-        let opacityFunction = (config.opacity_function && config.opacity_function.data) || null;
         const colorRange = config.color_range;
-        const isRgbVolume = volumeChannels(config.volume.shape) > 1;
-        // an RGB volume maps nothing, so the gradient is there only to carry the alpha ramp
-        const rampColorMap = isRgbVolume ? [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] : colorMap;
+        const isRgbVolume = rampOptions(config).rgb;
         const { samples } = config;
         let jitterTexture;
 
-        if (opacityFunction === null || opacityFunction.length === 0) {
-            opacityFunction = [
-                rampColorMap[0], 0.0, rampColorMap[rampColorMap.length - 4], 1.0,
-            ];
-        }
+        modelMatrix(config.model_matrix).decompose(translation, rotation, scale);
 
-        modelMatrix.set.apply(modelMatrix, config.model_matrix.data);
-        modelMatrix.decompose(translation, rotation, scale);
-
-        const texture = volumeTexture(
-            config.volume.data,
-            config.volume.shape,
-            config.interpolation,
-        );
+        // a NaN of a chunked volume is no data: it must never be the maximum
+        const [field] = createVolumeFields(config, { linear: config.interpolation, hole: 'lowest' }, K3D);
+        const texture = field.texture;
 
         jitterTexture = new THREE.DataTexture(
             new Uint8Array(_.range(64 * 64).map(() => randomMul * Math.random())),
@@ -71,16 +63,7 @@ module.exports = {
         jitterTexture.generateMipmaps = false;
         jitterTexture.needsUpdate = true;
 
-        const canvas = colorMapHelper.createCanvasGradient(rampColorMap, 1024, 1, opacityFunction);
-        const colormap = new THREE.CanvasTexture(
-            canvas,
-            THREE.UVMapping,
-            THREE.ClampToEdgeWrapping,
-            THREE.ClampToEdgeWrapping,
-            THREE.NearestFilter,
-            THREE.NearestFilter,
-        );
-        colormap.needsUpdate = true;
+        const colormap = createColormap(config, rampOptions(config));
 
         if (config.mask.data.length > 0 && config.mask_opacities.data.length > 0) {
             mask = new THREE.Data3DTexture(
@@ -113,6 +96,7 @@ module.exports = {
             roughness: typeof (config.roughness) !== 'undefined' ? config.roughness : 0.25,
             metalness: typeof (config.metalness) !== 'undefined' ? config.metalness : 0.0,
             volumeTexture: texture,
+            field: field.sparse ? field : null,
             colormap,
             jitterTexture,
             mask,
@@ -129,8 +113,8 @@ module.exports = {
 
         object.material = marchMaterial(color.march(), false);
         object.material.uniforms = uniformsContract(u);
-        object.applyMatrix4(modelMatrix);
-        object.updateMatrixWorld();
+        object.material.userData.k3dRgbVolume = isRgbVolume;
+        applyModelMatrix(object, config.model_matrix);
 
         // with depth peeling the maximum is taken per segment between the layers, as a Volume
         // composites; drawn whole into every layer it was composited once per layer
@@ -151,6 +135,10 @@ module.exports = {
                 object.material.uniforms.volumeTexture.value.dispose();
             }
 
+            if (field.sparse) {
+                field.indirection.dispose();
+            }
+
             if (object.material.uniforms.mask && object.material.uniforms.mask.value) {
                 object.material.uniforms.mask.value.dispose();
                 object.material.uniforms.mask.value = undefined;
@@ -169,10 +157,7 @@ module.exports = {
 
         // the march reads the box off these uniforms, and only create() ever filled them
         if (typeof (changes.model_matrix) !== 'undefined' && !changes.model_matrix.timeSeries) {
-            const matrix = new THREE.Matrix4();
-
-            matrix.set.apply(matrix, changes.model_matrix.data);
-            matrix.decompose(
+            modelMatrix(changes.model_matrix).decompose(
                 obj.material.uniforms.translation.value,
                 obj.material.uniforms.rotation.value,
                 obj.material.uniforms.scale.value,
@@ -186,54 +171,29 @@ module.exports = {
             resolvedChanges.color_range = null;
         }
 
-        if (typeof (changes.volume) !== 'undefined' && !changes.volume.timeSeries) {
-            const image = obj.material.uniforms.volumeTexture.value.image;
-
-            if (image.data.constructor === filterableScalarData(changes.volume.data).constructor
-                && image.width === changes.volume.shape[2]
-                && image.height === changes.volume.shape[1]
-                && image.depth === changes.volume.shape[0]) {
-                image.data = filterableScalarData(changes.volume.data);
-                obj.material.uniforms.volumeTexture.value.needsUpdate = true;
-
-                resolvedChanges.volume = null;
-            }
+        if (isChanged(changes, 'volume') && !isChunked(config)
+            && replaceTextureData(obj.material.uniforms.volumeTexture.value, changes.volume)) {
+            resolvedChanges.volume = null;
         }
 
-        if ((typeof (changes.color_map) !== 'undefined' && !changes.color_map.timeSeries)
-            || (typeof (changes.opacity_function) !== 'undefined' && !changes.opacity_function.timeSeries)) {
-            const canvas = colorMapHelper.createCanvasGradient(
-                (changes.color_map && changes.color_map.data) || config.color_map.data,
-                1024,
-                1,
-                (changes.opacity_function && changes.opacity_function.data) || config.opacity_function.data,
-            );
+        updateColormap(
+            config,
+            changes,
+            resolvedChanges,
+            obj.material.uniforms.colormap.value,
+            { ramp: true, rgb: obj.material.userData.k3dRgbVolume },
+        );
 
-            obj.material.uniforms.colormap.value.image = canvas;
-            obj.material.uniforms.colormap.value.needsUpdate = true;
-
-            resolvedChanges.color_map = null;
-            resolvedChanges.opacity_function = null;
-        }
-
-        if (typeof (changes.mask) !== 'undefined' && !changes.mask.timeSeries) {
-            if (obj.material.uniforms.mask.value !== null) {
-                if (obj.material.uniforms.mask.value.image.data.constructor === changes.mask.data.constructor
-                    && obj.material.uniforms.mask.value.image.width === changes.mask.shape[2]
-                    && obj.material.uniforms.mask.value.image.height === changes.mask.shape[1]
-                    && obj.material.uniforms.mask.value.image.depth === changes.mask.shape[0]) {
-                    obj.material.uniforms.mask.value.image.data = changes.mask.data;
-                    obj.material.uniforms.mask.value.needsUpdate = true;
-
-                    resolvedChanges.mask = null;
-                }
-            }
+        if (isChanged(changes, 'mask') && obj.material.uniforms.mask.value !== null
+            && replaceTextureData(obj.material.uniforms.mask.value, changes.mask)) {
+            resolvedChanges.mask = null;
         }
 
         if (typeof (changes.mask_opacities) !== 'undefined' && !changes.mask_opacities.timeSeries) {
             // maskOpacities is always a 256-entry array; the mask texture is what says whether
-            // the shader has USE_MASK at all, and without it the object has to be rebuilt
-            if (obj.material.uniforms.mask.value !== null) {
+            // the shader has USE_MASK at all, and without it the object has to be rebuilt; so it
+            // has when the opacities are cleared: there is no mask then, not one of zeros
+            if (obj.material.uniforms.mask.value !== null && changes.mask_opacities.data.length > 0) {
                 obj.material.uniforms.maskOpacities.value = ensure256size(changes.mask_opacities.data);
 
                 resolvedChanges.mask_opacities = null;
@@ -241,7 +201,7 @@ module.exports = {
         }
 
         ['samples', 'gradient_step', 'roughness', 'metalness'].forEach((key) => {
-            if (changes[key] && !changes[key].timeSeries) {
+            if (isChanged(changes, key)) {
                 obj.material.uniforms[key].value = changes[key];
                 resolvedChanges[key] = null;
             }

@@ -70,6 +70,12 @@ module.exports = function (THREE) {
                 let
                     reader;
                 reader = new DataView(data);
+
+                // shorter than the binary header: only text can be this short
+                if (reader.byteLength < 84) {
+                    return false;
+                }
+
                 face_size = (32 / 8 * 3) + ((32 / 8 * 3) * 3) + (16 / 8);
                 n_faces = reader.getUint32(80, true);
                 expect = 80 + (32 / 8) + (n_faces * face_size);
@@ -90,7 +96,14 @@ module.exports = function (THREE) {
 
                 const solid = [115, 111, 108, 105, 100];
 
-                for (let off = 0; off < 5; off++) {
+                // and text may be indented
+                let start = 0;
+
+                while (start < reader.byteLength - 10 && [9, 10, 11, 12, 13, 32].includes(reader.getUint8(start))) {
+                    start++;
+                }
+
+                for (let off = start; off < start + 5; off++) {
                     // If "solid" text is matched to the current offset, declare it to be an ASCII STL.
 
                     if (matchDataViewAt(solid, reader, off)) return false;
@@ -105,7 +118,8 @@ module.exports = function (THREE) {
                 // Check if each byte in query matches the corresponding byte from the current offset
 
                 for (let i = 0, il = query.length; i < il; i++) {
-                    if (query[i] !== reader.getUint8(offset + i, false)) return false;
+                    // 0x20 makes a capital letter a small one
+                    if (query[i] !== (reader.getUint8(offset + i, false) | 0x20)) return false;
                 }
 
                 return true;
@@ -201,12 +215,12 @@ module.exports = function (THREE) {
 
             function parseASCII(data) {
                 const geometry = new THREE.BufferGeometry();
-                const patternFace = /facet([\s\S]*?)endfacet/g;
+                const patternFace = /facet([\s\S]*?)endfacet/gi;
                 let faceCounter = 0;
 
                 const patternFloat = /[\s]+([+-]?(?:\d*)(?:\.\d*)?(?:[eE][+-]?\d+)?)/.source;
-                const patternVertex = new RegExp(`vertex${patternFloat}${patternFloat}${patternFloat}`, 'g');
-                const patternNormal = new RegExp(`normal${patternFloat}${patternFloat}${patternFloat}`, 'g');
+                const patternVertex = new RegExp(`vertex${patternFloat}${patternFloat}${patternFloat}`, 'gi');
+                const patternNormal = new RegExp(`normal${patternFloat}${patternFloat}${patternFloat}`, 'gi');
 
                 const vertices = [];
                 const normals = [];
@@ -257,7 +271,7 @@ module.exports = function (THREE) {
 
             function ensureString(buffer) {
                 if (typeof buffer !== 'string') {
-                    return THREE.LoaderUtils.decodeText(new Uint8Array(buffer));
+                    return new TextDecoder().decode(buffer);
                 }
 
                 return buffer;

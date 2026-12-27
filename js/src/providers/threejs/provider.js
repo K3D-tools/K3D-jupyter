@@ -12,8 +12,6 @@ require('./helpers/THREE.SliceControls')(THREE);
 require('./helpers/THREE.VolumeSidesControls')(THREE);
 require('./helpers/THREE.OrbitControls')(THREE);
 
-THREE.TransformControls = require('./helpers/TransformControls').TransformControls;
-
 THREE.Mesh.prototype.raycast = threeMeshBVH.acceleratedRaycast;
 
 /**

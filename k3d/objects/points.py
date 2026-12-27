@@ -3,8 +3,16 @@
 import numpy as np
 from traitlets import TraitError, Unicode, validate
 
-from ..helpers import Array, Float, Int, array_serialization_wrap, get_bounding_box_points
-from .base import EPSILON, DrawableWithCallback, ListOrArray, TimeSeries, resolve_color
+from ..helpers import (
+    Array,
+    Float,
+    Int,
+    _flatten_frames,
+    array_serialization_wrap,
+    get_bounding_box_points,
+    minmax,
+)
+from .base import EPSILON, DrawableWithCallback, ListOrArray, TimeSeries, check_positions, has_data, resolve_color
 
 
 class Points(DrawableWithCallback):
@@ -98,6 +106,8 @@ class Points(DrawableWithCallback):
         sync=True, **array_serialization_wrap("model_matrix")
     )
 
+    _color_range_sources = ("attribute",)
+
     def __init__(self, **kwargs):
         sources = ("colors", "attribute")
         left_out = [resolve_color(kwargs, sources)]
@@ -108,9 +118,13 @@ class Points(DrawableWithCallback):
 
         self.set_trait("type", "Points")
 
+    @validate("positions")
+    def _validate_positions(self, proposal):
+        return check_positions("positions", proposal["value"])
+
     @validate("colors")
     def _validate_colors(self, proposal):
-        if type(proposal["value"]) is dict or type(self.positions) is dict:
+        if type(self.positions) is dict:
             return proposal["value"]
 
         required = self.positions.size // 3  # (x, y, z) triplet per 1 color
@@ -122,4 +136,8 @@ class Points(DrawableWithCallback):
         return proposal["value"]
 
     def get_bounding_box(self):
-        return get_bounding_box_points(self.positions, self.model_matrix)
+        sizes = self.point_sizes if has_data(self.point_sizes) else self.point_size
+        # a dot is measured in pixels, the others take room in the scene
+        radius = 0.0 if self.shader == "dot" else 0.5 * minmax(_flatten_frames(sizes))[1]
+
+        return get_bounding_box_points(self.positions, self.model_matrix, radius)

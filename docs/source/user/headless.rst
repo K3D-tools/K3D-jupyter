@@ -30,8 +30,7 @@ with, and it is the supported way to render a sequence of frames from a script.
 
 .. warning::
     Neither of the two packages this needs is a dependency of ``k3d`` itself:
-    ``pip install selenium flask``, or ``pip install k3d[dev]``, which brings them
-    along with the test suite's own requirements. The Chrome driver additionally needs
+    ``pip install k3d[headless]`` brings them. The Chrome driver additionally needs
     Chrome or Chromium on the machine; Selenium 4.6 and later fetches the matching
     ``chromedriver`` by itself.
 

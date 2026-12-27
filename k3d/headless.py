@@ -276,6 +276,7 @@ class _SyncState:
         self.plot = plot
         self.synced_plot = dict.fromkeys(plot.get_plot_params().keys())
         self.synced_objects = {}
+        self.synced_chunks = {}
 
     def diff(self):
         current_plot_params = self.plot.get_plot_params()
@@ -327,7 +328,29 @@ class _SyncState:
         self.synced_objects = synced_objects
         self.synced_plot = comparable
 
-        return {"plot_diff": plot_diff, "objects_diff": objects_diff}
+        return {
+            "plot_diff": plot_diff,
+            "objects_diff": objects_diff,
+            "chunks_diff": self._chunks_diff(),
+        }
+
+    def _chunks_diff(self):
+        """The voxel chunks of the plot the browser does not hold as they are now."""
+        chunks = []
+        synced = {}
+
+        for chunk in self.plot.voxel_chunks:
+            previous = self.synced_chunks.get(chunk.id)
+            synced[chunk.id] = {k: _snapshot(chunk[k]) for k in chunk._synced_props}
+
+            if previous is None or any(
+                    _snapshot_changed(chunk[k], previous[k], chunk.id, k) for k in previous
+            ):
+                chunks.append(chunk.get_binary())
+
+        self.synced_chunks = synced
+
+        return chunks
 
 
 DEFAULT_STARTUP_TIMEOUT = 60.0
@@ -386,6 +409,7 @@ class k3d_remote:
         self.thread.start()
 
         self._sync = _SyncState(k3d_plot)
+        self._synced = False
 
         @self.api.route("/<path:path>")
         def static_file(path):
@@ -442,6 +466,13 @@ class k3d_remote:
         atexit.register(self.close)
 
     def sync(self, hold_until_refreshed=False):
+        """Send the page what changed in the plot since the last sync.
+
+        Parameters
+        ----------
+        hold_until_refreshed : bool, optional
+            Return only when the page has drawn the new state. Default is False.
+        """
         # Check if k3dRefresh exists and run only then. Probe up to 5 times before exception.
         for _ in range(5):
             if self.browser.execute_script("return typeof(k3dRefresh) !== 'undefined'"):
@@ -455,16 +486,31 @@ class k3d_remote:
                 "k3dRefresh is not defined in the browser after 5 attempts."
             )
 
+        self._synced = True
+
         if hold_until_refreshed:
-            deadline = time.monotonic() + self.refresh_timeout
-            while not self.browser.execute_script("return window.refreshed"):
-                if time.monotonic() > deadline:
-                    raise TimeoutError(
-                        "window.refreshed was not set within %g s - the render never "
-                        "completed.%s"
-                        % (self.refresh_timeout, _browser_errors(self.browser))
-                    )
-                time.sleep(0.1)
+            self._wait_until_refreshed()
+
+    def _wait_until_refreshed(self):
+        deadline = time.monotonic() + self.refresh_timeout
+        while not self.browser.execute_script("return window.refreshed"):
+            if time.monotonic() > deadline:
+                raise TimeoutError(
+                    "window.refreshed was not set within %g s - the render never "
+                    "completed.%s"
+                    % (self.refresh_timeout, _browser_errors(self.browser))
+                )
+            time.sleep(0.1)
+
+    def _ensure_plot(self):
+        """The page builds its plot of the first sync: whatever asks for it sooner starts that."""
+        if self.browser.execute_script("return typeof(K3DInstance) !== 'undefined' && Boolean(K3DInstance)"):
+            return
+
+        if self._synced:
+            self._wait_until_refreshed()
+        else:
+            self.sync(hold_until_refreshed=True)
 
     def get_memory(self, collect=True):
         """The page's JS heap in megabytes, or None where the browser does not report it.
@@ -473,6 +519,11 @@ class k3d_remote:
         --enable-precise-memory-info Chrome answers with a frozen constant, and without
         --js-flags=--expose-gc the reading carries the last frame's garbage. Pass both through
         get_headless_driver(extra_args=...). used against total is the fragmentation signal.
+
+        Parameters
+        ----------
+        collect : bool, optional
+            Collect garbage before reading, where the browser exposes gc. Default is True.
         """
         result = self.browser.execute_script(
             """
@@ -563,10 +614,34 @@ class k3d_remote:
         return self.browser.get_screenshot_as_png()
 
     def camera_reset(self, factor=1.5):
+        """Fit the camera to the scene, as `Plot.camera_reset` does.
+
+        Parameters
+        ----------
+        factor : float, optional
+            Distance of the camera in radii of the scene's bounding sphere, before the field of
+            view is taken into account. Default is 1.5.
+        """
+        self._ensure_plot()
         self.browser.execute_script("K3DInstance.resetCamera(%f)" % factor)
         # refresh dom elements
         self.browser.execute_script("K3DInstance.refreshGrid()")
         self.browser.execute_script("K3DInstance.dispatch(K3DInstance.events.RENDERED)")
+
+    def shadow_map_update(self, volume, direction=None):
+        """Volume.shadow_map_update() for a plot without a widget: shadow='on_demand' anew.
+
+        Parameters
+        ----------
+        volume : Volume
+            A volume of this plot.
+        direction : array_like, optional
+            Where the light goes; away from the camera when left out."""
+        self.sync(hold_until_refreshed=True)
+        self.browser.execute_script(
+            "const o = K3DInstance.getObjectById(arguments[0]);"
+            "if (o && o.refreshLightMap) { o.refreshLightMap(arguments[1]); K3DInstance.render(); }",
+            volume.id, None if direction is None else [float(v) for v in direction])
 
     def get_screenshot(self, only_canvas=False, timeout=None, format="png", quality=None):
         """The rendered image as encoded bytes, posted back over this session's own HTTP server.
@@ -582,8 +657,21 @@ class k3d_remote:
 
         .. versionchanged:: 3.3.1
            format and quality.
+
+        Parameters
+        ----------
+        only_canvas : bool, optional
+            Leave out what is drawn over the canvas: labels, texts and the colour legend.
+            Default is False.
+        timeout : float, optional
+            Seconds to wait for the image. Default is None: the session's `refresh_timeout`.
+        format : str, optional
+            "png", "webp" or "jpeg". Default is "png".
+        quality : float, optional
+            0..1 for WebP and JPEG. Default is None: the browser's default.
         """
         mime, quality = screenshot_encoding(format, quality)
+        self._ensure_plot()
 
         self._screenshot = None
         self._screenshot_ready.clear()
@@ -653,6 +741,9 @@ class k3d_remote:
         return b64decode(gltf)
 
     def close(self):
+        # registered, it would keep the plot and its data to the end of the process
+        atexit.unregister(self.close)
+
         if self.server is not None:
             self.server.shutdown()
             self.server = None
@@ -683,6 +774,15 @@ def get_headless_driver(no_headless=False, gpu=False, extra_args=None):
 
     extra_args go to the browser verbatim after the defaults, for switches the library should not
     choose for everyone - "--enable-precise-memory-info", "--js-flags=--expose-gc".
+
+    Parameters
+    ----------
+    no_headless : bool, optional
+        Open a visible browser window. Default is False.
+    gpu : bool, optional
+        Draw on the machine's GPU instead of the software renderer. Default is False.
+    extra_args : list of str, optional
+        Further command line switches for the browser. Default is None.
     """
     from selenium import webdriver
 
@@ -715,6 +815,13 @@ def get_headless_driver(no_headless=False, gpu=False, extra_args=None):
 
 
 def get_headless_firefox_driver(no_headless=False):
+    """A Firefox driver for a headless plot.
+
+    Parameters
+    ----------
+    no_headless : bool, optional
+        Open a visible browser window. Default is False.
+    """
     from selenium import webdriver
 
     options = webdriver.FirefoxOptions()
