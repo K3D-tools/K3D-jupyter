@@ -6,7 +6,7 @@ import pytest
 from traitlets import TraitError
 
 import k3d
-from k3d.helpers import array_to_json, map_colors
+from k3d.helpers import array_to_json, map_colors, to_json
 from k3d.transform import Transform
 
 TRIANGLE = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], np.float32)
@@ -129,3 +129,42 @@ def test_the_same_holds_for_a_live_edit():
             setattr(obj, name, value)
 
         assert getattr(obj, name) is before
+
+
+ASCII_STL = b"""solid one
+facet normal 0 0 1
+outer loop
+vertex 0 0 0
+vertex 1 0 0
+vertex 0 1 0
+endloop
+endfacet
+endsolid one
+"""
+
+
+@pytest.mark.parametrize("wrap", [bytes, bytearray, lambda b: b"\xef\xbb\xbf" + b, lambda b: b.decode()],
+                         ids=["bytes", "bytearray", "bom", "str"])
+def test_an_ascii_stl_is_read_whichever_way_the_file_was_opened(wrap):
+    obj = k3d.stl(wrap(ASCII_STL))
+
+    assert obj.text.lstrip("\ufeff").startswith("solid one")
+    assert not obj.binary
+
+
+def test_a_binary_stl_that_starts_with_solid_stays_binary():
+    data = b"solid".ljust(80) + (1).to_bytes(4, "little") + bytes(50)
+
+    assert k3d.stl(data).binary == data
+
+
+@pytest.mark.parametrize("value", [{"a": [1, 2]}, [1, {"b": 2}], (1, 2)])
+def test_to_json_needs_no_owner_for_plain_containers(value):
+    assert to_json("name", value) == (value if isinstance(value, dict) else list(value))
+
+
+def test_a_texture_names_the_format_of_its_image_itself():
+    png = b"\x89PNG\r\n\x1a\n" + bytes(16)
+
+    assert k3d.texture(png).file_format == "png"
+    assert k3d.texture(png, file_format="jpeg").file_format == "jpeg"

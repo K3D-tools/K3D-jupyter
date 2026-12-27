@@ -640,6 +640,14 @@ def stl(
     STL
         STL Drawable.
     """
+    if isinstance(stl, (bytearray, memoryview)):
+        stl = bytes(stl)
+
+    # an ASCII file read as bytes: it starts like one and is not the length its facet count gives
+    if isinstance(stl, bytes) and stl.lstrip(b"\xef\xbb\xbf \t\r\n")[:5] == b"solid" and (
+            len(stl) < 84 or len(stl) != 84 + 50 * int.from_bytes(stl[80:84], "little")):
+        stl = stl.decode("utf-8-sig", "replace")
+
     plain = isinstance(stl, str)
 
     return process_transform_arguments(

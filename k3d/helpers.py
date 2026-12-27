@@ -292,7 +292,7 @@ def to_json(
         return True
 
     if isinstance(input, dict):
-        property = obj[name]
+        property = None if obj is None else obj[name]
         ret = {}
         for key, value in input.items():
             ret[str(key)] = to_json(key, value, property, compression_level)
@@ -303,7 +303,7 @@ def to_json(
     if isinstance(input, np.ndarray) and (input.dtype.kind not in "uif" or _is_wide(input)):
         return to_json(name, input.tolist(), obj, compression_level)
     if isinstance(input, (list, tuple)):
-        property = obj[name]
+        property = None if obj is None else obj[name]
         return [
             to_json(idx, v, property, compression_level) for idx, v in enumerate(input)
         ]

@@ -6,7 +6,7 @@ from typing import List as TypingList
 
 import numpy as np
 
-from ..helpers import check_attribute_color_range, float_array
+from ..helpers import check_attribute_color_range, float_array, image_format
 from ..objects import Texture
 from ..transform import process_transform_arguments
 from .common import default_colormap
@@ -107,6 +107,9 @@ def texture(
         attribute = float_array(attribute)
 
     color_range = check_attribute_color_range(attribute, color_range)
+
+    if binary is not None and file_format is None:
+        file_format = image_format(binary)
 
     return process_transform_arguments(
         Texture(
