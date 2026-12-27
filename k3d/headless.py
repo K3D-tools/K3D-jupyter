@@ -466,6 +466,13 @@ class k3d_remote:
         atexit.register(self.close)
 
     def sync(self, hold_until_refreshed=False):
+        """Send the page what changed in the plot since the last sync.
+
+        Parameters
+        ----------
+        hold_until_refreshed : bool, optional
+            Return only when the page has drawn the new state. Default is False.
+        """
         # Check if k3dRefresh exists and run only then. Probe up to 5 times before exception.
         for _ in range(5):
             if self.browser.execute_script("return typeof(k3dRefresh) !== 'undefined'"):
@@ -512,6 +519,11 @@ class k3d_remote:
         --enable-precise-memory-info Chrome answers with a frozen constant, and without
         --js-flags=--expose-gc the reading carries the last frame's garbage. Pass both through
         get_headless_driver(extra_args=...). used against total is the fragmentation signal.
+
+        Parameters
+        ----------
+        collect : bool, optional
+            Collect garbage before reading, where the browser exposes gc. Default is True.
         """
         result = self.browser.execute_script(
             """
@@ -602,6 +614,14 @@ class k3d_remote:
         return self.browser.get_screenshot_as_png()
 
     def camera_reset(self, factor=1.5):
+        """Fit the camera to the scene, as `Plot.camera_reset` does.
+
+        Parameters
+        ----------
+        factor : float, optional
+            Distance of the camera in radii of the scene's bounding sphere, before the field of
+            view is taken into account. Default is 1.5.
+        """
         self._ensure_plot()
         self.browser.execute_script("K3DInstance.resetCamera(%f)" % factor)
         # refresh dom elements
@@ -637,6 +657,18 @@ class k3d_remote:
 
         .. versionchanged:: 3.3.1
            format and quality.
+
+        Parameters
+        ----------
+        only_canvas : bool, optional
+            Leave out what is drawn over the canvas: labels, texts and the colour legend.
+            Default is False.
+        timeout : float, optional
+            Seconds to wait for the image. Default is None: the session's `refresh_timeout`.
+        format : str, optional
+            "png", "webp" or "jpeg". Default is "png".
+        quality : float, optional
+            0..1 for WebP and JPEG. Default is None: the browser's default.
         """
         mime, quality = screenshot_encoding(format, quality)
         self._ensure_plot()
@@ -742,6 +774,15 @@ def get_headless_driver(no_headless=False, gpu=False, extra_args=None):
 
     extra_args go to the browser verbatim after the defaults, for switches the library should not
     choose for everyone - "--enable-precise-memory-info", "--js-flags=--expose-gc".
+
+    Parameters
+    ----------
+    no_headless : bool, optional
+        Open a visible browser window. Default is False.
+    gpu : bool, optional
+        Draw on the machine's GPU instead of the software renderer. Default is False.
+    extra_args : list of str, optional
+        Further command line switches for the browser. Default is None.
     """
     from selenium import webdriver
 
@@ -774,6 +815,13 @@ def get_headless_driver(no_headless=False, gpu=False, extra_args=None):
 
 
 def get_headless_firefox_driver(no_headless=False):
+    """A Firefox driver for a headless plot.
+
+    Parameters
+    ----------
+    no_headless : bool, optional
+        Open a visible browser window. Default is False.
+    """
     from selenium import webdriver
 
     options = webdriver.FirefoxOptions()

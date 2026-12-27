@@ -96,10 +96,12 @@ def lines(
         Roughness of object material. Default is 0.4.
     metalness : float, optional
         Metalness of object material. Default is 0.0.
+    shininess : float, optional
+        Removed in 3.0.0; passing it raises. Use roughness and metalness. Default is None.
     radial_segments : int, optional
         Number of segmented faces around the circumference of the tube. Default is 8.
     opacity : float, optional
-        Opacity of lines. Default is 1.0.
+        Opacity of the line, 0 (invisible) to 1 (opaque). Default is 1.0.
     name : str, optional
         A name of the object. Default is None.
     group : str, optional
@@ -213,8 +215,12 @@ def line(
         Roughness of object material, by default 0.4.
     metalness : float, optional
         Metalness of object material, by default 0.0.
+    shininess : float, optional
+        Removed in 3.0.0; passing it raises. Use roughness and metalness. Default is None.
     radial_segments : int, optional
         Number of segmented faces around the circumference of the tube, by default 8.
+    opacity : float, optional
+        Opacity of the line, 0 (invisible) to 1 (opaque), by default 1.0.
     name : str, optional
         Object name, by default None.
     group : str, optional
@@ -338,7 +344,7 @@ def mesh(
         Array of triangle vertices, `float` (x, y, z) coordinate triplets.
     indices : array_like
         Array of vertex indices. `int` triplets of indices from vertices array.
-    normals: array_like, optional
+    normals : array_like, optional
         Array of vertex normals: float (x, y, z) coordinate triples. Normals are used when flat_shading is false.
         If the normals are not specified here, normals will be automatically computed.
     color : int, optional
@@ -354,7 +360,7 @@ def mesh(
     opacities : array_like, optional
         Alpha per vertex, multiplied into the colour; read when `alpha_mode` is 'blend' or
         'mask', by default [].
-    attribute: list, optional
+    attribute : list, optional
         List of values used to apply `color_map`, by default [].
     color_map : list, optional
         List of `float` quadruplets (attribute value, R, G, B) sorted by attribute value, by default None.
@@ -367,10 +373,12 @@ def mesh(
         Display the mesh as wireframe, by default False.
     flat_shading : bool, optional
         Display the mesh with flat shading, by default True.
-    roughness: `float`.
-        Roughness of object material.
-    metalness: `float`.
-        Metalness of object material.
+    roughness : float, optional
+        Roughness of object material, by default 0.4.
+    metalness : float, optional
+        Metalness of object material, by default 0.0.
+    shininess : float, optional
+        Removed in 3.0.0; passing it raises. Use roughness and metalness. Default is None.
     opacity : float, optional
         Opacity of the mesh, by default 1.0.
     texture : bytes, optional
@@ -439,8 +447,8 @@ def mesh(
         Object name, by default None.
     group : str, optional
         Name of a group, by default None.
-    custom_data: `dict`
-        A object with custom data attached to object.
+    custom_data : dict, optional
+        An object with custom data attached to object, by default None.
     compression_level : int, optional
         Level of data compression [-1, 9], by default 0.
     triangles_attribute : list, optional
@@ -618,16 +626,18 @@ def stl(
         Display the mesh as wireframe, by default False.
     flat_shading : bool, optional
         Display the mesh with flat shading, by default True.
-    roughness: `float`.
-        Roughness of object material.
-    metalness: `float`.
-        Metalness of object material.
+    roughness : float, optional
+        Roughness of object material, by default 0.4.
+    metalness : float, optional
+        Metalness of object material, by default 0.0.
+    shininess : float, optional
+        Removed in 3.0.0; passing it raises. Use roughness and metalness. Default is None.
     name : str, optional
         Object name, by default None.
     group : str, optional
         Name of a group, by default None.
-    custom_data: `dict`
-        A object with custom data attached to object.
+    custom_data : dict, optional
+        An object with custom data attached to object, by default None.
     compression_level : int, optional
         Level of data compression [-1, 9], by default 0.
     visible : bool, optional
@@ -711,14 +721,16 @@ def surface(
         Display the mesh as wireframe, by default False.
     flat_shading : bool, optional
         Display the mesh with flat shading, by default True.
-    roughness: `float`.
-        Roughness of object material.
-    metalness: `float`.
-        Metalness of object material.
-    attribute: list, optional
+    roughness : float, optional
+        Roughness of object material, by default 0.4.
+    metalness : float, optional
+        Metalness of object material, by default 0.0.
+    shininess : float, optional
+        Removed in 3.0.0; passing it raises. Use roughness and metalness. Default is None.
+    attribute : list, optional
         List of values used to apply `color_map`, by default [].
-    opacity: `float`.
-        Opacity of surface.
+    opacity : float, optional
+        Opacity of the surface, by default 1.0.
     color_map : list, optional
         List of `float` quadruplets (attribute value, R, G, B) sorted by attribute value, by default None.
         The first quadruplet should have value 0.0, the last 1.0;
@@ -730,8 +742,8 @@ def surface(
         Object name, by default None.
     group : str, optional
         Name of a group, by default None.
-    custom_data: `dict`
-        A object with custom data attached to object.
+    custom_data : dict, optional
+        An object with custom data attached to object, by default None.
     compression_level : int, optional
         Level of data compression [-1, 9], by default 0.
     visible : bool, optional

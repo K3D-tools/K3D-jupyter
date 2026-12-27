@@ -135,6 +135,16 @@ class PlotSnapshotMixin:
 
         .. versionchanged:: 3.3.1
            format and quality.
+
+        Parameters
+        ----------
+        only_canvas : bool, optional
+            Leave out what is drawn over the canvas: labels, texts and the colour legend.
+            Default is False.
+        format : str, optional
+            "png", "webp" or "jpeg". Default is None: PNG, or what the decorator chose.
+        quality : float, optional
+            0..1 for WebP and JPEG. Default is None: the browser's default.
         """
         default_format, default_quality = getattr(self, "_screenshot_encoding", ("png", None))
 
@@ -162,6 +172,16 @@ class PlotSnapshotMixin:
 
         .. versionchanged:: 3.3.1
            format and quality.
+
+        Parameters
+        ----------
+        generator_function : callable, optional
+            A generator function that calls :meth:`fetch_screenshot` and then yields to receive
+            the image as `bytes`. Left out when the decorator is used with arguments.
+        format : str, optional
+            "png", "webp" or "jpeg". Default is "png".
+        quality : float, optional
+            0..1 for WebP and JPEG. Default is None: the browser's default.
         """
         # checked now, so a bad pair fails at the decorator rather than at the first frame;
         # stored as written, for fetch_screenshot to validate again the same way
@@ -189,7 +209,13 @@ class PlotSnapshotMixin:
 
         The result is a string: a HTML document with this plot embedded.
         This function requires a round-trip of websocket messages. The result will
-        be available after the current cell finishes execution."""
+        be available after the current cell finishes execution.
+
+        Parameters
+        ----------
+        compression_level : int, optional
+            Level of zlib compression of the embedded data, 0 to 9. Default is 9.
+        """
         self._ask("fetch_snapshot", "snapshot", compression_level=compression_level)
 
     def yield_snapshots(
@@ -200,6 +226,11 @@ class PlotSnapshotMixin:
         The generator receives the HTML document as a `str`: unlike screenshots, the frontend
         stores this trait as raw HTML (js/src/k3d.js sets it from getHTMLSnapshot), so there is
         nothing to base64-decode.
+
+        Parameters
+        ----------
+        generator_function : callable
+            A generator function that calls :meth:`fetch_snapshot` and then yields to receive it.
         """
 
         @wraps(generator_function)
@@ -242,6 +273,11 @@ class PlotSnapshotMixin:
         """Decorator for a generator function receiving glTF exports via yield.
 
         The generator receives the .glb file as `bytes`, ready to be written to disk.
+
+        Parameters
+        ----------
+        generator_function : callable
+            A generator function that calls :meth:`fetch_gltf` and then yields to receive it.
         """
 
         @wraps(generator_function)
@@ -257,6 +293,14 @@ class PlotSnapshotMixin:
 
         The result is zlib-compressed msgpack: what `get_snapshot` embeds in the HTML, what a
         pickled plot stores, and what `load_binary_snapshot` reads back.
+
+        Parameters
+        ----------
+        compression_level : int, optional
+            Level of zlib compression, 0 to 9. Default is 9.
+        voxel_chunks : list, optional
+            Voxel chunks to store with the plot. Default is None: the plot's own `voxel_chunks`,
+            if it has any.
         """
         import zlib
 
@@ -274,6 +318,11 @@ class PlotSnapshotMixin:
         """Apply the bytes of `get_binary_snapshot` to this plot: settings are set, objects added.
 
         Returns the decoded snapshot and the list of voxel chunks it carried.
+
+        Parameters
+        ----------
+        data : bytes
+            What `get_binary_snapshot` returned, or the content of a .k3d file.
         """
         import zlib
 
@@ -308,7 +357,13 @@ class PlotSnapshotMixin:
     def get_binary_snapshot_objects(
             self, voxel_chunks: Optional[List[Any]] = None
     ) -> TypingDict[str, List[Any]]:
-        """The plot's objects, and the given voxel chunks, in their binary wire form."""
+        """The plot's objects, and the given voxel chunks, in their binary wire form.
+
+        Parameters
+        ----------
+        voxel_chunks : list, optional
+            Voxel chunks to include. Default is None: none.
+        """
         if voxel_chunks is None:
             voxel_chunks = []
         snapshot = {"objects": [], "chunkList": []}
@@ -323,7 +378,19 @@ class PlotSnapshotMixin:
             voxel_chunks: Optional[List[Any]] = None,
             additional_js_code: str = "",
     ) -> str:
-        """Produce on the Python side a HTML document with the current plot embedded."""
+        """Produce on the Python side a HTML document with the current plot embedded.
+
+        Parameters
+        ----------
+        compression_level : int, optional
+            Level of zlib compression of the embedded data, 0 to 9. Default is 9.
+        voxel_chunks : list, optional
+            Voxel chunks to store with the plot. Default is None: the plot's own `voxel_chunks`,
+            if it has any.
+        additional_js_code : str, optional
+            JavaScript run in the document once the plot is loaded, after the plot's own
+            `additional_js_code`. Default is an empty string.
+        """
         import datetime
         import os
         import zlib
