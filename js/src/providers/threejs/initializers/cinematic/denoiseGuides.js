@@ -248,5 +248,9 @@ module.exports = function createDenoiseGuides(K3D, self) {
             lastProxyScene = proxyScene;
         },
         render: renderAuxBuffers,
+        // whether the next render has a first surface to describe: it decides the network
+        hasSurface() {
+            return !hasMedium();
+        },
     };
 };

@@ -88,6 +88,8 @@ function crop(data, fromWidth, width, height) {
 
 module.exports = function createOIDN() {
     const unets = {};
+    const loaded = {};
+    const arrived = {};
     let abort = null;
     let unavailable = null;
     // one network, one pass at a time: the preview and a screenshot can both ask
@@ -105,9 +107,27 @@ module.exports = function createOIDN() {
         return unavailable;
     }
 
-    function loadUNet(kind) {
+    // patience: ms to wait for the weights file, null for as long as it takes; building the
+    // network from it is never cut short. The file is still taken after that, for the next image.
+    function loadUNet(kind, patience = null) {
+        if (patience !== null && !arrived[kind]) {
+            return new Promise((resolve, reject) => {
+                const timer = setTimeout(() => {
+                    reject(new Error(`the denoiser weights ${MODELS[kind]} have not arrived yet`));
+                }, patience);
+                const network = loadUNet(kind);
+
+                oidnWeightsSource.read(MODELS[kind]).then(() => {
+                    clearTimeout(timer);
+                    resolve(network);
+                });
+            });
+        }
+
         if (!unets[kind]) {
             unets[kind] = oidnWeightsSource.read(MODELS[kind]).then((weights) => {
+                arrived[kind] = weights !== null;
+
                 if (weights === null) {
                     throw new Error(`the denoiser weights ${MODELS[kind]} could not be read`);
                 }
@@ -119,6 +139,9 @@ module.exports = function createOIDN() {
                     dynamicTile: false,
                 });
             });
+            unets[kind].then(() => {
+                loaded[kind] = true;
+            }, () => null);
             // a failed load is not cached: the next converged frame may find the file
             unets[kind].catch(() => {
                 delete unets[kind];
@@ -158,9 +181,11 @@ module.exports = function createOIDN() {
         // Resolves with denoised premultiplied RGBA floats of the same size, or null if cancelled.
         // onProgress(image, done, total), if given, gets the traced image with every finished
         // tile denoised in it - the same array each time, so it is read before the next tile.
-        denoise(color, albedo, normal, width, height, onProgress) {
+        // options.patience: see loadUNet; options.wanted(): asked once the weights are there,
+        // false resolves null - the image they were awaited for may be gone by then.
+        denoise(color, albedo, normal, width, height, onProgress, options = {}) {
             const kind = albedo ? 'aux' : 'plain';
-            const run = () => loadUNet(kind).then((unet) => {
+            const run = (unet) => Promise.resolve(unet).then(() => {
                 const field = (unet._modelSpec && unet._modelSpec.receptiveField)
                     || FALLBACK_RECEPTIVE_FIELD;
                 const size = paddedSize(width, height, field);
@@ -275,12 +300,56 @@ module.exports = function createOIDN() {
                     });
                 });
             });
-            const result = queue.then(run);
 
-            // a failed pass must not stall the next one
-            queue = result.catch(() => null);
+            // the weights are awaited outside the queue: a pass waiting for a busy kernel must
+            // not hold back one that will not wait
+            return loadUNet(kind, options.patience === undefined ? null : options.patience).then((unet) => {
+                if (options.wanted && !options.wanted()) {
+                    return null;
+                }
 
-            return result;
+                const result = queue.then(() => run(unet));
+
+                // a failed pass must not stall the next one
+                queue = result.catch(() => null);
+
+                return result;
+            });
+        },
+
+        // whether a network is built: a pass with it starts at once
+        isLoaded() {
+            return Object.keys(loaded).length > 0;
+        },
+
+        hasWeights(kind) {
+            return arrived[kind] === true;
+        },
+
+        // whether the weights come from something that may keep them for long
+        weightsMayBeLate() {
+            return oidnWeightsSource.mayBeLate();
+        },
+
+        // resolves once the weights file of that network is there or the patience ran out,
+        // whichever is first; nothing is built
+        preload(kind, patience = null) {
+            const file = oidnWeightsSource.read(MODELS[kind]).then((weights) => {
+                arrived[kind] = arrived[kind] || weights !== null;
+            });
+
+            if (patience === null) {
+                return file;
+            }
+
+            return new Promise((resolve) => {
+                const timer = setTimeout(resolve, patience);
+
+                file.then(() => {
+                    clearTimeout(timer);
+                    resolve();
+                });
+            });
         },
 
         cancel() {

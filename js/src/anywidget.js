@@ -42,40 +42,96 @@ function deserialized(model, key) {
 }
 
 // This module is imported from a blob URL, so nothing next to it has a resolvable URL: its
-// worker chunk comes from the kernel that served the module. Resolves null on anything going
-// wrong, including a kernel that never answers - the caller then does the work itself.
-function fetchWidgetAsset(model, name, binary = false) {
-    return new Promise((resolve) => {
-        function onMessage(msg, buffers) {
-            if (!msg || msg.msg_type !== 'widget_asset' || msg.name !== name) {
-                return;
-            }
+// worker chunk and the denoiser weights come from the kernel that served the module. A kernel
+// answers when it is free, which may be after the rest of the cell, so a request has no
+// deadline of its own: it stays open, and what comes is kept for whoever asks next.
+REG.assets = REG.assets || {};
 
-            model.off('msg:custom', onMessage);
+// through every view that has not asked yet: the kernel behind an older one may be gone
+function askForAsset(name) {
+    const entry = REG.assets[name];
 
-            if (!buffers || buffers.length === 0) {
-                resolve(null);
+    REG.plots.filter((view) => !entry.asked.has(view)).forEach((view) => {
+        entry.asked.add(view);
 
-                return;
-            }
-
-            const raw = buffers[0];
-            const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw.buffer || raw);
-
-            resolve(binary
-                ? bytes.slice().buffer
-                : new TextDecoder().decode(bytes));
+        // the comm can be gone, as in saveChanges
+        try {
+            view.model.send({ msg_type: 'fetch_widget_asset', name });
+            // an unknown name is answered empty, and after the file: if this comes back alone,
+            // the kernel has answered and the file was lost on the way
+            view.model.send({ msg_type: 'fetch_widget_asset', name: `${name}#after` });
+        } catch (e) {
+            console.warn(e);
         }
-
-        model.on('msg:custom', onMessage);
-        model.send({ msg_type: 'fetch_widget_asset', name });
-
-        setTimeout(() => {
-            model.off('msg:custom', onMessage);
-            resolve(null);
-        }, 10000);
     });
 }
+
+function receiveAsset(msg, buffers) {
+    const lost = String(msg.name).endsWith('#after');
+    const name = lost ? msg.name.slice(0, -6) : msg.name;
+    const entry = REG.assets[name];
+
+    if (!entry || entry.settled) {
+        return;
+    }
+
+    if (lost || !buffers || buffers.length === 0) {
+        // not kept: the next one to need the file asks again
+        delete REG.assets[name];
+        entry.settle(null);
+
+        return;
+    }
+
+    const raw = buffers[0];
+
+    entry.settled = true;
+    entry.settle((raw instanceof Uint8Array ? raw : new Uint8Array(raw.buffer || raw)).slice());
+}
+
+/**
+ * Resolves with the file, or null when the kernel does not have it.
+ * @param {Number|null} patience ms this caller can wait, counted from the first request; null
+ * waits for the answer. The request stays open past it: a later call gets what came meanwhile.
+ */
+function fetchWidgetAsset(name, binary = false, patience = null) {
+    if (!REG.assets[name]) {
+        const entry = { asked: new WeakSet(), since: Date.now(), settled: false };
+
+        entry.answer = new Promise((resolve) => { entry.settle = resolve; });
+        REG.assets[name] = entry;
+    }
+
+    const { answer, since } = REG.assets[name];
+    const decoded = answer.then((bytes) => {
+        if (bytes === null) {
+            return null;
+        }
+
+        return binary ? bytes.slice().buffer : new TextDecoder().decode(bytes);
+    });
+
+    askForAsset(name);
+
+    if (patience === null) {
+        return decoded;
+    }
+
+    return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), Math.max(since + patience - Date.now(), 0));
+
+        decoded.then((value) => {
+            clearTimeout(timer);
+            resolve(value);
+        });
+    });
+}
+
+// a BVH is the same wherever it is built: ten seconds of a busy kernel, then the main thread,
+// and the worker from the build after its source came
+bvhWorkerSource.provide(() => fetchWidgetAsset('k3d-bvh-worker.mjs', false, 10000));
+// a denoised image is another image: who can wait and for how long is the renderer's to say
+oidnWeightsSource.provide((name) => fetchWidgetAsset(name, true), { late: true });
 
 /* ------------------------------------------------------------------------- */
 /* object relay                                                               */
@@ -548,7 +604,12 @@ const ANSWERS = {
 
         const scale = K3DInstance.parameters.screenshotScale;
 
-        return K3DInstance.getScreenshot(scale, onlyCanvas, mime === 'image/jpeg').then((canvas) => {
+        // the kernel reads this answer after it has served the files the image needs: wait for them
+        K3DInstance.kernelWaits = (K3DInstance.kernelWaits || 0) + 1;
+
+        return K3DInstance.getScreenshot(scale, onlyCanvas, mime === 'image/jpeg').finally(() => {
+            K3DInstance.kernelWaits -= 1;
+        }).then((canvas) => {
             const url = canvas.toDataURL(mime, quality === null ? undefined : quality);
 
             // a browser that cannot encode the format quietly hands back a PNG
@@ -572,9 +633,6 @@ const ANSWERS = {
 function renderPlot({ model, el }) {
     const containerEnvelope = window.document.createElement('div');
     const container = window.document.createElement('div');
-
-    bvhWorkerSource.provide(() => fetchWidgetAsset(model, 'k3d-bvh-worker.mjs'));
-    oidnWeightsSource.provide((name) => fetchWidgetAsset(model, name, true));
 
     containerEnvelope.style.cssText = [
         `height:${model.get('height')}px`,
@@ -642,6 +700,10 @@ function renderPlot({ model, el }) {
         REG.plots.push(view);
 
         listen('msg:custom', (obj, buffers) => {
+            if (obj.msg_type === 'widget_asset') {
+                receiveAsset(obj, buffers);
+            }
+
             if (obj.msg_type === 'snapshot_source' && buffers && buffers.length > 0) {
                 window.k3dCompressed = buffer.arrayBufferToBase64(buffers[0].buffer);
             }
@@ -976,6 +1038,9 @@ function renderPlot({ model, el }) {
 
         resizeObserver.observe(el);
         el.addEventListener('contextmenu', contextMenuListener, true);
+
+        // a file an older view asked for and never got: this one's kernel may be another
+        Object.keys(REG.assets).forEach(askForAsset);
 
         // the HTML-snapshot button embeds the standalone source - fetched from the
         // kernel once per page, since no script URL points at it any more

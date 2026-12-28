@@ -2,11 +2,18 @@
 // once someone switches the denoiser on. Like the BVH worker, each entry point registers how to
 // read a file of its own release - the widget asks the kernel, standalone fetches next to itself.
 let read = null;
+let late = false;
 const cache = {};
 
 module.exports = {
-    provide(fn) {
+    // late: the file comes from something that may be busy for long, and still comes
+    provide(fn, options = {}) {
         read = fn;
+        late = options.late === true;
+    },
+
+    mayBeLate() {
+        return late;
     },
 
     // resolves with the file as an ArrayBuffer, or null when this bundle cannot read it
