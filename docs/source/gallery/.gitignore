@@ -1,1 +1,3 @@
 *.png
+# traced on a GPU: a software adapter takes four hours over it
+!snowflake_thumbnail.png
