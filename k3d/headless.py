@@ -419,9 +419,14 @@ class k3d_remote:
         # filled by the /screenshot route on the server thread
         self._screenshot = None
         self._screenshot_ready = threading.Event()
+        self._screenshot_id = 0
 
         @self.api.route("/screenshot", methods=["POST"])
         def screenshot():
+            # an image that arrives after its call timed out is not the next call's image
+            if request.args.get("id") != str(self._screenshot_id):
+                return Response("stale", status=410)
+
             # not through execute_script: its return values are never released
             self._screenshot = request.get_data()
             self._screenshot_ready.set()
@@ -664,7 +669,9 @@ class k3d_remote:
             Leave out what is drawn over the canvas: labels, texts and the colour legend.
             Default is False.
         timeout : float, optional
-            Seconds to wait for the image. Default is None: the session's `refresh_timeout`.
+            Seconds to wait for the image, its rendering included. Default is None: the
+            session's `refresh_timeout`. A TimeoutError does not stop the page: it finishes
+            the frame, and the next screenshot starts after it.
         format : str, optional
             "png", "webp" or "jpeg". Default is "png".
         quality : float, optional
@@ -673,44 +680,78 @@ class k3d_remote:
         mime, quality = screenshot_encoding(format, quality)
         self._ensure_plot()
 
+        limit = self.refresh_timeout if timeout is None else timeout
+        deadline = time.monotonic() + limit
+
         self._screenshot = None
         self._screenshot_ready.clear()
+        self._screenshot_id += 1
 
-        status = self.browser.execute_script(
+        # started, not awaited: a script that waits for the frame cannot be given a deadline
+        self.browser.execute_script(
             """
-        var onlyCanvas = arguments[0], mime = arguments[1], quality = arguments[2];
+        var onlyCanvas = arguments[0], mime = arguments[1], quality = arguments[2], id = arguments[3];
+        var shot = { id: id, state: 'pending' };
 
-        return K3DInstance.getScreenshot(K3DInstance.parameters.screenshotScale, onlyCanvas, mime === 'image/jpeg')
-            .then(function (canvas) {
-                return new Promise(function (resolve, reject) {
-                    canvas.toBlob(function (blob) {
-                        if (!blob) { reject(new Error('canvas produced no blob')); return; }
-                        // a browser that cannot encode the format quietly hands back a PNG
-                        if (blob.type !== mime) {
-                            reject(new Error('this browser cannot encode ' + mime + ' (got ' + blob.type + ')'));
-                            return;
-                        }
+        function run() {
+            return K3DInstance.getScreenshot(K3DInstance.parameters.screenshotScale, onlyCanvas, mime === 'image/jpeg')
+                .then(function (canvas) {
+                    return new Promise(function (resolve, reject) {
+                        canvas.toBlob(function (blob) {
+                            if (!blob) { reject(new Error('canvas produced no blob')); return; }
+                            // a browser that cannot encode the format quietly hands back a PNG
+                            if (blob.type !== mime) {
+                                reject(new Error('this browser cannot encode ' + mime + ' (got ' + blob.type + ')'));
+                                return;
+                            }
 
-                        var req = new XMLHttpRequest();
+                            var req = new XMLHttpRequest();
 
-                        req.open('POST', '/screenshot', true);
-                        req.onload = function () { resolve(req.status); };
-                        req.onerror = function () { reject(new Error('screenshot POST failed')); };
-                        req.send(blob);
-                    }, mime, quality === null ? undefined : quality);
+                            req.open('POST', '/screenshot?id=' + id, true);
+                            req.onload = function () { resolve(req.status); };
+                            req.onerror = function () { reject(new Error('screenshot POST failed')); };
+                            req.send(blob);
+                        }, mime, quality === null ? undefined : quality);
+                    });
                 });
-            });
+        }
+
+        window.k3dScreenshot = shot;
+        // a frame still being rendered for a call that gave up is finished first
+        window.k3dScreenshotChain = (window.k3dScreenshotChain || Promise.resolve()).then(run).then(
+            function (status) { shot.state = status === 200 ? 'done' : 'HTTP ' + status; },
+            function (error) { shot.state = 'error: ' + (error && error.message ? error.message : error); }
+        );
         """,
             bool(only_canvas),
             mime,
             quality,
+            self._screenshot_id,
         )
 
-        if status != 200:
-            raise RuntimeError("the page could not post its screenshot (HTTP %s)" % status)
+        state = "pending"
+
+        while state == "pending":
+            if time.monotonic() > deadline:
+                raise TimeoutError(
+                    "the screenshot was not rendered within %g s.%s"
+                    % (limit, _browser_errors(self.browser))
+                )
+
+            time.sleep(0.02)
+            state = self.browser.execute_script(
+                "return window.k3dScreenshot.id === arguments[0] ? window.k3dScreenshot.state : 'pending'",
+                self._screenshot_id,
+            )
+
+        if state.startswith("HTTP"):
+            raise RuntimeError("the page could not post its screenshot (%s)" % state)
+
+        if state != "done":
+            raise RuntimeError("the page could not make its screenshot (%s)" % state)
 
         # the body lands on the server thread, so it can arrive after the script resolves
-        if not self._screenshot_ready.wait(timeout or self.refresh_timeout):
+        if not self._screenshot_ready.wait(max(deadline - time.monotonic(), 5)):
             raise TimeoutError(
                 "the screenshot was rendered but never arrived over the HTTP channel"
             )
