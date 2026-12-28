@@ -52,9 +52,21 @@ def outcome(driver, seconds):
     return None
 
 
+def warm(driver):
+    """Each test may be the first on its page: the tracer exists after one frame."""
+    if not driver.execute_script("return Boolean(window.__k3dSetInFlight)"):
+        driver.execute_script(START)
+        assert outcome(driver, 600) == "ok 160"
+
+
 def test_a_compile_longer_than_the_first_sample_limit_is_not_a_failure(page):
     page.execute_script(START)
-    time.sleep(2)
+    end = time.time() + 120
+
+    # a loaded machine takes its time to reach the compile
+    while time.time() < end and not page.execute_script("return Boolean(window.__k3dBackendState)"):
+        time.sleep(0.2)
+
     assert page.execute_script("return __k3dBackendState().kernelsCompiling"), "the kernels were built already"
     page.execute_script("window.__skew = 400000")
 
@@ -62,6 +74,7 @@ def test_a_compile_longer_than_the_first_sample_limit_is_not_a_failure(page):
 
 
 def test_a_tracer_that_finishes_no_round_is_reported(page):
+    warm(page)
     page.execute_script("__k3dSetInFlight(0);" + START)
     time.sleep(3)
     assert page.execute_script("return window.__shot") is None
@@ -74,6 +87,7 @@ def test_a_tracer_that_finishes_no_round_is_reported(page):
 
 
 def test_closing_the_renderer_settles_the_frame_being_traced(page):
+    warm(page)
     page.execute_script("__k3dSetInFlight(0);" + START)
     time.sleep(3)
     page.execute_script("K3DInstance.getWorld().renderer.onDeviceLost({ message: 'test' })")
