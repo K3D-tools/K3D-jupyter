@@ -37,7 +37,19 @@ function paddedSize(width, height, receptiveField) {
     return { width: Math.max(width, source), height: Math.max(height, source) };
 }
 
-// edge-replicated copy of an RGBA image into a larger one
+// index into a row of n, reflected at both ends without repeating the edge
+function mirror(i, n) {
+    if (n === 1) {
+        return 0;
+    }
+
+    const period = 2 * n - 2;
+    const k = i % period;
+
+    return k < n ? k : period - k;
+}
+
+// mirrored copy of an RGBA image into a larger one: a repeated edge row draws streaks the denoiser keeps
 function pad(data, width, height, toWidth, toHeight, Type) {
     if (toWidth === width && toHeight === height) {
         return data;
@@ -46,14 +58,14 @@ function pad(data, width, height, toWidth, toHeight, Type) {
     const out = new Type(toWidth * toHeight * 4);
 
     for (let y = 0; y < toHeight; y++) {
-        const sy = Math.min(y, height - 1);
+        const sy = mirror(y, height);
 
         out.set(data.subarray(sy * width * 4, (sy + 1) * width * 4), y * toWidth * 4);
 
-        const last = (sy * width + width - 1) * 4;
-
         for (let x = width; x < toWidth; x++) {
-            out.set(data.subarray(last, last + 4), (y * toWidth + x) * 4);
+            const from = (sy * width + mirror(x, width)) * 4;
+
+            out.set(data.subarray(from, from + 4), (y * toWidth + x) * 4);
         }
     }
 
