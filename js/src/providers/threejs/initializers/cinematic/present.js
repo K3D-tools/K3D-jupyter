@@ -212,6 +212,9 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
         blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     }));
 
+    // how long an image nobody in the kernel waits for (the Screenshot button) waits for the weights
+    const WEIGHTS_PATIENCE = 10000;
+
     function warnOIDN(reason) {
         if (!oidnWarnings[reason]) {
             oidnWarnings[reason] = true;
@@ -229,7 +232,8 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
     }
 
     // resolves with the denoised accumulation as a float texture, or null
-    function runOIDN(target, width, height, onProgress) {
+    // options: patience and wanted of oidn.denoise; notice says a failure in the plot as well
+    function runOIDN(target, width, height, onProgress, options = {}) {
         const engine = getOIDN();
         const reason = engine.unavailableReason();
 
@@ -245,7 +249,7 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
                 const albedo = aux && aux.albedo;
                 const normal = aux && aux.normal;
 
-                return engine.denoise(color, albedo, normal, width, height, onProgress);
+                return engine.denoise(color, albedo, normal, width, height, onProgress, options);
             })
         )).then((pixels) => {
             if (pixels === null) {
@@ -261,6 +265,10 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
             return result;
         }, (e) => {
             warnOIDN(e.message || String(e));
+
+            if (options.notice) {
+                error('Cinematic Error', `This image is not denoised: ${e.message || e}.`, false);
+            }
 
             return null;
         });
@@ -292,7 +300,8 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
         }
 
         denoising = key;
-        mode.setHud('cinematic: denoising…');
+        mode.setHud(getOIDN().isLoaded() ? 'cinematic: denoising…'
+            : 'cinematic: waiting for the denoiser (a busy kernel sends it once it is free)…');
 
         const { width, height } = target;
         let preview = null;
@@ -317,7 +326,8 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
             presentCinematic(target.texture);
         }
 
-        runOIDN(target, width, height, onProgress).then((result) => {
+        // moved on while the weights were on their way: that image is not denoised any more
+        runOIDN(target, width, height, onProgress, { wanted: () => denoising === key }).then((result) => {
             if (denoising === key) {
                 denoising = null;
             }
@@ -444,6 +454,24 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
             return Promise.reject(new Error(`The cinematic renderer cannot start: ${reason}.`));
         }
 
+        // A kernel that asked for the image reads it after it has sent the weights, so those are
+        // waited for however long its cell runs; anyone else gets the image without after a while,
+        // and is told. Waited for before the tracer is taken: a kernel that is gone holds nothing.
+        // A page that fetches the weights itself waits for its own fetch, as it always has.
+        const patience = K3D.kernelWaits > 0 || !getOIDN().weightsMayBeLate() ? null : WEIGHTS_PATIENCE;
+
+        const kind = guides.hasSurface() ? 'aux' : 'plain';
+
+        if ((K3D.parameters.cinematicDenoise || 0.0) > 0.0 && getOIDN().unavailableReason() === null
+            && getOIDN().weightsMayBeLate() && !getOIDN().hasWeights(kind)) {
+            return getOIDN().preload(kind, patience)
+                .then(() => traceOffScreen(width, height, patience === null ? null : 0));
+        }
+
+        return traceOffScreen(width, height, patience);
+    }
+
+    function traceOffScreen(width, height, patience) {
         const mode = getCinematic();
         // the interactive loop shares this tracer: left running, it would resize the target
         const resume = mode.isRunning();
@@ -487,7 +515,7 @@ module.exports = function createCinematicPresenter(K3D, self, shared) {
                     return { frame, denoisedTexture: null };
                 }
 
-                return runOIDN(mode.accumulation().target, width, height)
+                return runOIDN(mode.accumulation().target, width, height, undefined, { patience, notice: true })
                     .then((denoisedTexture) => ({ frame, denoisedTexture }));
             }).then(({ frame, denoisedTexture }) => {
                 const rt = new THREE.RenderTarget(width, height, {

@@ -14,6 +14,8 @@ const createMedium = require('./medium');
 
 // how many tracer rounds between two sample-count readbacks
 const COUNT_EVERY = 4;
+// and at least this often, for an adapter that takes a minute over four rounds
+const COUNT_MS = 10000;
 // rounds queued on the GPU at once: one leaves it idle for the round trip through the JS loop
 // after every round, which on a fast GPU is most of the time; more only lengthens the readback
 const IN_FLIGHT = 3;
@@ -132,6 +134,7 @@ module.exports = function createWebGPUBackend(renderer) {
     }
     // rounds submitted and not yet finished; drained settles when the next one finishes
     let inFlight = 0;
+    let finished = 0;
     let inFlightLimit = IN_FLIGHT;
     let drained = null;
     let resets = 0;
@@ -172,6 +175,8 @@ module.exports = function createWebGPUBackend(renderer) {
         };
     }
 
+    let measuredAt = 0;
+
     function measure() {
         if (measuring !== null) {
             return;
@@ -179,6 +184,7 @@ module.exports = function createWebGPUBackend(renderer) {
 
         const at = epoch;
 
+        measuredAt = performance.now();
         measuring = tracer.getSampleCountsAsync().then((measured) => {
             measuring = null;
 
@@ -548,6 +554,7 @@ module.exports = function createWebGPUBackend(renderer) {
             if (renderer.backend.device) {
                 const done = () => {
                     inFlight -= 1;
+                    finished += 1;
 
                     if (drained !== null) {
                         const { resolve } = drained;
@@ -559,16 +566,23 @@ module.exports = function createWebGPUBackend(renderer) {
 
                 inFlight += 1;
                 renderer.backend.device.queue.onSubmittedWorkDone().then(done, done);
+            } else {
+                finished += 1;
             }
 
             rounds += 1;
             totalRounds += 1;
 
-            if (rounds % COUNT_EVERY === 0) {
+            if (rounds % COUNT_EVERY === 0 || performance.now() - measuredAt > COUNT_MS) {
                 measure();
             }
 
             return { samples: countsEpoch === epoch ? counts.min : 0 };
+        },
+
+        // rounds the GPU has finished: the sign of life of an adapter slower than a sample
+        finishedRounds() {
+            return finished;
         },
 
         // the frame after a reset while the camera moves: every pixel of the shrunken target gets

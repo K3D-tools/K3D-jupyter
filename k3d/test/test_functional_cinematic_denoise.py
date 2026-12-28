@@ -232,3 +232,38 @@ def test_depth_of_field_blurs_the_guides_as_well():
         plot.camera_auto_fit = True
         plot.renderer = "simple"
         pytest.headless.sync(hold_until_refreshed=True)
+
+
+def test_the_rows_at_the_edge_are_denoised_like_the_rest():
+    # An image smaller than the network's tile is padded before it is denoised. A repeated last row
+    # is streaks of its grain, which the network keeps as detail: eight rows of noise at the edge.
+    prepare()
+    plot = pytest.plot
+    floor = np.array([[-9, -9, 0], [9, -9, 0], [9, 9, 0], [-9, 9, 0]], dtype=np.float32)
+    plot += k3d.mesh(floor, np.array([[0, 1, 2], [0, 2, 3]], dtype=np.uint32),
+                     color=0x9AA0A6, roughness=0.3, metalness=0.5)
+    plot.renderer = "cinematic"
+    plot.environment = "autoshop_01"
+    plot.camera_auto_fit = False
+    plot.camera = [3, -3, 1.5, 0, 0, 0, 0, 0, 1]
+    plot.cinematic_seed = 1
+    plot.cinematic_samples = 4
+    plot.cinematic_denoise = 1.0
+    plot.screenshot_scale = 0.25
+
+    try:
+        rows = np.abs(np.diff(_render().mean(axis=2), axis=1)).mean(axis=1)
+        edge = rows[-4:].mean()
+        inside = rows[-40:-12].mean()
+
+        assert edge < 2 * inside, (
+            "the last rows of a denoised image are %.1f times as grainy as the rows above them"
+            % (edge / inside))
+    finally:
+        plot.cinematic_denoise = 0.0
+        plot.screenshot_scale = 1.0
+        plot.cinematic_samples = 64
+        plot.environment = "neutral"
+        plot.camera_auto_fit = True
+        plot.renderer = "simple"
+        pytest.headless.sync(hold_until_refreshed=True)

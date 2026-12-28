@@ -158,10 +158,12 @@ def setup(app):
         app.add_javascript('require.js')
         app.add_javascript('k3d.js')
         app.add_javascript('k3dEnvironments.js')
+        app.add_javascript('k3d-deferred.js')
     except AttributeError:
         app.add_css_file('style.css')
         app.add_js_file('require.js')
         app.add_js_file('k3d.js')
         app.add_js_file('k3dEnvironments.js')
+        app.add_js_file('k3d-deferred.js')
 
     app.add_directive('k3d_plot', K3D_Plot)

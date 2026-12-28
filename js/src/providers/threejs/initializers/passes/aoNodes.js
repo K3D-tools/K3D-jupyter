@@ -273,6 +273,11 @@ function createOverlayMaterial() {
         uvBias: uniform(new THREE.Vector2(0, 0)),
     };
 
+    // built without a volume, tAOVol === tAO would be merged into one binding (see depthPeel.js)
+    [u.tAO, u.tAOVol, u.tDepth].forEach((node) => {
+        node.mergeable = false;
+    });
+
     const fragment = Fn(() => {
         const fragCoord = vec2(screenCoordinate.x, screenSize.y.sub(screenCoordinate.y));
         const uv = toTex(fragCoord.mul(u.uvScale).add(u.uvBias)).toVar();

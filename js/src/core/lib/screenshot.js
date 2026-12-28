@@ -1,7 +1,7 @@
 const FileSaver = require('file-saver');
 const rasterizeHTML = require('rasterizehtml');
 
-function getScreenshot(K3D, scale, onlyCanvas) {
+function getScreenshot(K3D, scale, onlyCanvas, opaque) {
     return new Promise((resolve, reject) => {
         const finalCanvas = document.createElement('canvas');
         const finalCanvasCtx = finalCanvas.getContext('2d');
@@ -34,6 +34,10 @@ function getScreenshot(K3D, scale, onlyCanvas) {
                 clearColor & 0x0000ff})`;
 
             finalCanvasCtx.fillRect(0, 0, finalCanvas.width, finalCanvas.height);
+        } else if (opaque) {
+            // a format without alpha turns what is transparent black
+            finalCanvasCtx.fillStyle = '#ffffff';
+            finalCanvasCtx.fillRect(0, 0, finalCanvas.width, finalCanvas.height);
         }
 
         if (onlyCanvas) {
@@ -51,10 +55,15 @@ function getScreenshot(K3D, scale, onlyCanvas) {
             renderPromise = rasterizeHTML.drawHTML(
                 `<style>body{margin:0;}</style>
                 ${style}
+                <div style="position:relative;overflow:hidden;width:${world.width}px;height:${world.height}px">
                 ${world.overlayDOMNode.outerHTML}
-                ${K3D.colorMapNode ? K3D.colorMapNode.outerHTML : ''}`,
+                ${K3D.colorMapNode ? K3D.colorMapNode.outerHTML : ''}
+                </div>`,
                 htmlElementCanvas,
                 {
+                    // the layout is the plot's own, whatever the scale makes of the canvas
+                    width: Math.max(world.width, width),
+                    height: Math.max(world.height, height),
                     zoom: scale,
                 },
             );

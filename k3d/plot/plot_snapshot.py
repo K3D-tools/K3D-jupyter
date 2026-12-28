@@ -96,25 +96,39 @@ class PlotSnapshotMixin:
             decode: Callable[[str], Any],
             finished: Callable[[], None] = lambda: None,
     ) -> None:
-        """Run the generator, sending it each new value of `trait`, until it ends or raises."""
+        """Run the generator, sending it each new value of `trait`, until it ends or raises.
 
-        def step(value: Any) -> None:
+        What the page could not make is raised inside the generator, at its `yield`, as a
+        RuntimeError: caught there, the generator goes on.
+        """
+        self._failure_listeners = getattr(self, "_failure_listeners", {})
+        waiting = self._failure_listeners.setdefault(trait, [])
+
+        def step(value: Any, error: Optional[Exception] = None) -> None:
             ended = True
 
             try:
-                generator.send(value)
+                if error is None:
+                    generator.send(value)
+                else:
+                    generator.throw(error)
                 ended = False
             except StopIteration:
                 pass
             finally:
                 if ended:
                     self.unobserve(send_new_value, trait)
+                    waiting.remove(fail)
                     finished()
 
         def send_new_value(change: Any) -> None:
             step(decode(change.new))
 
+        def fail(error: Exception) -> None:
+            step(None, error)
+
         self.observe(send_new_value, trait)
+        waiting.append(fail)
         step(None)
 
     def fetch_screenshot(
@@ -132,6 +146,9 @@ class PlotSnapshotMixin:
 
         This function requires a round-trip of websocket messages. The result will
         be available after the current cell finishes execution.
+
+        A page that cannot make the image says so: a RuntimeWarning then, and a RuntimeError
+        at the `yield` of a :meth:`yield_screenshots` generator waiting for it.
 
         .. versionchanged:: 3.3.1
            format and quality.

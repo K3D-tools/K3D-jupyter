@@ -1,34 +1,53 @@
-"""The snapshot saved from the panel holds additional_js_code whole, as the one from Python does."""
+"""'Snapshot HTML' of the panel saves a file that stands alone, whatever the plot embeds as."""
+import time
+
 import pytest
 
-from .plot_compare import prepare
+import k3d
+from k3d.headless import get_headless_driver, k3d_remote
+
+SAVE = """
+var made = URL.createObjectURL;
+
+window.saved = null;
+// the viewer's source, as the kernel or the page's own script tag hands it over
+window.k3dCompressed = 'VIEWER';
+URL.createObjectURL = function (blob) {
+    blob.text().then(function (text) { window.saved = {
+            head: text.slice(0, 100),
+            viewer: text.includes("window.k3dCompressed = 'VIEWER'"),
+            linked: text.includes('unpkg.com'),
+        }; });
+
+    return made.call(URL, blob);
+};
+
+K3DInstance.gui.controllersRecursive().filter(function (c) { return c.property === 'snapshot'; })[0]
+    .getValue().call();
+"""
 
 
-@pytest.mark.parametrize("written", [
-    'window.told = "</script>";',
-    'window.told = "<!-- <script>";',
-])
-def test_a_script_tag_in_the_code_does_not_end_the_script(written):
-    prepare()
+@pytest.mark.parametrize("snapshot_type", ["inline", "online", "full"])
+def test_the_panel_saves_a_whole_document(snapshot_type):
+    plot = k3d.plot(snapshot_type=snapshot_type)
+    plot += k3d.points([[0, 0, 0]], point_size=0.5)
+    remote = k3d_remote(plot, get_headless_driver(), width=300, height=200, port=0)
 
-    result = pytest.headless.browser.execute_script("""
-        var before = K3DInstance.parameters.additionalJsCode;
-        K3DInstance.parameters.additionalJsCode = arguments[0] + "/*mark*/";
+    try:
+        remote.sync(hold_until_refreshed=True)
+        assert remote.browser.execute_script("return K3DInstance.parameters.snapshotType") == snapshot_type
 
-        try {
-            var page = new DOMParser().parseFromString(K3DInstance.getHTMLSnapshot(1), "text/html");
-        } finally {
-            K3DInstance.parameters.additionalJsCode = before;
-        }
+        remote.browser.execute_script(SAVE)
+        deadline = time.monotonic() + 30
+        saved = None
 
-        var whole = Array.from(page.scripts).filter(function (s) {
-            return s.text.indexOf("window.told") !== -1 && s.text.indexOf("/*mark*/") !== -1;
-        });
+        while saved is None and time.monotonic() < deadline:
+            time.sleep(0.1)
+            saved = remote.browser.execute_script("return window.saved")
 
-        if (whole.length !== 1) { return whole.length; }
-
-        // the code runs to the value that was written
-        return (0, eval)(whole[0].text.match(/window\\.told = (".*?");/)[1]);
-    """, written)
-
-    assert result == written.split('"')[1]
+        assert saved is not None, "nothing was saved"
+        assert saved["head"].lstrip().lower().startswith("<!doctype html"), saved["head"]
+        # the viewer itself is in the file, not a link to it
+        assert saved["viewer"] and not saved["linked"]
+    finally:
+        remote.close()

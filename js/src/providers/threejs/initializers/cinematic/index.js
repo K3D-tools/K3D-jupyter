@@ -424,12 +424,16 @@ module.exports = function cinematic(K3D, renderer, hooks) {
         return building === null ? run() : building.then(run);
     }
 
-    // wall clock, not a turn count: the yield below is not throttled, so turns say nothing
-    // a software adapter takes long over one sample of a large frame
+    // Wall clock, not turns. Without a round finishing: a software adapter takes minutes over one
+    // sample of a large frame, but not over one round of it
     const STALL_MS = 120000;
-    // kernels take ~25 s to compile on the slowest adapter the suite runs on; a tracer that
-    // has finished no sample after this long is not compiling, its pipelines never ran
+    // rounds that finish and add nothing to any pixel are a stall as well
+    const FLAT_MS = 1200000;
+    // from the kernels being built to the first finished path
     const NO_SAMPLE_MS = 300000;
+    // a software adapter compiles a kernel for minutes on one core
+    const COMPILE_MS = 1800000;
+    const WATCH_MS = 1000;
     const COMPILE_POLL_MS = 50;
 
     // Headless yields through the task queue: rAF is throttled on a hidden page and would
@@ -462,27 +466,89 @@ module.exports = function cinematic(K3D, renderer, hooks) {
         };
     })();
 
+    // the frames being traced, so that a teardown settles them
+    const tracing = new Set();
+    const seconds = (ms) => Math.round(ms / 1000);
+
     function renderUntil(target, gen, budget, present, interruptible = true) {
         return new Promise((resolve, reject) => {
             const started = performance.now();
-            // the counter does not advance while shaders compile or the library is paused;
-            // without a ceiling on fruitless waiting the caller's promise never settles
-            let idleSince = null;
+            // what each wait is measured from: a count that moved, a round that finished, the kernels built
+            let countedAt = started;
+            let progressAt = started;
+            let builtAt = started;
             let lastSamples = -1;
+            let lastAverage = -1;
+            let lastFinished = -1;
+            let watch = null;
+            let settled = false;
+
+            function settle(done, value) {
+                if (settled) {
+                    return;
+                }
+
+                settled = true;
+                clearInterval(watch);
+                tracing.delete(fail);
+                done(value);
+            }
+
+            function fail(message) {
+                settle(reject, new Error(`${message} ${JSON.stringify(backend.state())}`));
+            }
+
+            // on a timer of its own: step() runs when a round finishes, which is what a stall never does
+            function check() {
+                const now = performance.now();
+                const samples = backend.sampleCount();
+                const average = backend.averageSampleCount();
+                const finished = backend.finishedRounds();
+
+                if (samples !== lastSamples || average !== lastAverage) {
+                    countedAt = now;
+                    progressAt = now;
+                    lastSamples = samples;
+                    lastAverage = average;
+                }
+
+                if (finished !== lastFinished) {
+                    progressAt = now;
+                    lastFinished = finished;
+                }
+
+                if (backend.kernelsCompiling()) {
+                    builtAt = now;
+                    progressAt = now;
+                    countedAt = now;
+
+                    if (now - started > COMPILE_MS) {
+                        fail(`the path tracer was still compiling its kernels after ${seconds(COMPILE_MS)} s`);
+                    }
+                } else if (now - progressAt > STALL_MS || now - countedAt > FLAT_MS) {
+                    fail(`the path tracer stopped advancing at ${samples} of ${target} samples`);
+                } else if (backend.isCompiling() && now - builtAt > NO_SAMPLE_MS) {
+                    fail(`the path tracer finished no sample in ${seconds(NO_SAMPLE_MS)} s: its kernels never ran`);
+                }
+            }
 
             function step() {
+                if (settled) {
+                    return;
+                }
+
                 if (announceCompile) {
                     setHud('cinematic: compiling shader…');
                     announceCompile = false;
                 }
 
                 if (interruptible && gen !== generation) {
-                    resolve({ samples: 0, ms: 0, stale: true });
+                    settle(resolve, { samples: 0, ms: 0, stale: true });
                     return;
                 }
 
                 if (K3D.disabling) {
-                    resolve({ samples: 0, ms: 0, stale: true });
+                    settle(resolve, { samples: 0, ms: 0, stale: true });
                     return;
                 }
 
@@ -492,7 +558,7 @@ module.exports = function cinematic(K3D, renderer, hooks) {
                     // a throw from a setTimeout continuation escapes the promise otherwise
                     samples = backend.renderSample().samples;
                 } catch (e) {
-                    reject(e);
+                    settle(reject, e);
                     return;
                 }
 
@@ -508,32 +574,8 @@ module.exports = function cinematic(K3D, renderer, hooks) {
                 if (samples >= target) {
                     // no gl.finish(): a fence stalls the CPU on the GPU drain, and the
                     // screenshot path's readback synchronises anyway
-                    resolve({ samples, ms: performance.now() - started });
+                    settle(resolve, { samples, ms: performance.now() - started });
                     return;
-                }
-
-                if (samples === lastSamples) {
-                    // the clock runs only while nothing is compiling, or this would cap
-                    // compile time rather than catch a stall - the volume shader takes ~16 s
-                    if (backend.isCompiling()) {
-                        idleSince = null;
-
-                        if (performance.now() - started > NO_SAMPLE_MS) {
-                            reject(new Error('the path tracer finished no sample in '
-                                + `${Math.round(NO_SAMPLE_MS / 1000)} s: its kernels never ran `
-                                + `${JSON.stringify(backend.state())}`));
-                            return;
-                        }
-                    } else if (idleSince === null) {
-                        idleSince = performance.now();
-                    } else if (performance.now() - idleSince > STALL_MS) {
-                        reject(new Error(`the path tracer stopped advancing at ${samples} `
-                            + `of ${target} samples ${JSON.stringify(backend.state())}`));
-                        return;
-                    }
-                } else {
-                    idleSince = null;
-                    lastSamples = samples;
                 }
 
                 // nothing is dispatched while kernels compile: spinning steals the CPU a software GPU compiles on
@@ -551,6 +593,8 @@ module.exports = function cinematic(K3D, renderer, hooks) {
                 }
             }
 
+            tracing.add(fail);
+            watch = setInterval(check, WATCH_MS);
             step();
         });
     }
@@ -916,6 +960,8 @@ module.exports = function cinematic(K3D, renderer, hooks) {
 
         // the end of the plot: what still runs is stranded where it next yields
         dispose() {
+            // the channel carried their next step: nothing else would settle them
+            Array.from(tracing).forEach((fail) => fail('the renderer was closed while a frame was being traced'));
             closeChannel();
             backend.dispose();
         },

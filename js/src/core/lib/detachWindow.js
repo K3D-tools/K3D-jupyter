@@ -118,7 +118,8 @@ function detachWindowGUI(gui, K3D) {
                 originalDom.appendChild(detachedDom);
             }, 100);
 
-            newWindow.opener.addEventListener('unload', () => {
+            // unload is refused by the permissions policy of current browsers
+            newWindow.opener.addEventListener('pagehide', () => {
                 if (newWindow) {
                     newWindow.close();
                 }

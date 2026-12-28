@@ -21,10 +21,11 @@ module.exports = function snapshotApi(self, context) {
      * @memberof K3D.Core
      * @param {Number} scale
      * @param {boolean} onlyCanvas
+     * @param {boolean} opaque white under a transparent background
      * @returns {Canvas|undefined}
      */
-    self.getScreenshot = function (scale, onlyCanvas) {
-        return screenshot.getScreenshot(this, scale, onlyCanvas);
+    self.getScreenshot = function (scale, onlyCanvas, opaque) {
+        return screenshot.getScreenshot(this, scale, onlyCanvas, opaque);
     };
 
     /**

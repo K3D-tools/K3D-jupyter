@@ -143,7 +143,8 @@ module.exports = function (THREE) {
 
             const objectProvider = K3D.Provider.Objects[json.type];
 
-            if (!volumeSlice) {
+            // an object rebuilt between two frames leaves its old self behind
+            if (!volumeSlice || !volumeSlice.parent) {
                 volumeSlice = K3D.getObjectById(K3D.parameters.sliceViewerObjectId);
 
                 if (!volumeSlice) {

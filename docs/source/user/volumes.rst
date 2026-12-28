@@ -192,7 +192,7 @@ difference between ``advanced`` and ``cinematic`` lives in detail a page-width f
 
 Two things are deliberately not held constant, and both are worth knowing. The volume's
 ``shadow`` is off in the first image and on in the second, which is the point of having
-both. And ``light_scale`` is 2.25, which lifts only the traced image, because the raster
+both. And ``light_scale`` is 1.4, which lifts only the traced image, because the raster
 shader does not read it: the march lights every sample locally and counts the environment
 twice while the tracer attenuates, so at this density an unlifted traced image is much the
 darkest of the four and the comparison would be about exposure instead of about light.
