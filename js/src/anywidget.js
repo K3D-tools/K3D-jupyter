@@ -529,7 +529,9 @@ const ANSWERS = {
     }) {
         const { K3DInstance } = view;
 
-        return K3DInstance.getScreenshot(K3DInstance.parameters.screenshotScale, onlyCanvas).then((canvas) => {
+        const scale = K3DInstance.parameters.screenshotScale;
+
+        return K3DInstance.getScreenshot(scale, onlyCanvas, mime === 'image/jpeg').then((canvas) => {
             const url = canvas.toDataURL(mime, quality === null ? undefined : quality);
 
             // a browser that cannot encode the format quietly hands back a PNG

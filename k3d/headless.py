@@ -680,7 +680,7 @@ class k3d_remote:
             """
         var onlyCanvas = arguments[0], mime = arguments[1], quality = arguments[2];
 
-        return K3DInstance.getScreenshot(K3DInstance.parameters.screenshotScale, onlyCanvas)
+        return K3DInstance.getScreenshot(K3DInstance.parameters.screenshotScale, onlyCanvas, mime === 'image/jpeg')
             .then(function (canvas) {
                 return new Promise(function (resolve, reject) {
                     canvas.toBlob(function (blob) {

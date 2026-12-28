@@ -133,8 +133,11 @@ module.exports = function (K3D) {
 
         const sceneBoundingSphere = sceneBoundingBox.getBoundingSphere(new THREE.Sphere());
 
+        // the narrower of the two angles of view: a plot taller than wide is cut at its sides otherwise
+        const half = THREE.MathUtils.degToRad(K3D.parameters.cameraFov / 2.0);
+        const aspect = this.width / this.height;
         const camDistance = (sceneBoundingSphere.radius * factor) / Math.sin(
-            THREE.MathUtils.degToRad(K3D.parameters.cameraFov / 2.0),
+            aspect < 1 ? Math.atan(Math.tan(half) * aspect) : half,
         );
 
         this.camera.position.subVectors(
