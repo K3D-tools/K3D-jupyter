@@ -99,6 +99,12 @@ module.exports = function createDepthPeel(K3D, self, shared) {
         mode: uniform(1, 'int'),
     };
 
+    // three merges texture nodes that hold one texture when the shader is built (the placeholder,
+    // or tAOVol === tAO without a volume) into a single binding, for good
+    [u.source, u.tAO, u.tAOVol, u.tAODepth].forEach((node) => {
+        node.mergeable = false;
+    });
+
     const compositeNode = Fn(() => {
         const src = u.source.sample(viewportUV).toVar();
         const result = vec4(src).toVar();
