@@ -14,6 +14,8 @@ const createMedium = require('./medium');
 
 // how many tracer rounds between two sample-count readbacks
 const COUNT_EVERY = 4;
+// and at least this often, for an adapter that takes a minute over four rounds
+const COUNT_MS = 10000;
 // rounds queued on the GPU at once: one leaves it idle for the round trip through the JS loop
 // after every round, which on a fast GPU is most of the time; more only lengthens the readback
 const IN_FLIGHT = 3;
@@ -172,6 +174,8 @@ module.exports = function createWebGPUBackend(renderer) {
         };
     }
 
+    let measuredAt = 0;
+
     function measure() {
         if (measuring !== null) {
             return;
@@ -179,6 +183,7 @@ module.exports = function createWebGPUBackend(renderer) {
 
         const at = epoch;
 
+        measuredAt = performance.now();
         measuring = tracer.getSampleCountsAsync().then((measured) => {
             measuring = null;
 
@@ -564,11 +569,16 @@ module.exports = function createWebGPUBackend(renderer) {
             rounds += 1;
             totalRounds += 1;
 
-            if (rounds % COUNT_EVERY === 0) {
+            if (rounds % COUNT_EVERY === 0 || performance.now() - measuredAt > COUNT_MS) {
                 measure();
             }
 
             return { samples: countsEpoch === epoch ? counts.min : 0 };
+        },
+
+        // rounds handed to the GPU; one more means an earlier one has finished
+        roundCount() {
+            return totalRounds;
         },
 
         // the frame after a reset while the camera moves: every pixel of the shrunken target gets

@@ -424,9 +424,11 @@ module.exports = function cinematic(K3D, renderer, hooks) {
         return building === null ? run() : building.then(run);
     }
 
-    // wall clock, not a turn count: the yield below is not throttled, so turns say nothing
-    // a software adapter takes long over one sample of a large frame
+    // wall clock, not a turn count: the yield below is not throttled, so turns say nothing.
+    // Without a round finishing: a software adapter takes minutes over one sample of a large frame
     const STALL_MS = 120000;
+    // rounds that finish and add nothing to any pixel are a stall as well
+    const FLAT_MS = 1200000;
     // kernels take ~25 s to compile on the slowest adapter the suite runs on; a tracer that
     // has finished no sample after this long is not compiling, its pipelines never ran
     const NO_SAMPLE_MS = 300000;
@@ -468,7 +470,10 @@ module.exports = function cinematic(K3D, renderer, hooks) {
             // the counter does not advance while shaders compile or the library is paused;
             // without a ceiling on fruitless waiting the caller's promise never settles
             let idleSince = null;
+            let flatSince = null;
             let lastSamples = -1;
+            let lastAverage = -1;
+            let lastRounds = -1;
 
             function step() {
                 if (announceCompile) {
@@ -512,7 +517,11 @@ module.exports = function cinematic(K3D, renderer, hooks) {
                     return;
                 }
 
-                if (samples === lastSamples) {
+                const average = backend.averageSampleCount();
+                const rounds = backend.roundCount();
+                const now = performance.now();
+
+                if (samples === lastSamples && average === lastAverage) {
                     // the clock runs only while nothing is compiling, or this would cap
                     // compile time rather than catch a stall - the volume shader takes ~16 s
                     if (backend.isCompiling()) {
@@ -524,16 +533,27 @@ module.exports = function cinematic(K3D, renderer, hooks) {
                                 + `${JSON.stringify(backend.state())}`));
                             return;
                         }
-                    } else if (idleSince === null) {
-                        idleSince = performance.now();
-                    } else if (performance.now() - idleSince > STALL_MS) {
-                        reject(new Error(`the path tracer stopped advancing at ${samples} `
-                            + `of ${target} samples ${JSON.stringify(backend.state())}`));
-                        return;
+                    } else {
+                        if (rounds !== lastRounds || idleSince === null) {
+                            idleSince = now;
+                            lastRounds = rounds;
+                        }
+
+                        if (flatSince === null) {
+                            flatSince = now;
+                        }
+
+                        if (now - idleSince > STALL_MS || now - flatSince > FLAT_MS) {
+                            reject(new Error(`the path tracer stopped advancing at ${samples} `
+                                + `of ${target} samples ${JSON.stringify(backend.state())}`));
+                            return;
+                        }
                     }
                 } else {
                     idleSince = null;
+                    flatSince = null;
                     lastSamples = samples;
+                    lastAverage = average;
                 }
 
                 // nothing is dispatched while kernels compile: spinning steals the CPU a software GPU compiles on
