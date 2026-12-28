@@ -42,3 +42,19 @@ def test_a_slow_frame_is_given_up_on_time_and_the_next_one_still_arrives():
         assert time.monotonic() - started > 7.5
     finally:
         remote.close()
+
+
+def test_without_a_timeout_a_frame_slower_than_the_session_limit_still_arrives():
+    plot = k3d.plot(grid_visible=False, menu_visibility=False)
+    plot += k3d.points([[0, 0, 0]], point_size=0.5)
+    remote = k3d_remote(plot, get_headless_driver(), width=200, height=150, port=0)
+
+    try:
+        remote.sync(hold_until_refreshed=True)
+        remote.browser.execute_script(SLOW.replace("DELAY", "3000"))
+        # a path-traced frame outlasts any limit that suits a sync
+        remote.refresh_timeout = 1
+
+        assert remote.get_screenshot()[:4] == b"\x89PNG"
+    finally:
+        remote.close()

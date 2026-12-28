@@ -670,8 +670,9 @@ class k3d_remote:
             Default is False.
         timeout : float, optional
             Seconds to wait for the image, its rendering included. Default is None: the
-            session's `refresh_timeout`. A TimeoutError does not stop the page: it finishes
-            the frame, and the next screenshot starts after it.
+            rendering takes as long as it needs, which for a path-traced frame can be many
+            minutes. A TimeoutError does not stop the page: it finishes the frame, and the
+            next screenshot starts after it.
         format : str, optional
             "png", "webp" or "jpeg". Default is "png".
         quality : float, optional
@@ -680,8 +681,8 @@ class k3d_remote:
         mime, quality = screenshot_encoding(format, quality)
         self._ensure_plot()
 
-        limit = self.refresh_timeout if timeout is None else timeout
-        deadline = time.monotonic() + limit
+        # no deadline unless asked for: a path-traced frame renders for minutes
+        deadline = None if timeout is None else time.monotonic() + timeout
 
         self._screenshot = None
         self._screenshot_ready.clear()
@@ -732,10 +733,10 @@ class k3d_remote:
         state = "pending"
 
         while state == "pending":
-            if time.monotonic() > deadline:
+            if deadline is not None and time.monotonic() > deadline:
                 raise TimeoutError(
                     "the screenshot was not rendered within %g s.%s"
-                    % (limit, _browser_errors(self.browser))
+                    % (timeout, _browser_errors(self.browser))
                 )
 
             time.sleep(0.02)
@@ -751,7 +752,9 @@ class k3d_remote:
             raise RuntimeError("the page could not make its screenshot (%s)" % state)
 
         # the body lands on the server thread, so it can arrive after the script resolves
-        if not self._screenshot_ready.wait(max(deadline - time.monotonic(), 5)):
+        left = self.refresh_timeout if deadline is None else deadline - time.monotonic()
+
+        if not self._screenshot_ready.wait(max(left, 5)):
             raise TimeoutError(
                 "the screenshot was rendered but never arrived over the HTTP channel"
             )
@@ -797,7 +800,7 @@ class k3d_remote:
 
 
 def _relax_timeouts(driver):
-    """Cinematic screenshots block inside a single execute_script call for tens of minutes.
+    """A script that awaits a promise (a sync, a glTF export) can block for many minutes.
     Both limits are raised: the 120 s HTTP timeout is the effective bound, since a promise
     returned from execute_script is not an async script and the script timeout never fires."""
     driver.set_script_timeout(3600)
