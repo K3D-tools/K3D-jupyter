@@ -1,6 +1,7 @@
 """anywidget base class shared by every K3D widget."""
 
 import pathlib
+import warnings
 
 import anywidget
 import msgpack
@@ -240,9 +241,45 @@ class K3DAnyWidget(anywidget.AnyWidget):
 
         self.set_state({key: value})
 
+    def _receive_failure(self, content):
+        """The page could not answer: whoever waits for the trait hears why, and the request is closed."""
+        key, request = content.get("key"), content.get("request")
+        requests = getattr(self, "_open_requests", {})
+
+        # like an answer: the first one to a request is taken, from whichever page
+        if requests.get(request) != key:
+            return
+
+        del requests[request]
+
+        for other in [other for other in getattr(self, "_answers", {}) if other[:2] == (key, request)]:
+            del self._answers[other]
+
+        error = RuntimeError("K3D: the page could not make the %s: %s" % (key, content.get("error")))
+        waiting = list(getattr(self, "_failure_listeners", {}).get(key, []))
+
+        if not waiting:
+            # nobody to raise it in: this runs between cells
+            warnings.warn(str(error), RuntimeWarning, stacklevel=2)
+
+        raised = None
+
+        for listener in waiting:
+            try:
+                listener(error)
+            except Exception as e:  # every one of them hears it
+                raised = raised or e
+
+        if raised is not None:
+            raise raised
+
     def _handle_custom_msg(self, content, buffers):
         if content.get("msg_type") == "answer":
             self._receive_answer(content, buffers)
+            return
+
+        if content.get("msg_type") == "answer_error":
+            self._receive_failure(content)
             return
 
         if content.get("msg_type") == "fetch_widget_module":

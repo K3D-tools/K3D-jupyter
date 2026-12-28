@@ -256,6 +256,23 @@ function sendAnswer(model, key, value, request = null) {
     }
 }
 
+// A question the page cannot answer is answered all the same, or the kernel waits for good.
+// A message of its own: a kernel that does not know it lets it pass.
+function sendFailure(model, { msg_type: type, request = null }, reason) {
+    const error = String((reason && reason.message) || reason);
+
+    console.error(`K3D: ${type} failed.`, reason);
+
+    // the comm can be gone, as in saveChanges
+    try {
+        model.send({
+            msg_type: 'answer_error', key: type.replace('fetch_', ''), request, error,
+        });
+    } catch (e) {
+        console.warn(e);
+    }
+}
+
 // a changed trait goes to the json every view shares, then to each view that does not show it yet
 function applyObjectChange(id, key, value, origin = null) {
     REG.objects[id].attributes[key] = value;
@@ -548,8 +565,6 @@ const ANSWERS = {
     fetch_gltf(view, { request }) {
         return view.K3DInstance.getGLTF().then((glb) => {
             sendAnswer(view.model, 'gltf', buffer.arrayBufferToBase64(glb), request);
-        }, (e) => {
-            console.error('Failed to export glTF.', e);
         });
     },
 };
@@ -662,7 +677,18 @@ function renderPlot({ model, el }) {
             // one answer to one question, however many views show the plot
             if (ANSWERS[obj.msg_type] && viewsOf(model)[0] === view) {
                 // what was sent before the question is part of the answer
-                Promise.allSettled(view.renderPromises).then(() => ANSWERS[obj.msg_type](view, obj));
+                Promise.allSettled(view.renderPromises).then(() => ANSWERS[obj.msg_type](view, obj))
+                    .catch((reason) => {
+                        const next = viewsOf(model)[0];
+
+                        // this view was closed over the question: the next one has the same plot
+                        if (disposed && next) {
+                            return ANSWERS[obj.msg_type](next, obj);
+                        }
+
+                        throw reason;
+                    })
+                    .catch((reason) => sendFailure(model, obj, reason));
             }
 
             if (obj.msg_type === 'start_auto_play') {
