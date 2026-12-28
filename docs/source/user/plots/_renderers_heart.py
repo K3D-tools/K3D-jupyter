@@ -6,7 +6,7 @@ The array is cached at module level: the three scripts using it share one sphinx
 One thing to know about what is and is not held constant. alpha_coef, the transfer function, the
 camera and the environment are identical, so every difference in shape and shading is the renderer.
 Exposure is not: light_scale is a uniform the raster volume shader never reads - grep
-Volume.fragment.glsl - so 2.25 lifts the traced image only. That is deliberate. The march lights
+Volume.fragment.glsl - so 1.4 lifts the traced image only. That is deliberate. The march lights
 every sample locally and counts the environment twice while the tracer attenuates, so at this
 density an unlifted traced image is far darker, and the comparison would be about brightness
 instead of about light. Set LIGHT_SCALE to 1.0 to see that raw difference.
@@ -27,7 +27,7 @@ HEIGHT = 1080
 # the framing the showcase settled on, so the two pages read as the same subject
 CAMERA = [82.32, -141.33, 74.31, -3.12, 5.48, -7.39, 0.03, 0.17, 0.99]
 FOCUS_DISTANCE = 131.2
-LIGHT_SCALE = 2.25
+LIGHT_SCALE = 1.4
 ALPHA_COEF = 250
 SAMPLES = 32
 
