@@ -53,7 +53,7 @@ function inlineScript(code) {
     return (code || '').replace(/<(?=\/script|!--[\s\S]*<script)/gi, '\\x3C');
 }
 
-function getHTMLSnapshot(K3D, compressionLevel) {
+function getHTMLSnapshot(K3D, compressionLevel, type) {
     K3D.heavyOperationSync = true;
 
     // the anywidget module lives under a blob: URL - the script-path heuristic
@@ -66,15 +66,23 @@ function getHTMLSnapshot(K3D, compressionLevel) {
     let filecontent;
     const timestamp = new Date().toUTCString();
 
-    if (K3D.parameters.snapshotType === 'full') {
+    type = type || K3D.parameters.snapshotType;
+
+    // without the viewer's source a full file would be an empty page
+    if (type === 'full' && !sourceCode) {
+        console.warn('K3D: the viewer source is not here yet, the snapshot will load it from the network');
+        type = 'online';
+    }
+
+    if (type === 'full') {
         filecontent = templateStandalone;
         filecontent = filecontent.split('[REQUIRE_JS]').join(requireJsSource);
         filecontent = filecontent.split('[FFLATE_JS]').join(fflateJsSource);
         filecontent = filecontent.split('[K3D_SOURCE]').join(sourceCode);
-    } else if (K3D.parameters.snapshotType === 'online') {
+    } else if (type === 'online') {
         filecontent = templateOnline;
         filecontent = filecontent.split('[VERSION]').join(K3D.parameters.guiVersion);
-    } else if (K3D.parameters.snapshotType === 'inline') {
+    } else if (type === 'inline') {
         filecontent = templateInline;
         filecontent = filecontent.split('[ID]').join(Math.floor(Math.random() * 1e9));
         filecontent = filecontent.split('[HEIGHT]').join(K3D.parameters.height || 512);
@@ -162,7 +170,8 @@ function handleDragOver(evt) {
 function snapshotGUI(gui, K3D) {
     const obj = {
         snapshot() {
-            let data = getHTMLSnapshot(K3D, 9);
+            // a file of its own whatever the plot embeds as: 'inline' is a fragment of a page
+            let data = getHTMLSnapshot(K3D, 9, 'full');
             let filename = `K3D-snapshot-${Date.now()}.html`;
 
             if (K3D.parameters.name) {

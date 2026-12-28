@@ -116,8 +116,8 @@ once the file arrives:
 From the K3D panel
 ------------------
 
-``Snapshot HTML`` in the :ref:`Controls section <panel>` saves the same file straight from the
-browser. It needs no kernel, so it works inside a snapshot as well: somebody who was sent one
+``Snapshot HTML`` in the :ref:`Controls section <panel>` saves a self-contained file straight from
+the browser, whatever ``snapshot_type`` the plot has. It needs no kernel, so it works inside a snapshot as well: somebody who was sent one
 can save their own from it, camera and all.
 
 The plot area is also a drop target. Dropping a file on it loads that file into the running
