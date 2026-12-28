@@ -12,7 +12,7 @@ from sphinx.util.docutils import SphinxDirective
 logger = logging.getLogger(__name__)
 
 
-# an embed above this is left out of the page: a picture stands for it until it is clicked
+# an embed above this, or a path-traced one, is left out of the page until it is clicked
 HEAVY = 2 * 1024 * 1024
 
 
@@ -20,8 +20,10 @@ def poster(plot, path):
     """A picture of the plot as it opens, for the page to show in its place."""
     from k3d.headless import get_headless_driver, k3d_remote
 
-    # the snapshot is already taken: a path-traced poster would cost the build an hour
-    if plot.renderer == 'cinematic':
+    renderer = plot.renderer
+
+    # a path-traced picture would cost the build an hour
+    if renderer == 'cinematic':
         plot.renderer = 'advanced'
 
     headless = k3d_remote(plot, get_headless_driver(), width=900, height=plot.height)
@@ -31,6 +33,7 @@ def poster(plot, path):
         image = headless.get_screenshot()
     finally:
         headless.close()
+        plot.renderer = renderer
 
     with open(path, 'wb') as f:
         f.write(image)
@@ -87,7 +90,7 @@ class K3D_Plot(SphinxDirective):
         if 'screenshot' in self.options:
             with open(image_filepath, 'wb') as image:
                 image.write(code_results)
-        elif len(code_results) > HEAVY and plots:
+        elif plots and (len(code_results) > HEAVY or plots[-1].renderer == 'cinematic'):
             output.append(nodes.raw('', self.deferred(code_path, code_results, plots[-1]), format='html'))
         else:
             output.append(nodes.raw('', code_results, format='html'))
@@ -110,6 +113,11 @@ class K3D_Plot(SphinxDirective):
         picture = os.path.join(folder, name + '.png')
         stem = os.path.splitext(os.path.basename(code_path))[0]
         thumbnail = os.path.join(self.env.srcdir, 'gallery', stem.removesuffix('_plot') + '_thumbnail.png')
+        # a picture kept beside the script wins: the place for a path-traced one made by hand
+        kept = os.path.splitext(code_path)[0] + '_poster.png'
+
+        if os.path.isfile(kept):
+            thumbnail = kept
 
         # keyed by the script: an unchanged plot is not rendered again
         if not os.path.isfile(picture):
@@ -127,11 +135,13 @@ class K3D_Plot(SphinxDirective):
         if os.path.isfile(picture):
             image = '<img src="%s_plots/%s.png" alt="%s" loading="lazy">' % (root, name, html.escape(stem))
 
-        size = '%.0f MB' % (len(code_results) / 1024 / 1024)
+        size = len(code_results) / 1024 / 1024
+        size = '%.0f MB' % size if size >= 1 else '%.0f kB' % (size * 1024)
+        what = 'path-traced' if plot.renderer == 'cinematic' else 'interactive'
 
         return (
             '<div class="k3d_deferred" style="height:%dpx" data-src="%s_plots/%s.html">'
             '%s'
-            '<button type="button">Load the interactive plot (%s)</button>'
+            '<button type="button">Load the %s plot (%s)</button>'
             '</div>'
-        ) % (plot.height, root, name, image, size)
+        ) % (plot.height, root, name, image, what, size)
