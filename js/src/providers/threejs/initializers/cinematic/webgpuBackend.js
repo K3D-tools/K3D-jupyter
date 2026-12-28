@@ -134,6 +134,7 @@ module.exports = function createWebGPUBackend(renderer) {
     }
     // rounds submitted and not yet finished; drained settles when the next one finishes
     let inFlight = 0;
+    let finished = 0;
     let inFlightLimit = IN_FLIGHT;
     let drained = null;
     let resets = 0;
@@ -553,6 +554,7 @@ module.exports = function createWebGPUBackend(renderer) {
             if (renderer.backend.device) {
                 const done = () => {
                     inFlight -= 1;
+                    finished += 1;
 
                     if (drained !== null) {
                         const { resolve } = drained;
@@ -564,6 +566,8 @@ module.exports = function createWebGPUBackend(renderer) {
 
                 inFlight += 1;
                 renderer.backend.device.queue.onSubmittedWorkDone().then(done, done);
+            } else {
+                finished += 1;
             }
 
             rounds += 1;
@@ -576,9 +580,9 @@ module.exports = function createWebGPUBackend(renderer) {
             return { samples: countsEpoch === epoch ? counts.min : 0 };
         },
 
-        // rounds handed to the GPU; one more means an earlier one has finished
-        roundCount() {
-            return totalRounds;
+        // rounds the GPU has finished: the sign of life of an adapter slower than a sample
+        finishedRounds() {
+            return finished;
         },
 
         // the frame after a reset while the camera moves: every pixel of the shrunken target gets
