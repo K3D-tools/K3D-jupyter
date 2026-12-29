@@ -289,8 +289,9 @@ class Transform:
             rotation_matrix = np.identity(4)
         # Build scaling matrix - kept as if/else to match the rotation block above,
         # whose multi-line branch cannot become a ternary
-        if self.scaling is not None:  # noqa: SIM108
-            scaling_matrix = np.diag(np.append(self.scaling, 1.0))
+        # float64 by name: NumPy 2.6 warns that np.append will stop choosing it for float32
+        if self.scaling is not None:
+            scaling_matrix = np.diag(np.append(np.asarray(self.scaling, dtype=np.float64), 1.0))
         else:
             scaling_matrix = np.identity(4)
 
