@@ -1,6 +1,7 @@
 import base64
 import re
 import uuid
+import warnings
 from functools import wraps
 from typing import Any, Callable, Generator, List, Optional
 from typing import Dict as TypingDict
@@ -564,4 +565,8 @@ class PlotSnapshotMixin:
                     value = without_series_marks(value)
                 elif isinstance(value, dict):
                     value = {k: v for k, v in value.items() if k != "timeSeries"}  # a mark of the browser's
+                elif trait == "renderer" and value not in ("simple", "advanced", "cinematic"):
+                    # a snapshot of another version: the page falls back the same way
+                    warnings.warn('unknown renderer "%s" in the snapshot, using "simple"' % value, stacklevel=2)
+                    value = "simple"
                 setattr(self, trait, value)
