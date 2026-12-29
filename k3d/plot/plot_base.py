@@ -127,6 +127,15 @@ class PlotBase(K3DAnyWidget):
 
         return proposal["value"]
 
+    @validate("renderer")
+    def _validate_renderer(self, proposal):
+        if proposal["value"] not in ("simple", "advanced", "cinematic"):
+            raise TraitError(
+                "renderer must be 'simple', 'advanced' or 'cinematic', got %r" % (proposal["value"],)
+            )
+
+        return proposal["value"]
+
     @validate("environment")
     def _resolve_environment(self, proposal):
         value = proposal["value"]

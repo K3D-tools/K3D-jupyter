@@ -92,6 +92,14 @@ Click to open YouTube video.
 
     <div class="grid-container">
 
+.. image:: https://i3.ytimg.com/vi/hoWDfD6fnig/maxresdefault.jpg
+  :target: https://www.youtube.com/watch?v=hoWDfD6fnig
+  :alt: A snow crystal grows, path traced
+
+.. image:: https://i3.ytimg.com/vi/gMEqmvvVhPY/mqdefault.jpg
+  :target: https://www.youtube.com/watch?v=gMEqmvvVhPY
+  :alt: Volume rendering of a chest CT
+
 .. image:: https://i3.ytimg.com/vi/zCeQ_ZXy_Ps/maxresdefault.jpg
   :target: https://www.youtube.com/watch?v=zCeQ_ZXy_Ps
 

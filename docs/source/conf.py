@@ -15,6 +15,7 @@ import shutil
 import sys
 import time
 
+from source.k3d_directives import llms
 from source.k3d_directives.plot import K3D_Plot
 
 sys.path.insert(0, os.path.abspath('../..'))
@@ -167,3 +168,5 @@ def setup(app):
         app.add_js_file('k3d-deferred.js')
 
     app.add_directive('k3d_plot', K3D_Plot)
+    # a Markdown twin of every page, llms.txt and llms-full.txt
+    llms.setup(app)

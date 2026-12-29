@@ -1,6 +1,7 @@
 import base64
 import re
 import uuid
+import warnings
 from functools import wraps
 from typing import Any, Callable, Generator, List, Optional
 from typing import Dict as TypingDict
@@ -454,6 +455,86 @@ class PlotSnapshotMixin:
         return template.replace("[ADDITIONAL]",
                                     _inline_script(self.additional_js_code + '\n' + additional_js_code))
 
+    def save_html(self, path: str, **kwargs: Any) -> None:
+        """Write the plot as a stand-alone HTML file: the viewer and the data in one document.
+
+        Needs no browser and no notebook. `plot.snapshot_type` decides where the viewer comes
+        from, as in :meth:`get_snapshot`, whose arguments this takes.
+
+        .. versionadded:: 3.4.2
+
+        Parameters
+        ----------
+        path : str
+            The file to write.
+        """
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(self.get_snapshot(**kwargs))
+
+    def save_png(
+            self,
+            path: str,
+            width: int = 1280,
+            height: int = 720,
+            only_canvas: bool = False,
+            gpu: bool = False,
+            timeout: Optional[float] = None,
+    ) -> None:
+        """Render the plot in a headless browser and write the image as a PNG file.
+
+        For a script, a terminal or CI, where no notebook draws the plot. It starts a
+        `k3d.headless` session with Chrome, takes one screenshot and closes the session, so
+        every call pays for a browser start: for a sequence of frames keep one
+        :class:`k3d.headless.k3d_remote` open instead. Needs ``pip install "k3d[headless]"``
+        and Chrome or Chromium on the machine.
+
+        .. versionadded:: 3.4.2
+
+        Parameters
+        ----------
+        path : str
+            The file to write.
+        width : int, optional
+            Width of the browser window in pixels. Default is 1280.
+        height : int, optional
+            Height of the browser window in pixels. Default is 720.
+            The image is the window times `plot.screenshot_scale`, which is 2 by default.
+        only_canvas : bool, optional
+            Leave out what is drawn over the canvas: labels, texts and the colour legend.
+            Default is False.
+        gpu : bool, optional
+            Render on the machine's GPU instead of in software. Default is False, which
+            works everywhere and is slow for `cinematic`.
+        timeout : float, optional
+            Seconds to wait for the image, its rendering included. Default is None: as long
+            as it needs.
+        """
+        try:
+            from ..headless import get_headless_driver, k3d_remote
+        except ImportError as error:
+            raise ImportError(
+                'save_png needs a headless browser session: pip install "k3d[headless]" '
+                "(missing: %s)" % error.name
+            ) from error
+
+        driver = get_headless_driver(gpu=gpu)
+
+        try:
+            session = k3d_remote(self, driver, width=width, height=height, port=0)
+        except Exception:
+            # a session that never started owns nothing, so the browser is closed here
+            driver.quit()
+            raise
+
+        try:
+            session.sync(hold_until_refreshed=True)
+            image = session.get_screenshot(only_canvas, timeout=timeout)
+        finally:
+            session.close()
+
+        with open(path, "wb") as f:
+            f.write(image)
+
     def get_plot_params(self) -> dict:
         """Plot settings in the wire format shared with the JS side.
 
@@ -484,4 +565,8 @@ class PlotSnapshotMixin:
                     value = without_series_marks(value)
                 elif isinstance(value, dict):
                     value = {k: v for k, v in value.items() if k != "timeSeries"}  # a mark of the browser's
+                elif trait == "renderer" and value not in ("simple", "advanced", "cinematic"):
+                    # a snapshot of another version: the page falls back the same way
+                    warnings.warn('unknown renderer "%s" in the snapshot, using "simple"' % value, stacklevel=2)
+                    value = "simple"
                 setattr(self, trait, value)
