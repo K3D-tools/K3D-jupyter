@@ -36,6 +36,12 @@ one export that works headless — in a script, in CI, from a notebook that is n
 
 ``plot.display()`` is not needed. Nothing has to be rendered first.
 
+``plot.save_html('plot.html')`` is the same in one line; it takes the arguments of
+``get_snapshot``.
+
+.. versionadded:: 3.4.2
+    ``save_html``.
+
 -------------------
 Three kinds of file
 -------------------

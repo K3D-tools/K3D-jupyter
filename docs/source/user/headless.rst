@@ -28,6 +28,13 @@ pictures.
 This is what the library's own reference images and this documentation's plots are made
 with, and it is the supported way to render a sequence of frames from a script.
 
+For one picture, ``plot.save_png('plot.png', width=1280, height=720)`` does all of the above:
+it opens a session, takes the screenshot and closes the session. Every call starts a browser,
+so keep a session of your own for more than a few images.
+
+.. versionadded:: 3.4.2
+    ``Plot.save_png``.
+
 .. warning::
     Neither of the two packages this needs is a dependency of ``k3d`` itself:
     ``pip install k3d[headless]`` brings them. The Chrome driver additionally needs
