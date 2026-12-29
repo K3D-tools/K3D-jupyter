@@ -81,6 +81,15 @@ Watch: [Interactive showcase gallery](https://k3d-jupyter.org/gallery/index.html
 Run: the notebooks in [examples/](https://github.com/K3D-tools/K3D-jupyter/tree/main/examples), most of them a
 single feature each.
 
+## For AI agents and LLMs
+
+Writing K3D code with a language model? Point it at
+[k3d-jupyter.org/user/agents.md](https://k3d-jupyter.org/user/agents.md): one page on what differs from
+matplotlib, plotly and pyvista, and on making an HTML file or a PNG where there is no notebook. The
+documentation is also there as plain text: an index at [llms.txt](https://k3d-jupyter.org/llms.txt),
+everything in one file at [llms-full.txt](https://k3d-jupyter.org/llms-full.txt), and any page as Markdown by
+replacing `.html` with `.md`.
+
 ## Installation
 
 K3D-jupyter needs Python 3.9 or newer and a browser with WebGPU or WebGL2. Plots draw through WebGPU

@@ -45,6 +45,7 @@ First plot
 
     why
     install
+    agents
     frontend
     usage
     renderers

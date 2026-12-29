@@ -1,3 +1,9 @@
+"""K3D-jupyter: 3D plots for Jupyter and for stand-alone HTML files.
+
+Documentation: https://k3d-jupyter.org
+For language models and coding agents: https://k3d-jupyter.org/llms.txt is the index, and
+https://k3d-jupyter.org/user/agents.md lists what differs from other plotting libraries.
+"""
 from . import platonic
 from ._protocol import switch_to_binary_protocol, switch_to_text_protocol
 from ._version import __version__
