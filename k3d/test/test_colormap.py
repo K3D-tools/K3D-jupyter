@@ -1,6 +1,10 @@
+import shutil
+import subprocess
 import unittest
+from pathlib import Path
 
 import numpy as np
+import pytest
 
 from ..colormaps.basic_color_maps import Binary, Jet, Rainbow
 from ..helpers import check_attribute_color_range, map_colors
@@ -49,6 +53,20 @@ class TestPythonColorMapping(unittest.TestCase):
 
         self.assertEqual(colors.tolist(), [0x00008F, 0x87FF77, 0x7F0000])
         np.testing.assert_array_equal(color_map, original)
+
+
+def test_a_two_channel_colormap_leaves_no_pixel_out():
+    # the browser side, run in node: the map of a volume_slice of two volumes
+    node, js = shutil.which("node"), Path(__file__).resolve().parents[2] / "js"
+
+    if node is None or not (js / "src").exists():
+        pytest.skip("needs node and the js sources")
+
+    script = Path(__file__).parent / "fixtures" / "two_channel_colormap.js"
+    result = subprocess.run([node, str(script), str(js)], capture_output=True, text=True, timeout=120)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "FAIL" not in result.stdout and result.stdout.count("OK") == 6, result.stdout
 
 
 if __name__ == "__main__":
