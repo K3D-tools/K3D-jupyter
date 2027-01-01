@@ -4,6 +4,8 @@ wrong first view, and one that raises takes get_auto_camera down with it.
 None of this touches a browser: the boxes are computed from the traits alone.
 """
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -115,3 +117,61 @@ def test_a_point_that_is_not_finite_is_left_out_of_the_box():
     points = k3d.points([[0, 0, 0], [1, 2, 3], [np.inf, 0, 0], [9, np.nan, 9]])
 
     assert np.allclose(points.get_bounding_box(), [-0.5, 1.5, -0.5, 2.5, -0.5, 3.5])
+
+
+LABEL_FACTORIES = [k3d.text, k3d.label, k3d.texture_text]
+
+
+@pytest.mark.parametrize("factory", LABEL_FACTORIES)
+@pytest.mark.parametrize("bad", [
+    [9, np.nan, 9], [np.inf, 9, 9], [9, -np.inf, 9], [np.nan, np.nan, np.nan],
+])
+def test_nonfinite_label_positions_do_not_expand_bounds(factory, bad):
+    """A position is valid only when all three coordinates are finite."""
+    good = factory("known", position=[1, 2, 3])
+    mixed = factory(["known", "missing"], position=np.asarray([[1, 2, 3], bad], np.float32))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        np.testing.assert_array_equal(mixed.get_bounding_box(), good.get_bounding_box())
+
+
+@pytest.mark.parametrize("factory", LABEL_FACTORIES)
+@pytest.mark.parametrize("bad", [[np.nan, np.nan, np.nan], [np.inf, 1, 1]])
+def test_all_nonfinite_label_positions_do_not_break_auto_camera(factory, bad):
+    p = k3d.plot()
+    empty_grid = p.get_auto_grid().copy()
+    obj = factory("missing", position=np.asarray(bad, np.float32))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        assert obj.get_bounding_box() is None
+        p += obj
+        np.testing.assert_array_equal(p.get_auto_grid(), empty_grid)
+        assert np.isfinite(p.get_auto_camera()).all()
+        p += k3d.points([[10, 10, 10], [11, 11, 11]])
+        np.testing.assert_allclose(p.get_auto_grid(), [9.5, 11.5] * 3)
+        assert np.isfinite(p.get_auto_camera()).all()
+
+
+@pytest.mark.parametrize("factory", LABEL_FACTORIES)
+def test_nonfinite_keyframes_preserve_bounds(factory):
+    good = factory("known", position=[1, 2, 3])
+    mixed = factory("label", position={
+        "0.0": np.array([1, 2, 3], np.float32),
+        "1.0": np.array([99, np.nan, 99], np.float32),
+    })
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        np.testing.assert_array_equal(mixed.get_bounding_box(), good.get_bounding_box())
+
+
+@pytest.mark.parametrize("factory", LABEL_FACTORIES)
+def test_valid_positions_and_transform_are_unchanged(factory):
+    good = factory("known", position=[1, 2, 3])
+    moved = factory("known", position=[1, 2, 3], translation=[3, 4, 5])
+
+    np.testing.assert_allclose(
+        moved.get_bounding_box(), good.get_bounding_box() + np.array([3, 3, 4, 4, 5, 5])
+    )
