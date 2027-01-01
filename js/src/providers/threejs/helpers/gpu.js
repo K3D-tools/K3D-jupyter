@@ -208,7 +208,17 @@ function installHalfFloatData(renderer) {
 
     backend.createNodeBuilder = (object, owner) => {
         const builder = createNodeBuilder(object, owner);
+        const { getUniformFromNode } = builder;
         let nested = false;
+
+        // the binding is laid out here, with a sampler only for a type the device can filter
+        builder.getUniformFromNode = function (node, ...rest) {
+            if (node.value && node.value.isTexture) {
+                gainOf(node.value);
+            }
+
+            return getUniformFromNode.call(this, node, ...rest);
+        };
 
         ['generateTexture', 'generateTextureLevel', 'generateTextureGrad', 'generateTextureBias',
             'generateTextureLoad'].forEach((name) => {

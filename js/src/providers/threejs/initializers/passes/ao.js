@@ -1,5 +1,4 @@
 const THREE = require('three');
-const { generateMagicSquareNoise } = require('three/examples/jsm/shaders/GTAOShader.js');
 const cameraModes = require('../../../../core/lib/cameraMode').cameraModes;
 const {
     aoDepthOutput, createGTAOMaterial, createPoissonDenoiseMaterial, createOverlayMaterial,
@@ -8,6 +7,38 @@ const {
 const {
     float, max, clamp, uniform, texture, uv,
 } = THREE.TSL;
+
+function repeatingTexture(data, size) {
+    const texture2d = new THREE.DataTexture(data, size, size);
+
+    texture2d.wrapS = THREE.RepeatWrapping;
+    texture2d.wrapT = THREE.RepeatWrapping;
+    texture2d.needsUpdate = true;
+
+    return texture2d;
+}
+
+// the 5 x 5 magic square three's GTAOShader.js turned the sampling directions by, until r188 dropped it
+const MAGIC_SQUARE = [
+    9, 3, 22, 16, 15,
+    2, 21, 20, 14, 8,
+    25, 19, 13, 7, 1,
+    18, 12, 6, 5, 24,
+    11, 10, 4, 23, 17,
+];
+
+function generateMagicSquareNoise() {
+    const size = Math.sqrt(MAGIC_SQUARE.length);
+    const data = new Uint8Array(MAGIC_SQUARE.length * 4);
+
+    MAGIC_SQUARE.forEach((value, i) => {
+        const angle = (2 * Math.PI * value) / MAGIC_SQUARE.length;
+
+        data.set([(Math.cos(angle) * 0.5 + 0.5) * 255, (Math.sin(angle) * 0.5 + 0.5) * 255, 127, 255], i * 4);
+    });
+
+    return repeatingTexture(data, size);
+}
 
 // The upstream denoiser noise (GTAOPass._generateNoise) comes from Math.random and would
 // break bit-identical screenshots - a seeded PRNG (mulberry32) replaces it.
@@ -22,13 +53,7 @@ function generateDeterministicNoise(size) {
         data[i] = ((t ^ (t >>> 14)) >>> 0) % 256;
     }
 
-    const texture2d = new THREE.DataTexture(data, size, size);
-
-    texture2d.wrapS = THREE.RepeatWrapping;
-    texture2d.wrapT = THREE.RepeatWrapping;
-    texture2d.needsUpdate = true;
-
-    return texture2d;
+    return repeatingTexture(data, size);
 }
 
 // the AO prepass override: depth in .r, no marker
