@@ -2,6 +2,19 @@ const THREE = require('three');
 const environmentHelper = require('../helpers/environment');
 const { createLightNodes } = require('../helpers/lightingNodes');
 
+// three's own also reflects, since r188: white over the dark end of every colormap
+class DiffuseAmbientLightNode extends THREE.AnalyticLightNode {
+    static get type() {
+        return 'DiffuseAmbientLightNode';
+    }
+
+    setup({ context }) {
+        context.irradiance.addAssign(this.colorNode);
+    }
+}
+
+THREE.AmbientLight.registerNode(DiffuseAmbientLightNode);
+
 /**
  * Lighting of the three renderer modes: the simple renderer's light kit, and for advanced and
  * cinematic the environment map with its spherical-harmonics digest for the bespoke-light
