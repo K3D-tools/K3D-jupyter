@@ -983,7 +983,8 @@ def get_bounding_box_point(position, model_matrix=None, radius=0.0):
     -------
     ndarray or None
         Array of numbers [min_x, max_x, min_y, max_y, min_z, max_z], or None for a position
-        that is not three-dimensional (a 2D overlay has no place in the scene's box).
+        that is not three-dimensional (a 2D overlay has no place in the scene's box),
+        or when no finite 3D positions remain.
     """
     d = _flatten_frames(position)
 
@@ -991,7 +992,12 @@ def get_bounding_box_point(position, model_matrix=None, radius=0.0):
         return None
 
     points = d.reshape(-1, 3)
-    boundary = np.dstack([np.nanmin(points, axis=0) - radius, np.nanmax(points, axis=0) + radius]).flatten()
+    points = points[np.isfinite(points).all(axis=1)]
+
+    if points.shape[0] == 0:
+        return None
+
+    boundary = np.dstack([points.min(axis=0) - radius, points.max(axis=0) + radius]).flatten()
 
     if model_matrix is None:
         return boundary

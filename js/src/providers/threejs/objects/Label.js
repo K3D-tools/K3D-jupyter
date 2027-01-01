@@ -84,7 +84,7 @@ module.exports = {
         object.positions = positions;
         object.geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
         object.geometry.computeBoundingSphere();
-        object.geometry.computeBoundingBox();
+        Fn.computeFiniteBounds(object.geometry);
 
         function render() {
             // the loader only sets K3DObject.visible, and these elements live outside the scene
@@ -282,7 +282,7 @@ module.exports = {
                 obj.positions[i * 2 + 2] = newData[i + 2];
             }
 
-            obj.geometry.boundingBox.setFromArray(newData);
+            Fn.finiteBox(newData, obj.geometry.boundingBox);
 
             resolvedChanges.position = null;
         }

@@ -124,7 +124,7 @@ module.exports = {
             Labels.show(domElements, true);
         };
 
-        object.boundingBox = new THREE.Box3().setFromArray(object.positions);
+        object.boundingBox = Fn.finiteBox(object.positions);
 
         // the loader only sets K3DObject.visible, and these elements live outside the scene
         if (config.visible === false) {
@@ -146,7 +146,7 @@ module.exports = {
 
         if (typeof (changes.position) !== 'undefined' && !changes.position.timeSeries) {
             obj.positions = changes.position.data || changes.position;
-            obj.boundingBox.setFromArray(obj.positions);
+            Fn.finiteBox(obj.positions, obj.boundingBox);
 
             resolvedChanges.position = null;
         }
