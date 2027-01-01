@@ -212,13 +212,13 @@ function createCanvasGradient2d(colorMap, size) {
     canvas.width = size;
     const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
 
-    function drawRect(v1, v2, v3, v4, sx, sy, w, h) {
+    // rounded edges, not sizes: neighbours share an edge, so no pixel between them is left out
+    function drawRect(v1, v2, v3, v4, left, top, right, bottom) {
         const data = imageData.data;
-
-        sx = Math.round(sx);
-        sy = Math.round(sy);
-        w = Math.round(w);
-        h = Math.round(h);
+        const sx = Math.round(left);
+        const sy = Math.round(top);
+        const w = Math.round(right) - sx;
+        const h = Math.round(bottom) - sy;
 
         for (let y = sy; y < sy + h; y++) {
             const t1 = (y - sy) / h;
@@ -269,8 +269,8 @@ function createCanvasGradient2d(colorMap, size) {
                 c4,
                 v1[x] * size,
                 v2[y] * size,
-                (v1[x + 1] - v1[x]) * size,
-                (v2[y + 1] - v2[y]) * size,
+                v1[x + 1] * size,
+                v2[y + 1] * size,
             );
         }
     }
