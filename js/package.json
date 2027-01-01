@@ -62,7 +62,7 @@
     "style-loader": "^4.0.0",
     "time-grunt": "2.0.0",
     "webpack": "^5.110.3",
-    "webpack-cli": "^7.2.3"
+    "webpack-cli": "^8.0.0"
   },
   "dependencies": {
     "@msgpack/msgpack": "^3.1.3",
