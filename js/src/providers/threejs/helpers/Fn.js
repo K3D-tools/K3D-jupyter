@@ -179,7 +179,35 @@ function byShader(shaders, nameOf, normalize) {
     };
 }
 
+/**
+ * Box of the positions whose three coordinates are all finite, the others left out.
+ * @param  {Array} positions flat x, y, z
+ * @param  {THREE.Box3} [box] the box to write to
+ * @return {THREE.Box3}
+ */
+function finiteBox(positions, box = new THREE.Box3()) {
+    box.makeEmpty();
+
+    for (let i = 0; i < positions.length; i += 3) {
+        const x = positions[i];
+        const y = positions[i + 1];
+        const z = positions[i + 2];
+
+        if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+            if (x < box.min.x) box.min.x = x;
+            if (x > box.max.x) box.max.x = x;
+            if (y < box.min.y) box.min.y = y;
+            if (y > box.max.y) box.max.y = y;
+            if (z < box.min.z) box.min.z = z;
+            if (z > box.max.z) box.max.z = z;
+        }
+    }
+
+    return box;
+}
+
 module.exports = {
+    finiteBox,
     given,
     isResolved,
     byShader,
@@ -342,24 +370,7 @@ module.exports = {
      */
     computeFiniteBounds(geometry) {
         const positions = geometry.attributes.position.array;
-        const box = new THREE.Box3();
-
-        box.makeEmpty();
-
-        for (let i = 0; i < positions.length; i += 3) {
-            const x = positions[i];
-            const y = positions[i + 1];
-            const z = positions[i + 2];
-
-            if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
-                if (x < box.min.x) box.min.x = x;
-                if (x > box.max.x) box.max.x = x;
-                if (y < box.min.y) box.min.y = y;
-                if (y > box.max.y) box.max.y = y;
-                if (z < box.min.z) box.min.z = z;
-                if (z > box.max.z) box.max.z = z;
-            }
-        }
+        const box = finiteBox(positions);
 
         const sphere = new THREE.Sphere();
 
