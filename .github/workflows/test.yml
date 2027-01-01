@@ -35,7 +35,7 @@ jobs :
         run : |
           # pinned, and the same version the Docker image pins: an unpinned linter turns the
           # build red on its own release schedule. The path is the one RELEASE.md uses.
-          python -m pip install ruff==0.16.5
+          python -m pip install ruff==0.17.8
           python -m ruff check .
           cd js && npm ci && npx grunt codeStyle
       - name : Install
@@ -103,7 +103,7 @@ jobs :
     steps :
       - uses : actions/checkout@v7
       - name : Set up Buildx
-        uses : docker/setup-buildx-action@v3
+        uses : docker/setup-buildx-action@v4
       - name : Build the image the references were drawn in
         # The suite renders inside the project's own image rather than on the runner. Pinning
         # Chrome on the runner was not enough: glyphs go through freetype, which the runner
@@ -111,7 +111,7 @@ jobs :
         # on identical glyphs - same font, same metrics, different edge rasterisation. There is
         # no pixel budget that separates that from a missing label, so the environment has to
         # match instead of the comparison being widened.
-        uses : docker/build-push-action@v6
+        uses : docker/build-push-action@v7
         with :
           context : .
           load : true
