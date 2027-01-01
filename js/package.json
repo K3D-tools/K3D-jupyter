@@ -71,12 +71,12 @@
     "katex": "^0.19.1",
     "lil-gui": "^0.21.0",
     "lodash": "^4.18.1",
-    "oidn-webgpu": "^0.6.2",
+    "oidn-webgpu": "^0.7.1",
     "rasterizehtml": "^1.4.1",
     "requirejs": "^2.3.8",
     "screenfull": "^6.0.2",
     "stats.js": "^0.17.0",
-    "three": "^0.187.0",
+    "three": "^0.188.0",
     "three-gpu-pathtracer": "0.0.30",
     "three-mesh-bvh": "^0.10.0"
   }
