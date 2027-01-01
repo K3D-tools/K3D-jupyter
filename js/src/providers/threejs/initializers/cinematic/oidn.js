@@ -1,17 +1,13 @@
 // Open Image Denoise over a converged accumulation, through oidn-webgpu.
 //
 // The network takes and returns CPU arrays, so the traced image crosses through the CPU:
-// read back once, denoised in tiles, uploaded once.
+// read back once, denoised in parts, uploaded once.
 // That is one round trip per converged frame, never per sample.
-// the bundled build: lib/ is ESM with extensionless imports webpack refuses in a module package
-const { initUNetFromBuffer } = require('oidn-webgpu/dist/oidn.js');
+// the bundled ESM build; plain 'oidn-webgpu' resolves to the UMD one from a require()
+const { loadDenoiser } = require('oidn-webgpu/dist/oidn.js');
 const oidnWeightsSource = require('../../../../core/lib/oidnWeightsSource');
 
-// Fixed, not adaptive: the padding below has to know the tile the library will cut.
-const TILE = 512;
 const ALIGN = 16;
-// the larger receptive field of the two OIDN topologies, should a model not report its own
-const FALLBACK_RECEPTIVE_FIELD = 202;
 
 const MODELS = {
     aux: 'rt_hdr_alb_nrm.tza',
@@ -20,21 +16,6 @@ const MODELS = {
 
 function alignUp(value) {
     return Math.ceil(value / ALIGN) * ALIGN;
-}
-
-// oidn-web 0.4.0 read past the end of an image smaller than its tile and returned NaN everywhere;
-// oidn-webgpu 0.6.2 still extends aligned tiles past the right/bottom edge, so the padding stays
-function paddedSize(width, height, receptiveField) {
-    if (width <= TILE && height <= TILE) {
-        const square = Math.max(alignUp(width), alignUp(height));
-
-        return { width: square, height: square };
-    }
-
-    const overlap = alignUp(receptiveField / 2);
-    const source = TILE + 2 * overlap;
-
-    return { width: Math.max(width, source), height: Math.max(height, source) };
 }
 
 // index into a row of n, reflected at both ends without repeating the edge
@@ -132,12 +113,7 @@ module.exports = function createOIDN() {
                     throw new Error(`the denoiser weights ${MODELS[kind]} could not be read`);
                 }
 
-                return initUNetFromBuffer(weights, undefined, {
-                    hdr: true,
-                    aux: kind === 'aux',
-                    maxTileSize: TILE,
-                    dynamicTile: false,
-                });
+                return loadDenoiser(weights, { hdr: true });
             });
             unets[kind].then(() => {
                 loaded[kind] = true;
@@ -151,26 +127,29 @@ module.exports = function createOIDN() {
         return unets[kind];
     }
 
-    // resolves with the denoised floats, or null when cancelled; progress sees every tile
+    // resolves with the denoised floats, or null when cancelled; progress sees every part
     function execute(unet, color, albedo, normal, width, height, progress) {
-        return new Promise((resolve) => {
-            const stop = unet.tileExecute({
+        return new Promise((resolve, reject) => {
+            const controller = new AbortController();
+
+            abort = () => {
+                controller.abort();
+                resolve(null);
+            };
+
+            unet.denoise({
                 color: { data: color, width, height },
                 ...(albedo ? {
                     albedo: { data: albedo, width, height },
                     normal: { data: normal, width, height },
                 } : {}),
-                progress,
-                done(output) {
+            }, { signal: controller.signal, progress }).then(({ output }) => {
+                // a cancelled run may still finish, when `abort` is the next one's
+                if (!controller.signal.aborted) {
                     abort = null;
                     resolve(output.data);
-                },
-            });
-
-            abort = () => {
-                stop();
-                resolve(null);
-            };
+                }
+            }, reject);
         });
     }
 
@@ -180,15 +159,12 @@ module.exports = function createOIDN() {
         // color: premultiplied linear RGBA floats; albedo and normal: RGBA bytes, or both null.
         // Resolves with denoised premultiplied RGBA floats of the same size, or null if cancelled.
         // onProgress(image, done, total), if given, gets the traced image with every finished
-        // tile denoised in it - the same array each time, so it is read before the next tile.
+        // part denoised in it - the same array each time, so it is read before the next part.
         // options.patience: see loadUNet; options.wanted(): asked once the weights are there,
         // false resolves null - the image they were awaited for may be gone by then.
         denoise(color, albedo, normal, width, height, onProgress, options = {}) {
             const kind = albedo ? 'aux' : 'plain';
             const run = (unet) => Promise.resolve(unet).then(() => {
-                const field = (unet._modelSpec && unet._modelSpec.receptiveField)
-                    || FALLBACK_RECEPTIVE_FIELD;
-                const size = paddedSize(width, height, field);
                 const rgb = new Float32Array(width * height * 4);
                 let fractionalAlpha = 0;
 
@@ -204,8 +180,9 @@ module.exports = function createOIDN() {
                     }
                 }
 
-                const pw = size.width;
-                const ph = size.height;
+                // mirrored up to the network's alignment, so that its edge rows see an image
+                const pw = alignUp(width);
+                const ph = alignUp(height);
                 let progress;
 
                 if (onProgress) {
@@ -219,23 +196,24 @@ module.exports = function createOIDN() {
                             ? Math.min(Math.max(color[i + 3], 0), 1) : 0;
                     }
 
-                    // the tile is in padded coordinates; only its part inside the image is shown
-                    progress = (output, tileData, tile, index, total) => {
-                        const x1 = Math.min(tile.x + tile.width, width);
-                        const y1 = Math.min(tile.y + tile.height, height);
+                    // the region is in padded coordinates; only its part inside the image is shown
+                    progress = (part) => {
+                        const { region, data } = part;
+                        const x1 = Math.min(region.x + region.width, width);
+                        const y1 = Math.min(region.y + region.height, height);
 
-                        for (let y = tile.y; y < y1; y++) {
-                            for (let x = tile.x; x < x1; x++) {
-                                const from = (y * pw + x) * 4;
+                        for (let y = region.y; y < y1; y++) {
+                            for (let x = region.x; x < x1; x++) {
+                                const from = ((y - region.y) * region.width + x - region.x) * 4;
                                 const to = (y * width + x) * 4;
 
-                                preview[to] = output.data[from];
-                                preview[to + 1] = output.data[from + 1];
-                                preview[to + 2] = output.data[from + 2];
+                                preview[to] = data.data[from];
+                                preview[to + 1] = data.data[from + 1];
+                                preview[to + 2] = data.data[from + 2];
                             }
                         }
 
-                        onProgress(preview, index + 1, total);
+                        onProgress(preview, part.index + 1, part.count);
                     };
                 }
 
@@ -360,5 +338,3 @@ module.exports = function createOIDN() {
         },
     };
 };
-
-module.exports.paddedSize = paddedSize;
